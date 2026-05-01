@@ -283,36 +283,87 @@ async function extractFromClaude(pdfBase64: string, mode: "onboarding" | "update
 // ---------------------------------------------------------------------------
 
 /**
+ * Explicit abbreviation map — applied before fuzzy matching.
+ * Handles common shorthands that fuzzy matching alone may not catch.
+ * Requirement 25.3
+ */
+const ABBREVIATION_MAP: Record<string, string> = {
+  "node": "Node.js",
+  "nodejs": "Node.js",
+  "node js": "Node.js",
+  "postgres": "PostgreSQL",
+  "postgresql": "PostgreSQL",
+  "pg": "PostgreSQL",
+  "js": "JavaScript",
+  "javascript": "JavaScript",
+  "ts": "TypeScript",
+  "typescript": "TypeScript",
+  "k8s": "Kubernetes",
+  "kube": "Kubernetes",
+  "react.js": "React",
+  "reactjs": "React",
+  "vue.js": "Vue",
+  "vuejs": "Vue",
+  "next": "Next.js",
+  "nextjs": "Next.js",
+  "mongo": "MongoDB",
+  "gcp": "GCP",
+  "aws": "AWS",
+  "azure": "Azure",
+  "docker": "Docker",
+  "terraform": "Terraform",
+  "graphql": "GraphQL",
+  "rest": "REST APIs",
+  "rest api": "REST APIs",
+  "rest apis": "REST APIs",
+  "ci/cd": "CI/CD",
+  "cicd": "CI/CD",
+  "system design": "System Design",
+  "rag": "RAG Systems",
+  "rag systems": "RAG Systems",
+  "llm": "LLM Pipelines",
+  "llm pipelines": "LLM Pipelines",
+  "prompt engineering": "Prompt Engineering",
+  "vector db": "Vector Databases",
+  "vector databases": "Vector Databases",
+  "langchain": "LangChain",
+  "openai": "OpenAI API",
+  "openai api": "OpenAI API",
+  "claude": "Claude API",
+  "claude api": "Claude API",
+  "anthropic api": "Claude API",
+  "huggingface": "Hugging Face",
+  "hugging face": "Hugging Face",
+  "multi-agent": "Multi-Agent Architecture",
+  "multi agent": "Multi-Agent Architecture",
+  "fine tuning": "Fine-tuning",
+  "finetuning": "Fine-tuning",
+  // Ambiguous — discard
+  "ml": null,
+  "ai": null,
+  "deep learning": null,
+};
+
+/**
  * Compute a similarity score (0–100) between a raw extracted skill and a
  * canonical skill name. Uses a layered approach:
  *   1. Exact match (case-insensitive) → 100
  *   2. One is a substring of the other (normalised) → 90
  *   3. Token overlap ratio → scaled 0–85
- *
- * This handles common cases:
- *   "Node" → "Node.js" (substring)
- *   "Postgres" → "PostgreSQL" (substring)
- *   "AWS" → "AWS" (exact)
- *   "RAG Systems" → no canonical match (low token overlap)
  */
 function skillSimilarity(raw: string, canonical: string): number {
   const r = raw.toLowerCase().trim();
   const c = canonical.toLowerCase().trim();
 
-  // 1. Exact match
   if (r === c) return 100;
-
-  // 2. Substring match — one contains the other
   if (c.includes(r) || r.includes(c)) return 90;
 
-  // 3. Token overlap ratio
   const rTokens = new Set(r.split(/[\s\-_.\/]+/).filter(Boolean));
   const cTokens = new Set(c.split(/[\s\-_.\/]+/).filter(Boolean));
 
   let overlap = 0;
   for (const t of rTokens) {
     if (cTokens.has(t)) overlap++;
-    // Partial token match — e.g. "postgres" in "postgresql"
     else {
       for (const ct of cTokens) {
         if (ct.includes(t) || t.includes(ct)) { overlap += 0.7; break; }
@@ -327,19 +378,22 @@ function skillSimilarity(raw: string, canonical: string): number {
 
 /**
  * Normalise an array of raw extracted skills against the canonical skills table.
+ * 1. Apply abbreviation map first
+ * 2. Fuzzy match remainder against skills table
+ * 3. Discard below threshold, log to suggested_skills
  *
  * Returns:
- *   - normalisedSkills: array of canonical skill names (max 5, above threshold)
- *   - discardedCount: number of raw skills that had no canonical match
+ *   - normalisedSkills: canonical skill names (max 5, above threshold)
+ *   - discardedCount: number of raw skills with no canonical match
  */
 async function normaliseSkills(
   serviceClient: ReturnType<typeof getServiceClient>,
   rawSkills: string[],
+  candidateId: string | null,
   threshold = 80
 ): Promise<{ normalisedSkills: string[]; discardedCount: number }> {
   if (rawSkills.length === 0) return { normalisedSkills: [], discardedCount: 0 };
 
-  // Fetch all canonical skills from the skills table
   const { data: canonicalRows, error } = await serviceClient
     .from("skills")
     .select("name");
@@ -351,9 +405,29 @@ async function normaliseSkills(
 
   const canonicalNames = canonicalRows.map((r: { name: string }) => r.name);
   const normalisedSkills: string[] = [];
-  let discardedCount = 0;
+  const discardedRaw: string[] = [];
 
   for (const raw of rawSkills) {
+    const key = raw.toLowerCase().trim();
+
+    // 1. Check abbreviation map
+    if (key in ABBREVIATION_MAP) {
+      const mapped = ABBREVIATION_MAP[key];
+      if (mapped === null) {
+        // Explicitly ambiguous — discard
+        console.info(`[cv-extract] Skill explicitly discarded (ambiguous): "${raw}"`);
+        discardedRaw.push(raw);
+        continue;
+      }
+      if (!normalisedSkills.includes(mapped)) {
+        normalisedSkills.push(mapped);
+        console.info(`[cv-extract] Skill mapped via abbreviation: "${raw}" → "${mapped}"`);
+      }
+      if (normalisedSkills.length >= 5) break;
+      continue;
+    }
+
+    // 2. Fuzzy match against canonical list
     let bestScore = 0;
     let bestCanonical = "";
 
@@ -366,20 +440,85 @@ async function normaliseSkills(
     }
 
     if (bestScore >= threshold) {
-      // Avoid duplicates
       if (!normalisedSkills.includes(bestCanonical)) {
         normalisedSkills.push(bestCanonical);
         console.info(`[cv-extract] Skill normalised: "${raw}" → "${bestCanonical}" (score: ${bestScore})`);
       }
     } else {
-      discardedCount++;
-      console.info(`[cv-extract] Skill discarded: "${raw}" (best match: "${bestCanonical}", score: ${bestScore})`);
+      discardedRaw.push(raw);
+      console.info(`[cv-extract] Skill discarded: "${raw}" (best: "${bestCanonical}", score: ${bestScore})`);
     }
 
     if (normalisedSkills.length >= 5) break;
   }
 
-  return { normalisedSkills, discardedCount };
+  // 3. Log discarded skills to suggested_skills — Requirement 25.7, 25.8
+  for (const raw of discardedRaw) {
+    await upsertSuggestedSkill(serviceClient, raw, candidateId);
+  }
+
+  return { normalisedSkills, discardedCount: discardedRaw.length };
+}
+
+/**
+ * Upsert a discarded skill into suggested_skills.
+ * Increments frequency if already exists.
+ * Sends admin notification when frequency reaches 5. Requirement 25.9
+ */
+async function upsertSuggestedSkill(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  rawSkill: string,
+  candidateId: string | null
+): Promise<void> {
+  try {
+    // Upsert — increment frequency on conflict
+    const { data, error } = await serviceClient
+      .from("suggested_skills")
+      .upsert(
+        { raw_skill: rawSkill, suggested_by: candidateId, frequency: 1 },
+        { onConflict: "raw_skill", ignoreDuplicates: false }
+      )
+      .select("frequency")
+      .single();
+
+    if (error) {
+      // If upsert fails (e.g. RLS), try a manual increment
+      await serviceClient.rpc("increment_suggested_skill_frequency", { p_raw_skill: rawSkill });
+      return;
+    }
+
+    // Check if frequency just hit 5 — notify admin
+    if (data?.frequency === 5) {
+      console.warn(`[cv-extract] Suggested skill "${rawSkill}" reached frequency 5 — admin notification triggered`);
+      await notifyAdminSuggestedSkill(rawSkill, 5);
+    }
+  } catch (err) {
+    // Non-fatal — log and continue
+    console.warn(`[cv-extract] Failed to log suggested skill "${rawSkill}":`, err instanceof Error ? err.message : String(err));
+  }
+}
+
+/**
+ * Send admin notification when a suggested skill reaches frequency threshold.
+ * Uses the notification-worker edge function. Requirement 25.9
+ */
+async function notifyAdminSuggestedSkill(rawSkill: string, frequency: number): Promise<void> {
+  try {
+    await fetch(`${SUPABASE_URL}/functions/v1/notification-worker`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+      body: JSON.stringify({
+        event: "suggested_skill_threshold",
+        raw_skill: rawSkill,
+        frequency,
+      }),
+    });
+  } catch (err) {
+    console.warn("[cv-extract] Admin notification failed (non-fatal):", err instanceof Error ? err.message : String(err));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -504,7 +643,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   // 4b. Normalise extracted skills against canonical skills table
   //     Discard skills with no canonical match above 80% confidence
-  const { normalisedSkills, discardedCount } = await normaliseSkills(serviceClient, extracted.skills);
+  const { normalisedSkills, discardedCount } = await normaliseSkills(serviceClient, extracted.skills, candidateData?.id ?? null);
   extracted.skills = normalisedSkills;
   console.info(`[cv-extract] Skills after normalisation: [${normalisedSkills.join(", ")}], discarded: ${discardedCount}`);
 

@@ -9,7 +9,7 @@
  *
  * Requirements: 24.1–24.10
  */
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, ScrollView,
   StyleSheet, ActivityIndicator, Alert, Platform,
@@ -125,6 +125,16 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
   const [confirmed, setConfirmed] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [skillsDiscardedCount, setSkillsDiscardedCount] = useState(0);
+  const [canonicalSkills, setCanonicalSkills] = useState<string[]>([]);
+  const [skillSearch, setSkillSearch] = useState('');
+  const [skillDropdownOpen, setSkillDropdownOpen] = useState(false);
+
+  // Fetch canonical skills on mount for the add-skill dropdown
+  useEffect(() => {
+    supabase.from('skills').select('name').order('name').then(({ data }) => {
+      if (data) setCanonicalSkills(data.map((s: { name: string }) => s.name));
+    });
+  }, []);
 
   const [profile, setProfile] = useState<ExtractedProfile>({
     first_name: '', last_name: '', contact_email: '',
@@ -435,9 +445,43 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
             </View>
           ))}
           {profile.skills.length < 5 && (
-            <TouchableOpacity style={styles.addSkillBtn} onPress={addSkill} accessibilityRole="button" accessibilityLabel="Add skill">
-              <Text style={styles.addSkillBtnText}>+ Add skill</Text>
-            </TouchableOpacity>
+            <View>
+              <TextInput
+                style={styles.input}
+                value={skillSearch}
+                onChangeText={(v) => { setSkillSearch(v); setSkillDropdownOpen(true); }}
+                onFocus={() => setSkillDropdownOpen(true)}
+                placeholder="Search canonical skills to add…"
+                placeholderTextColor="#9ca3af"
+                accessibilityLabel="Search skills"
+              />
+              {skillDropdownOpen && skillSearch.length > 0 && (
+                <View style={styles.skillDropdown}>
+                  {canonicalSkills
+                    .filter(s => s.toLowerCase().includes(skillSearch.toLowerCase()) && !profile.skills.includes(s))
+                    .slice(0, 8)
+                    .map(s => (
+                      <TouchableOpacity
+                        key={s}
+                        style={styles.skillDropdownItem}
+                        onPress={() => {
+                          setProfile(prev => ({ ...prev, skills: [...prev.skills, s] }));
+                          setSkillSearch('');
+                          setSkillDropdownOpen(false);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Add ${s}`}
+                      >
+                        <Text style={styles.skillDropdownItemText}>{s}</Text>
+                      </TouchableOpacity>
+                    ))
+                  }
+                  {canonicalSkills.filter(s => s.toLowerCase().includes(skillSearch.toLowerCase()) && !profile.skills.includes(s)).length === 0 && (
+                    <Text style={styles.skillDropdownEmpty}>No matching canonical skills</Text>
+                  )}
+                </View>
+              )}
+            </View>
           )}
         </View>
 
@@ -595,6 +639,10 @@ const styles = StyleSheet.create({
   removeSkillBtnText: { fontSize: 14, color: '#dc2626' },
   addSkillBtn: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, paddingVertical: 10, alignItems: 'center', borderStyle: 'dashed' },
   addSkillBtnText: { fontSize: 14, color: '#6b7280' },
+  skillDropdown: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, backgroundColor: '#fff', marginTop: 4, maxHeight: 200, overflow: 'hidden' },
+  skillDropdownItem: { paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
+  skillDropdownItemText: { fontSize: 14, color: '#111827' },
+  skillDropdownEmpty: { padding: 12, fontSize: 13, color: '#9ca3af', textAlign: 'center' },
   skillsDiscardedNote: { backgroundColor: '#fef3c7', borderRadius: 6, padding: 10, marginBottom: 10 },
   skillsDiscardedText: { fontSize: 13, color: '#92400e', lineHeight: 18 },
   // Projects

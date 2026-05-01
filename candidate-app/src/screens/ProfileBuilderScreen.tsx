@@ -19,16 +19,7 @@ type RoleCategory = typeof ROLE_CATEGORIES[number];
 const YEARS_EXPERIENCE = ['0-2','3-5','6-10','10+'] as const;
 const WORK_PREFERENCES = ['Remote','Hybrid','On-site'] as const;
 
-const ALL_SKILLS = [
-  'TypeScript','JavaScript','Python','Go','Java','Rust','C++','Ruby',
-  'React','React Native','Vue','Angular','Node.js','Next.js',
-  'PostgreSQL','MySQL','MongoDB','Redis','GraphQL','REST APIs',
-  'AWS','GCP','Azure','Docker','Kubernetes','Terraform',
-  'Figma','Sketch','Adobe XD','Framer',
-  'Product Strategy','Roadmapping','A/B Testing','Analytics',
-  'SEO','Content','Paid Ads','Email Marketing','Social Media',
-  'Finance','Accounting','FP&A','Operations','Project Management',
-];
+// ALL_SKILLS is now fetched from the skills table — see useEffect in ProfileBuilderScreen
 
 const WHAT_YOU_WANT_OPTIONS = [
   'New challenge','More seniority','Remote work','Better pay',
@@ -184,6 +175,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
   });
   const [errors, setErrors] = useState<FormErrors>({});
   const [loading, setLoading] = useState(false);
+  const [allSkills, setAllSkills] = useState<string[]>([]);
 
   // CV extraction state — separate from the main form, never blocks submission
   const [cvUploading, setCvUploading] = useState(false);
@@ -201,8 +193,14 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
     supabase.auth.getSession().then(async ({ data: { session } }) => {
       if (!session) return;
 
-      // Pre-fill email
-      const email = session.user.email ?? '';
+      // Fetch canonical skills from DB — Requirement 25.5
+      const { data: skillRows } = await supabase
+        .from('skills')
+        .select('name')
+        .order('name');
+      if (skillRows) {
+        setAllSkills(skillRows.map((s: { name: string }) => s.name));
+      }
 
       // Load existing profile if it exists
       const { data: candidate } = await supabase
@@ -500,7 +498,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
 
         <TagSelect
           label="Top skills" selected={form.skills}
-          options={ALL_SKILLS} onToggle={(v) => toggleTag('skills', v, 5)}
+          options={allSkills} onToggle={(v) => toggleTag('skills', v, 5)}
           max={5} error={errors.skills} required
         />
 

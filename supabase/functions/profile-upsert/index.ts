@@ -123,6 +123,38 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const body = validation.body;
 
   // -------------------------------------------------------------------------
+  // 2b. Validate skills against canonical skills_lookup table — Requirement 25.6
+  //     Reject any skill not in the canonical list with a 400 error.
+  // -------------------------------------------------------------------------
+  const serviceClientForSkills = getServiceClient();
+  const { data: canonicalSkillRows, error: skillsLookupError } = await serviceClientForSkills
+    .from("skills")
+    .select("name");
+
+  if (skillsLookupError) {
+    console.error("skills lookup error:", skillsLookupError.message);
+    return jsonResponse({ error: "Failed to validate skills." }, 500);
+  }
+
+  const canonicalSkillNames = new Set(
+    (canonicalSkillRows ?? []).map((r: { name: string }) => r.name.toLowerCase())
+  );
+
+  const invalidSkills = body.skills.filter(
+    (s) => !canonicalSkillNames.has(s.toLowerCase().trim())
+  );
+
+  if (invalidSkills.length > 0) {
+    return jsonResponse(
+      {
+        error: `The following skills are not in the canonical skills list: ${invalidSkills.join(", ")}. Please select skills from the approved list.`,
+        invalid_skills: invalidSkills,
+      },
+      400
+    );
+  }
+
+  // -------------------------------------------------------------------------
   // 3. Upsert into `candidates` — user-scoped client (RLS enforces own row)
   //    ON CONFLICT on auth_user_id → UPDATE
   // -------------------------------------------------------------------------
