@@ -17,6 +17,7 @@ interface Application {
   matched: boolean;
   applied_at: string;
   expires_at: string;
+  hirer_yes: boolean | null;
   roles: { title: string; city: string; work_preference: string } | null;
   // Assessment status — fetched separately
   assessment_complete: boolean;
@@ -49,9 +50,9 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
 
       const { data, error: dbErr } = await supabase
         .from('applications')
-        .select('id,role_id,status,matched,applied_at,expires_at,roles(title,city,work_preference)')
+        .select('id,role_id,status,matched,applied_at,expires_at,hirer_yes,roles(title,city,work_preference)')
         .eq('candidate_id', candidateData.id)
-        .eq('status', 'pending')
+        .in('status', ['pending', 'matched', 'rejected'])
         .order('applied_at', { ascending: false });
 
       if (dbErr) { setError('Failed to load applications.'); setLoading(false); return; }
@@ -149,8 +150,8 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
 
   return (
     <View style={styles.container}>
-      <Text style={styles.heading} accessibilityRole="header">Active applications</Text>
-      <Text style={styles.subheading}>{applications.length} / 5 slots used</Text>
+      <Text style={styles.heading} accessibilityRole="header">Applications</Text>
+      <Text style={styles.subheading}>{applications.filter(a => a.status === 'pending').length} / 5 active slots used</Text>
       {applications.length === 0 ? (
         <View style={styles.center}>
           <Text style={styles.emptyText}>No active applications.</Text>
@@ -166,7 +167,30 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
             const hoursLeft = Math.max(0, Math.round((expiresAt.getTime() - Date.now()) / 3600000));
             const isWithdrawing = withdrawing === item.id;
 
-            // Determine assessment status label and badge colour
+            // Application status badge
+            let appStatusLabel = '';
+            let appStatusStyle = styles.badgePending;
+            let appStatusTextStyle = styles.badgeTextPending;
+
+            if (item.status === 'matched') {
+              appStatusLabel = '✓ Matched';
+              appStatusStyle = styles.badgeDone;
+              appStatusTextStyle = styles.badgeTextDone;
+            } else if (item.status === 'rejected') {
+              appStatusLabel = 'Not progressed';
+              appStatusStyle = styles.badgeRejected;
+              appStatusTextStyle = styles.badgeTextRejected;
+            } else if (item.hirer_yes === true) {
+              appStatusLabel = '👀 Hirer interested';
+              appStatusStyle = styles.badgePartial;
+              appStatusTextStyle = styles.badgeTextPartial;
+            } else {
+              appStatusLabel = 'Under review';
+              appStatusStyle = styles.badgePending;
+              appStatusTextStyle = styles.badgeTextPending;
+            }
+
+            // Assessment status
             let assessmentLabel = '';
             let assessmentBadgeStyle = styles.badgePending;
             let assessmentTextStyle = styles.badgeTextPending;
@@ -185,51 +209,59 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
               assessmentTextStyle = styles.badgeTextPending;
             }
 
-            const canResume = !item.assessment_complete;
+            const canResume = !item.assessment_complete && item.status === 'pending';
+            const canWithdraw = !item.matched && item.status !== 'rejected';
 
             return (
-              <View style={styles.card}>
+              <View style={[styles.card, item.status === 'rejected' && styles.cardRejected]}>
                 <View style={styles.cardTop}>
                   <View style={styles.cardContent}>
                     <Text style={styles.roleTitle}>{item.roles?.title ?? 'Unknown role'}</Text>
                     <Text style={styles.roleMeta}>{item.roles?.city} · {item.roles?.work_preference}</Text>
-                    <Text style={styles.expiry}>Expires in {hoursLeft}h</Text>
+                    {item.status === 'pending' && <Text style={styles.expiry}>Expires in {hoursLeft}h</Text>}
                   </View>
-                  {/* Withdraw — Requirement 7.1; disabled if matched (Req 7.3) */}
-                  <TouchableOpacity
-                    style={[styles.withdrawBtn, (item.matched || isWithdrawing) && styles.withdrawBtnDisabled]}
-                    onPress={() => handleWithdraw(item)}
-                    disabled={item.matched || isWithdrawing}
-                    accessibilityRole="button"
-                    accessibilityLabel={item.matched ? 'Cannot withdraw a matched application' : `Withdraw application for ${item.roles?.title}`}
-                    accessibilityState={{ disabled: item.matched || isWithdrawing }}
-                  >
-                    {isWithdrawing
-                      ? <ActivityIndicator size="small" color="#dc2626" accessibilityLabel="Withdrawing" />
-                      : <Text style={[styles.withdrawBtnText, item.matched && styles.withdrawBtnTextDisabled]}>
-                          {item.matched ? 'Matched' : 'Withdraw'}
-                        </Text>}
-                  </TouchableOpacity>
-                </View>
-
-                {/* Assessment status row */}
-                <View style={styles.assessmentRow}>
-                  <View style={[styles.assessmentBadge, assessmentBadgeStyle]}>
-                    <Text style={[styles.assessmentBadgeText, assessmentTextStyle]}>{assessmentLabel}</Text>
-                  </View>
-                  {canResume && (
+                  {/* Withdraw — Requirement 7.1; disabled if matched or rejected (Req 7.3) */}
+                  {canWithdraw && (
                     <TouchableOpacity
-                      style={styles.resumeBtn}
-                      onPress={() => setResumingAssessment({ roleId: item.role_id, roleTitle: item.roles?.title ?? 'Role' })}
+                      style={[styles.withdrawBtn, isWithdrawing && styles.withdrawBtnDisabled]}
+                      onPress={() => handleWithdraw(item)}
+                      disabled={isWithdrawing}
                       accessibilityRole="button"
-                      accessibilityLabel={`Complete assessment for ${item.roles?.title}`}
+                      accessibilityLabel={`Withdraw application for ${item.roles?.title}`}
+                      accessibilityState={{ disabled: isWithdrawing }}
                     >
-                      <Text style={styles.resumeBtnText}>
-                        {item.assessment_mcq_done ? 'Record voice →' : 'Start assessment →'}
-                      </Text>
+                      {isWithdrawing
+                        ? <ActivityIndicator size="small" color="#dc2626" accessibilityLabel="Withdrawing" />
+                        : <Text style={styles.withdrawBtnText}>Withdraw</Text>}
                     </TouchableOpacity>
                   )}
                 </View>
+
+                {/* Application status row */}
+                <View style={[styles.assessmentBadge, appStatusStyle, { marginBottom: 8 }]}>
+                  <Text style={[styles.assessmentBadgeText, appStatusTextStyle]}>{appStatusLabel}</Text>
+                </View>
+
+                {/* Assessment status row — only show for pending applications */}
+                {item.status === 'pending' && (
+                  <View style={styles.assessmentRow}>
+                    <View style={[styles.assessmentBadge, assessmentBadgeStyle]}>
+                      <Text style={[styles.assessmentBadgeText, assessmentTextStyle]}>{assessmentLabel}</Text>
+                    </View>
+                    {canResume && (
+                      <TouchableOpacity
+                        style={styles.resumeBtn}
+                        onPress={() => setResumingAssessment({ roleId: item.role_id, roleTitle: item.roles?.title ?? 'Role' })}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Complete assessment for ${item.roles?.title}`}
+                      >
+                        <Text style={styles.resumeBtnText}>
+                          {item.assessment_mcq_done ? 'Record voice →' : 'Start assessment →'}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                )}
               </View>
             );
           }}
@@ -271,6 +303,9 @@ const styles = StyleSheet.create({
   badgeTextPartial: { color: '#1d4ed8' },
   badgeDone: { backgroundColor: '#dcfce7' },
   badgeTextDone: { color: '#16a34a' },
+  badgeRejected: { backgroundColor: '#f3f4f6' },
+  badgeTextRejected: { color: '#6b7280' },
+  cardRejected: { opacity: 0.7, borderColor: '#f3f4f6' },
   resumeBtn: { paddingVertical: 4, paddingHorizontal: 8 },
   resumeBtnText: { fontSize: 13, fontWeight: '600', color: '#2563eb' },
   // Shared

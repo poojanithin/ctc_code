@@ -451,7 +451,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const updatePayload =
     decision === "yes"
       ? { hirer_yes: true, updated_at: new Date().toISOString() }
-      : { hirer_yes: false, updated_at: new Date().toISOString() };
+      : { hirer_yes: false, status: "rejected", updated_at: new Date().toISOString() };
 
   const { error: updateError } = await serviceClient
     .from("applications")
