@@ -11,18 +11,20 @@ const MAX_RECORDING_SECONDS = 60;
 
 interface Props {
   roleId: string;
+  assessmentId: string | null;
   question: string;
   onComplete?: () => void;
 }
 
 type ScreenState = 'idle' | 'recording' | 'uploading' | 'queued' | 'error';
 
-export default function VoiceAssessmentScreen({ roleId, question, onComplete }: Props): React.JSX.Element {
+export default function VoiceAssessmentScreen({ roleId, assessmentId, question, onComplete }: Props): React.JSX.Element {
   const [state, setState] = useState<ScreenState>('idle');
   const [timeLeft, setTimeLeft] = useState(MAX_RECORDING_SECONDS);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const recordingRef = useRef<Audio.Recording | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const isStoppingRef = useRef(false);
 
   const stopTimer = useCallback(() => {
     if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
@@ -47,7 +49,13 @@ export default function VoiceAssessmentScreen({ roleId, question, onComplete }: 
       // 60-second max enforcement — Requirement 4.2
       timerRef.current = setInterval(() => {
         setTimeLeft((t) => {
-          if (t <= 1) { stopRecording(); return 0; }
+          if (t <= 1) {
+            clearInterval(timerRef.current!);
+            timerRef.current = null;
+            // Use setTimeout to call stopRecording outside the state updater
+            setTimeout(() => stopRecording(), 0);
+            return 0;
+          }
           return t - 1;
         });
       }, 1000);
@@ -57,8 +65,16 @@ export default function VoiceAssessmentScreen({ roleId, question, onComplete }: 
   }, []);
 
   const stopRecording = useCallback(async () => {
+    if (isStoppingRef.current) {
+      console.log('[Voice] stopRecording called again — already stopping, ignoring');
+      return;
+    }
+    isStoppingRef.current = true;
     stopTimer();
-    if (!recordingRef.current) return;
+    if (!recordingRef.current) {
+      isStoppingRef.current = false;
+      return;
+    }
     setState('uploading');
     try {
       await recordingRef.current.stopAndUnloadAsync();
@@ -73,6 +89,13 @@ export default function VoiceAssessmentScreen({ roleId, question, onComplete }: 
       const formData = new FormData();
       formData.append('audio', { uri, name: 'voice.m4a', type: 'audio/m4a' } as unknown as Blob);
       formData.append('role_id', roleId);
+      if (assessmentId) {
+        formData.append('assessment_id', assessmentId);
+      } else {
+        console.warn('[Voice] No assessment_id available — upload may fail');
+      }
+
+      console.log('[Voice] Uploading audio, role_id:', roleId, 'assessment_id:', assessmentId);
 
       const res = await fetch(edgeFunctionUrl('voice-upload'), {
         method: 'POST',
@@ -81,7 +104,8 @@ export default function VoiceAssessmentScreen({ roleId, question, onComplete }: 
       });
 
       const data = await res.json() as { job_id?: string; status?: string; error?: string };
-      if (!res.ok) { setErrorMsg(data.error ?? 'Upload failed. Please try again.'); setState('error'); return; }
+      console.log('[Voice] Upload response status:', res.status, '| body:', JSON.stringify(data));
+      if (!res.ok) { setErrorMsg(data.error ?? 'Upload failed. Please try again.'); setState('error'); isStoppingRef.current = false; return; }
 
       setState('queued');
       // Notify parent after a short delay so user sees the "processing" state
@@ -89,8 +113,9 @@ export default function VoiceAssessmentScreen({ roleId, question, onComplete }: 
     } catch {
       setErrorMsg('Upload failed. Please check your connection and try again.');
       setState('error');
+      isStoppingRef.current = false;
     }
-  }, [roleId, onComplete, stopTimer]);
+  }, [roleId, assessmentId, onComplete, stopTimer]);
 
   // Cleanup on unmount
   useEffect(() => {

@@ -1,5 +1,6 @@
 /**
  * ActiveApplicationsScreen — list active applications with Withdraw action.
+ * Also shows assessment status and allows resuming incomplete assessments.
  * Requirements: 7.1, 7.2, 7.3
  */
 import React, { useState, useEffect, useCallback } from 'react';
@@ -7,6 +8,7 @@ import {
   View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, Alert,
 } from 'react-native';
 import { supabase, edgeFunctionUrl } from '../lib/supabase';
+import AssessmentFlowScreen from './AssessmentFlowScreen';
 
 interface Application {
   id: string;
@@ -16,6 +18,10 @@ interface Application {
   applied_at: string;
   expires_at: string;
   roles: { title: string; city: string; work_preference: string } | null;
+  // Assessment status — fetched separately
+  assessment_complete: boolean;
+  assessment_mcq_done: boolean;
+  assessment_voice_done: boolean;
 }
 
 export default function ActiveApplicationsScreen(): React.JSX.Element {
@@ -23,6 +29,8 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [withdrawing, setWithdrawing] = useState<string | null>(null);
+  // When set, renders AssessmentFlowScreen for that role inline
+  const [resumingAssessment, setResumingAssessment] = useState<{ roleId: string; roleTitle: string } | null>(null);
 
   const fetchApplications = useCallback(async () => {
     setLoading(true);
@@ -47,7 +55,25 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
         .order('applied_at', { ascending: false });
 
       if (dbErr) { setError('Failed to load applications.'); setLoading(false); return; }
-      setApplications((data ?? []) as Application[]);
+
+      // Fetch assessment status for each application
+      const enriched = await Promise.all((data ?? []).map(async (app) => {
+        const { data: assessment } = await supabase
+          .from('assessments')
+          .select('is_complete, is_valid, mcq_completed_at, voice_completed_at')
+          .eq('candidate_id', candidateData.id)
+          .eq('role_id', app.role_id)
+          .maybeSingle();
+
+        return {
+          ...app,
+          assessment_complete: assessment?.is_complete === true && assessment?.is_valid === true,
+          assessment_mcq_done: !!assessment?.mcq_completed_at,
+          assessment_voice_done: !!assessment?.voice_completed_at,
+        } as Application;
+      }));
+
+      setApplications(enriched);
     } catch {
       setError('Network error. Please try again.');
     } finally {
@@ -80,8 +106,8 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
               if (res.ok) {
                 setApplications((prev) => prev.filter((a) => a.id !== app.id));
               } else {
-                const data = await res.json() as { error?: string };
-                Alert.alert('Error', data.error ?? 'Failed to withdraw. Please try again.');
+                const resData = await res.json() as { error?: string };
+                Alert.alert('Error', resData.error ?? 'Failed to withdraw. Please try again.');
               }
             } catch {
               Alert.alert('Error', 'Network error. Please try again.');
@@ -93,6 +119,19 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
       ]
     );
   }, []);
+
+  // If resuming an assessment, render it full-screen
+  if (resumingAssessment) {
+    return (
+      <AssessmentFlowScreen
+        roleId={resumingAssessment.roleId}
+        onComplete={() => {
+          setResumingAssessment(null);
+          fetchApplications(); // refresh to show updated assessment status
+        }}
+      />
+    );
+  }
 
   if (loading) {
     return <View style={styles.center}><ActivityIndicator size="large" color="#111827" accessibilityLabel="Loading applications" /></View>;
@@ -126,28 +165,71 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
             const expiresAt = new Date(item.expires_at);
             const hoursLeft = Math.max(0, Math.round((expiresAt.getTime() - Date.now()) / 3600000));
             const isWithdrawing = withdrawing === item.id;
+
+            // Determine assessment status label and badge colour
+            let assessmentLabel = '';
+            let assessmentBadgeStyle = styles.badgePending;
+            let assessmentTextStyle = styles.badgeTextPending;
+
+            if (item.assessment_complete) {
+              assessmentLabel = '✓ Assessment done';
+              assessmentBadgeStyle = styles.badgeDone;
+              assessmentTextStyle = styles.badgeTextDone;
+            } else if (item.assessment_mcq_done) {
+              assessmentLabel = 'Voice pending';
+              assessmentBadgeStyle = styles.badgePartial;
+              assessmentTextStyle = styles.badgeTextPartial;
+            } else {
+              assessmentLabel = 'Assessment required';
+              assessmentBadgeStyle = styles.badgePending;
+              assessmentTextStyle = styles.badgeTextPending;
+            }
+
+            const canResume = !item.assessment_complete;
+
             return (
               <View style={styles.card}>
-                <View style={styles.cardContent}>
-                  <Text style={styles.roleTitle}>{item.roles?.title ?? 'Unknown role'}</Text>
-                  <Text style={styles.roleMeta}>{item.roles?.city} · {item.roles?.work_preference}</Text>
-                  <Text style={styles.expiry}>Expires in {hoursLeft}h</Text>
+                <View style={styles.cardTop}>
+                  <View style={styles.cardContent}>
+                    <Text style={styles.roleTitle}>{item.roles?.title ?? 'Unknown role'}</Text>
+                    <Text style={styles.roleMeta}>{item.roles?.city} · {item.roles?.work_preference}</Text>
+                    <Text style={styles.expiry}>Expires in {hoursLeft}h</Text>
+                  </View>
+                  {/* Withdraw — Requirement 7.1; disabled if matched (Req 7.3) */}
+                  <TouchableOpacity
+                    style={[styles.withdrawBtn, (item.matched || isWithdrawing) && styles.withdrawBtnDisabled]}
+                    onPress={() => handleWithdraw(item)}
+                    disabled={item.matched || isWithdrawing}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.matched ? 'Cannot withdraw a matched application' : `Withdraw application for ${item.roles?.title}`}
+                    accessibilityState={{ disabled: item.matched || isWithdrawing }}
+                  >
+                    {isWithdrawing
+                      ? <ActivityIndicator size="small" color="#dc2626" accessibilityLabel="Withdrawing" />
+                      : <Text style={[styles.withdrawBtnText, item.matched && styles.withdrawBtnTextDisabled]}>
+                          {item.matched ? 'Matched' : 'Withdraw'}
+                        </Text>}
+                  </TouchableOpacity>
                 </View>
-                {/* Requirement 7.1 — Withdraw action; disabled if matched (Req 7.3) */}
-                <TouchableOpacity
-                  style={[styles.withdrawBtn, (item.matched || isWithdrawing) && styles.withdrawBtnDisabled]}
-                  onPress={() => handleWithdraw(item)}
-                  disabled={item.matched || isWithdrawing}
-                  accessibilityRole="button"
-                  accessibilityLabel={item.matched ? 'Cannot withdraw a matched application' : `Withdraw application for ${item.roles?.title}`}
-                  accessibilityState={{ disabled: item.matched || isWithdrawing }}
-                >
-                  {isWithdrawing
-                    ? <ActivityIndicator size="small" color="#dc2626" accessibilityLabel="Withdrawing" />
-                    : <Text style={[styles.withdrawBtnText, item.matched && styles.withdrawBtnTextDisabled]}>
-                        {item.matched ? 'Matched' : 'Withdraw'}
-                      </Text>}
-                </TouchableOpacity>
+
+                {/* Assessment status row */}
+                <View style={styles.assessmentRow}>
+                  <View style={[styles.assessmentBadge, assessmentBadgeStyle]}>
+                    <Text style={[styles.assessmentBadgeText, assessmentTextStyle]}>{assessmentLabel}</Text>
+                  </View>
+                  {canResume && (
+                    <TouchableOpacity
+                      style={styles.resumeBtn}
+                      onPress={() => setResumingAssessment({ roleId: item.role_id, roleTitle: item.roles?.title ?? 'Role' })}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Complete assessment for ${item.roles?.title}`}
+                    >
+                      <Text style={styles.resumeBtnText}>
+                        {item.assessment_mcq_done ? 'Record voice →' : 'Start assessment →'}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
               </View>
             );
           }}
@@ -164,9 +246,10 @@ const styles = StyleSheet.create({
   subheading: { fontSize: 14, color: '#6b7280', paddingHorizontal: 24, marginBottom: 20 },
   list: { paddingHorizontal: 24, paddingBottom: 40 },
   card: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 16, marginBottom: 12, backgroundColor: '#fff',
+    borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12,
+    padding: 16, marginBottom: 12, backgroundColor: '#fff',
   },
+  cardTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12 },
   cardContent: { flex: 1, marginRight: 12 },
   roleTitle: { fontSize: 16, fontWeight: '600', color: '#111827', marginBottom: 4 },
   roleMeta: { fontSize: 13, color: '#6b7280', marginBottom: 4 },
@@ -178,6 +261,19 @@ const styles = StyleSheet.create({
   withdrawBtnDisabled: { borderColor: '#e5e7eb' },
   withdrawBtnText: { fontSize: 14, fontWeight: '600', color: '#dc2626' },
   withdrawBtnTextDisabled: { color: '#9ca3af' },
+  // Assessment status row
+  assessmentRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  assessmentBadge: { borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4 },
+  assessmentBadgeText: { fontSize: 12, fontWeight: '600' },
+  badgePending: { backgroundColor: '#fef3c7' },
+  badgeTextPending: { color: '#92400e' },
+  badgePartial: { backgroundColor: '#eff6ff' },
+  badgeTextPartial: { color: '#1d4ed8' },
+  badgeDone: { backgroundColor: '#dcfce7' },
+  badgeTextDone: { color: '#16a34a' },
+  resumeBtn: { paddingVertical: 4, paddingHorizontal: 8 },
+  resumeBtnText: { fontSize: 13, fontWeight: '600', color: '#2563eb' },
+  // Shared
   emptyText: { fontSize: 16, fontWeight: '600', color: '#111827', marginBottom: 8 },
   emptySubtext: { fontSize: 14, color: '#6b7280' },
   errorText: { fontSize: 15, color: '#dc2626', textAlign: 'center', marginBottom: 16 },

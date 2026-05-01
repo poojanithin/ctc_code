@@ -21,6 +21,35 @@ interface ReviewCandidate {
   profile_completeness: number | null;
 }
 
+/**
+ * Compute an overall match score (0–100%) from the ranking components
+ * stored in review_queue. Mirrors the matching engine's weighted formula.
+ *
+ * weights: skills 35%, mcq 25%, voice 20%, profile 10%, (selectivity+recency 10% — not available here, default 0.5)
+ */
+function computeMatchScore(candidate: ReviewCandidate, maxSkillsOverlap = 8): number {
+  const skillsNorm = Math.min(candidate.skills_overlap_count / maxSkillsOverlap, 1);
+  const mcqNorm = candidate.mcq_score != null ? candidate.mcq_score / 100 : 0;
+  const voiceNorm = candidate.voice_score != null ? candidate.voice_score / 10 : 0;
+  const profileNorm = candidate.profile_completeness ?? 0;
+  const defaultNorm = 0.5; // selectivity + recency default
+
+  const score =
+    skillsNorm * 0.35 +
+    mcqNorm * 0.25 +
+    voiceNorm * 0.20 +
+    profileNorm * 0.10 +
+    defaultNorm * 0.10;
+
+  return Math.round(score * 100);
+}
+
+function matchScoreColor(score: number): string {
+  if (score >= 70) return '#16a34a';
+  if (score >= 45) return '#f59e0b';
+  return '#dc2626';
+}
+
 interface Props {
   params: { roleId: string };
 }
@@ -33,6 +62,7 @@ export default function CandidateReviewPage({ params }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [deciding, setDeciding] = useState(false);
   const [reviewedToday, setReviewedToday] = useState(0);
+  const [roleSkills, setRoleSkills] = useState<{ required: string[]; niceToHave: string[] }>({ required: [], niceToHave: [] });
   const supabase = createClient();
 
   const fetchQueue = useCallback(async () => {
@@ -41,6 +71,20 @@ export default function CandidateReviewPage({ params }: Props) {
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { window.location.href = '/auth'; return; }
+
+      // Fetch role skills alongside the queue — needed for skills breakdown display
+      const { data: roleData } = await supabase
+        .from('roles')
+        .select('required_skills,nice_to_have_skills')
+        .eq('id', roleId)
+        .single();
+
+      if (roleData) {
+        setRoleSkills({
+          required: (roleData.required_skills ?? []) as string[],
+          niceToHave: (roleData.nice_to_have_skills ?? []) as string[],
+        });
+      }
 
       // Fetch review queue for this role (unreviewed candidates)
       const { data: queueData, error: qErr } = await supabase
@@ -157,10 +201,24 @@ export default function CandidateReviewPage({ params }: Props) {
       ) : (
         <>
           <div style={styles.card} role="region" aria-label="Candidate card">
-            {/* Skills match strength */}
+            {/* Overall match score */}
             <div style={styles.matchRow}>
-              <span style={styles.matchLabel}>Skills match</span>
-              <span style={styles.matchValue}>{candidate.skills_overlap_count} overlapping skills</span>
+              <span style={styles.matchLabel}>Match score</span>
+              <div style={styles.matchScoreRight}>
+                <span style={{ ...styles.matchScoreBadge, backgroundColor: matchScoreColor(computeMatchScore(candidate, roleSkills.required.length || 8)) }}>
+                  {computeMatchScore(candidate, roleSkills.required.length || 8)}%
+                </span>
+                <span style={styles.matchBreakdown}>
+                  {(() => {
+                    const candidateSkillsLower = candidate.skills.map(s => s.toLowerCase());
+                    const reqMatches = roleSkills.required.filter(s => candidateSkillsLower.includes(s.toLowerCase())).length;
+                    const niceMatches = roleSkills.niceToHave.filter(s => candidateSkillsLower.includes(s.toLowerCase())).length;
+                    const reqPart = `${reqMatches}/${roleSkills.required.length} required`;
+                    const nicePart = roleSkills.niceToHave.length > 0 ? ` · ${niceMatches}/${roleSkills.niceToHave.length} preferred` : '';
+                    return `${reqPart}${nicePart} · MCQ ${candidate.mcq_score != null ? `${Math.round(candidate.mcq_score)}%` : '—'} · Voice ${candidate.voice_score != null ? `${candidate.voice_score}/10` : '—'}`;
+                  })()}
+                </span>
+              </div>
             </div>
 
             {/* Top 5 skills — Req 12.1, no name/photo/demographics — Req 12.2 */}
@@ -232,6 +290,9 @@ const styles: Record<string, React.CSSProperties> = {
   matchRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', paddingBottom: '16px', borderBottom: '1px solid #f3f4f6' },
   matchLabel: { fontSize: '13px', fontWeight: 600, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em' },
   matchValue: { fontSize: '15px', fontWeight: 700, color: '#2563eb' },
+  matchScoreRight: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' },
+  matchScoreBadge: { color: '#fff', fontWeight: 700, fontSize: '20px', borderRadius: '8px', padding: '2px 12px' },
+  matchBreakdown: { fontSize: '12px', color: '#9ca3af' },
   section: { marginBottom: '20px' },
   sectionLabel: { fontSize: '12px', fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '8px', margin: '0 0 8px' },
   skillsRow: { display: 'flex', flexWrap: 'wrap', gap: '6px' },

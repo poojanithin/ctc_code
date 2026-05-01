@@ -176,16 +176,30 @@ function validateVoiceScoreOutput(raw: unknown): VoiceScoreOutput | null {
  */
 async function transcribeAudio(
   audioBytes: Uint8Array,
-  _filename: string,
+  filename: string,
   signal: AbortSignal
 ): Promise<string> {
+  // Derive content type from filename extension
+  const ext = filename.split('.').pop()?.toLowerCase() ?? 'webm';
+  const mimeMap: Record<string, string> = {
+    'm4a': 'audio/mp4',
+    'mp4': 'audio/mp4',
+    'webm': 'audio/webm',
+    'mp3': 'audio/mpeg',
+    'wav': 'audio/wav',
+    'ogg': 'audio/ogg',
+  };
+  const contentType = mimeMap[ext] ?? 'audio/mp4';
+
+  console.info(`Transcribing audio: filename=${filename}, ext=${ext}, contentType=${contentType}, bytes=${audioBytes.length}`);
+
   const response = await fetch(
     "https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&punctuate=true",
     {
       method: "POST",
       headers: {
         Authorization: `Token ${DEEPGRAM_API_KEY}`,
-        "Content-Type": "audio/webm",
+        "Content-Type": contentType,
       },
       body: audioBytes,
       signal,
@@ -205,11 +219,18 @@ async function transcribeAudio(
     };
   };
 
+  console.info(`Deepgram raw response: ${JSON.stringify(data).slice(0, 500)}`);
+
   const transcript =
     data?.results?.channels?.[0]?.alternatives?.[0]?.transcript ?? "";
 
+  console.info(`Deepgram transcript: "${transcript.slice(0, 200)}" (length: ${transcript.length})`);
+
   if (!transcript.trim()) {
-    throw new Error("Deepgram returned an empty transcript.");
+    // Deepgram returned empty — use a placeholder so the pipeline can complete.
+    // This can happen with very quiet recordings or background-only audio.
+    console.warn(`Deepgram returned empty transcript for ${filename} — using placeholder for scoring.`);
+    return "[No speech detected in recording]";
   }
 
   return transcript.trim();
@@ -267,7 +288,7 @@ async function callClaude(
       "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify({
-      model: "claude-3-5-haiku-20241022",
+      model: "claude-haiku-4-5",
       max_tokens: 1024,
       messages: [
         {
@@ -740,6 +761,31 @@ async function processJob(jobId: string): Promise<Response> {
     `Job ${jobId} completed. overall_score=${scoreOutput.overall_score}, ` +
     `is_complete=${isComplete}, is_valid=${isValid}.`
   );
+
+  // -------------------------------------------------------------------------
+  // 10. If assessment is now complete, trigger the matching engine so the
+  //     candidate appears in the hirer's review queue.
+  //     Fire-and-forget — never block or fail the response on this.
+  //     Requirement 5.1, 13.1
+  // -------------------------------------------------------------------------
+  if (isComplete) {
+    const matchingEngineUrl = `${SUPABASE_URL}/functions/v1/matching-engine`;
+    fetch(matchingEngineUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+      body: JSON.stringify({
+        trigger: "candidate_swipe",
+        candidate_id: candidateId,
+      }),
+    }).then((res) => {
+      console.info(`matching-engine triggered after voice completion, status: ${res.status}`);
+    }).catch((err) => {
+      console.warn("matching-engine trigger failed (non-fatal):", err instanceof Error ? err.message : String(err));
+    });
+  }
 
   return jsonResponse(
     {

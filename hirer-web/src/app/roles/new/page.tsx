@@ -23,6 +23,11 @@ interface MCQQuestion {
   tag: string;
 }
 
+interface VoiceQuestion {
+  question_text: string;
+  tag: string;
+}
+
 export default function NewRolePage() {
   const [form, setForm] = useState({
     title: '', category: '', week_one: '', experience_needed: '',
@@ -31,6 +36,7 @@ export default function NewRolePage() {
   });
   const [questions, setQuestions] = useState<MCQQuestion[]>([]);
   const [newQ, setNewQ] = useState<MCQQuestion>({ question_text: '', option_a: '', option_b: '', option_c: '', option_d: '', correct_answer: 'A', tag: '' });
+  const [voiceQuestion, setVoiceQuestion] = useState<VoiceQuestion>({ question_text: '', tag: '' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
@@ -67,13 +73,18 @@ export default function NewRolePage() {
       setError('Salary minimum and maximum are required.');
       return;
     }
+    // Voice question is required — candidates need it for the voice assessment
+    if (!voiceQuestion.question_text.trim() || !voiceQuestion.tag.trim()) {
+      setError('A voice question is required. Candidates will record a response to it during their assessment.');
+      return;
+    }
 
     setLoading(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { window.location.href = '/auth'; return; }
 
-      // Step 1: Save any new questions to the question bank first,
+      // Step 1: Save any new MCQ questions to the question bank first,
       // then collect their IDs to pass to role-post
       const mcqQuestionIds: string[] = [];
 
@@ -110,7 +121,27 @@ export default function NewRolePage() {
         }
       }
 
-      // Step 2: Post the role with question IDs
+      // Step 2: Save the voice question to the question bank
+      const vqRes = await fetch(`${edgeFunctionUrl('question-bank')}/voice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({
+          question_text: voiceQuestion.question_text.trim(),
+          tag: voiceQuestion.tag.trim(),
+        }),
+      });
+      const vqData = await vqRes.json() as { question_id?: string; id?: string; error?: string };
+      if (!vqRes.ok) {
+        setError(vqData.error ?? 'Failed to save voice question.');
+        return;
+      }
+      const voiceQuestionId = vqData.question_id ?? vqData.id;
+      if (!voiceQuestionId) {
+        setError('Failed to get voice question ID after saving.');
+        return;
+      }
+
+      // Step 3: Post the role with MCQ and voice question IDs
       const res = await fetch(edgeFunctionUrl('role-post'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
@@ -119,6 +150,7 @@ export default function NewRolePage() {
           salary_min: parseInt(form.salary_min, 10),
           salary_max: parseInt(form.salary_max, 10),
           mcq_question_ids: mcqQuestionIds,
+          voice_question_id: voiceQuestionId,
         }),
       });
       const data = await res.json() as { error?: string };
@@ -130,7 +162,7 @@ export default function NewRolePage() {
     } finally {
       setLoading(false);
     }
-  }, [form, questions, supabase]);
+  }, [form, questions, voiceQuestion, supabase]);
 
   if (success) return <div style={styles.center}><p style={{ color: '#16a34a', fontSize: '18px', fontWeight: 600 }}>✓ Role posted! Redirecting…</p></div>;
 
@@ -212,6 +244,39 @@ export default function NewRolePage() {
           </div>
         </section>
 
+        {/* Voice question — Requirement 4.1 */}
+        <section style={styles.section}>
+          <h2 style={styles.sectionHeading}>
+            Voice question{' '}
+            <span style={{ color: voiceQuestion.question_text.trim() ? '#16a34a' : '#dc2626' }}>
+              ({voiceQuestion.question_text.trim() ? '✓ set' : 'required'})
+            </span>
+          </h2>
+          <p style={styles.voiceHint}>
+            Candidates will record a 60-second voice response to this question. Write one clear, open-ended question.
+          </p>
+          <div style={styles.newQuestionForm}>
+            <Field label="Question text *">
+              <input
+                style={styles.input}
+                value={voiceQuestion.question_text}
+                onChange={(e) => { setVoiceQuestion((p) => ({ ...p, question_text: e.target.value })); }}
+                placeholder="e.g. Tell us about a technical challenge you solved and how you approached it."
+                aria-required="true"
+              />
+            </Field>
+            <Field label="Tag *">
+              <input
+                style={styles.input}
+                value={voiceQuestion.tag}
+                onChange={(e) => { setVoiceQuestion((p) => ({ ...p, tag: e.target.value })); }}
+                placeholder="e.g. Problem Solving"
+                aria-required="true"
+              />
+            </Field>
+          </div>
+        </section>
+
         <button type="submit" style={styles.submitBtn} disabled={loading} aria-busy={loading}>
           {loading ? 'Posting…' : 'Post role'}
         </button>
@@ -247,4 +312,5 @@ const styles: Record<string, React.CSSProperties> = {
   newQuestionForm: { border: '1px dashed #d1d5db', borderRadius: '8px', padding: '20px', marginTop: '12px' },
   addQBtn: { backgroundColor: '#f3f4f6', border: '1px solid #d1d5db', borderRadius: '8px', padding: '10px 16px', fontSize: '14px', cursor: 'pointer', fontWeight: 500 },
   submitBtn: { backgroundColor: '#111827', color: '#fff', border: 'none', borderRadius: '8px', padding: '14px', fontSize: '16px', fontWeight: 600, cursor: 'pointer', marginTop: '8px' },
+  voiceHint: { fontSize: '13px', color: '#6b7280', marginBottom: '12px', lineHeight: '1.5' },
 };

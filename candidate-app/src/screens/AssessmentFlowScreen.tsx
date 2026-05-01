@@ -25,38 +25,79 @@ interface Props {
 export default function AssessmentFlowScreen({ roleId, onComplete }: Props): React.JSX.Element {
   const [stage, setStage] = useState<Stage>('loading');
   const [voiceQuestion, setVoiceQuestion] = useState<string>('Tell us about a challenge you solved and how you approached it.');
+  const [assessmentId, setAssessmentId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Fetch the voice question for this role on mount
+  // Fetch the voice question and assessment_id for this role on mount
   useEffect(() => {
     (async () => {
+      console.log('[AssessmentFlow] Mounting for role:', roleId);
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session) { setError('Not authenticated.'); return; }
 
-        // Fetch voice question for this role
-        const { data } = await supabase
+        console.log('[AssessmentFlow] Fetching voice question for role:', roleId);
+        const { data, error: dbErr } = await supabase
           .from('role_voice_questions')
           .select('voice_questions(question_text)')
           .eq('role_id', roleId)
           .limit(1)
           .single();
 
+        console.log('[AssessmentFlow] Voice question fetch result:', JSON.stringify(data), 'error:', dbErr?.message);
+
         if (data?.voice_questions) {
           const vq = data.voice_questions as { question_text: string } | { question_text: string }[];
           const questionText = Array.isArray(vq) ? vq[0]?.question_text : vq?.question_text;
-          if (questionText) setVoiceQuestion(questionText);
+          if (questionText) {
+            console.log('[AssessmentFlow] Voice question set:', questionText);
+            setVoiceQuestion(questionText);
+          } else {
+            console.warn('[AssessmentFlow] Voice question text empty — using default');
+          }
+        } else {
+          console.warn('[AssessmentFlow] No voice question found for role — using default');
         }
-      } catch { /* use default question */ }
+
+        // Fetch the existing assessment_id for this candidate+role
+        // Needed so VoiceAssessmentScreen can pass it to voice-upload
+        const { data: candidateData } = await supabase
+          .from('candidates')
+          .select('id')
+          .eq('auth_user_id', session.user.id)
+          .single();
+
+        if (candidateData) {
+          const { data: assessmentData } = await supabase
+            .from('assessments')
+            .select('id')
+            .eq('candidate_id', candidateData.id)
+            .eq('role_id', roleId)
+            .maybeSingle();
+
+          if (assessmentData?.id) {
+            console.log('[AssessmentFlow] Found existing assessment_id:', assessmentData.id);
+            setAssessmentId(assessmentData.id);
+          } else {
+            console.log('[AssessmentFlow] No existing assessment — MCQ screen will create one');
+          }
+        }
+      } catch (err) {
+        console.warn('[AssessmentFlow] Setup fetch failed (using defaults):', err);
+      }
+      console.log('[AssessmentFlow] Advancing to MCQ stage');
       setStage('mcq');
     })();
   }, [roleId]);
 
-  const handleMCQComplete = useCallback(() => {
+  const handleMCQComplete = useCallback((completedAssessmentId?: string) => {
+    console.log('[AssessmentFlow] MCQ complete — advancing to voice stage, assessment_id:', completedAssessmentId ?? assessmentId);
+    if (completedAssessmentId) setAssessmentId(completedAssessmentId);
     setStage('voice');
-  }, []);
+  }, [assessmentId]);
 
   const handleVoiceComplete = useCallback(async () => {
+    console.log('[AssessmentFlow] Voice complete — advancing to done stage');
     setStage('done');
 
     // Trigger matching engine after both assessments complete
@@ -130,6 +171,7 @@ export default function AssessmentFlowScreen({ roleId, onComplete }: Props): Rea
         </View>
         <VoiceAssessmentScreen
           roleId={roleId}
+          assessmentId={assessmentId}
           question={voiceQuestion}
           onComplete={handleVoiceComplete}
         />

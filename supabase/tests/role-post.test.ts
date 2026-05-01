@@ -312,3 +312,102 @@ describe("UUID validation in mcq_question_ids (Requirement 10.5)", () => {
     expect(UUID_REGEX.test("")).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// 5. Voice question validation — Requirement 4.1
+// ---------------------------------------------------------------------------
+
+describe("Voice question validation (Requirement 4.1)", () => {
+  it("accepts a body without voice_question_id (field is optional in validation)", () => {
+    // voice_question_id is optional at the validation layer — the UI enforces
+    // it is present before submission, but the validator does not require it
+    const result = validateRolePostBody(validBody());
+    expect(result.valid).toBe(true);
+  });
+
+  it("accepts a body with a valid voice_question_id UUID", () => {
+    const result = validateRolePostBody(
+      validBody({ voice_question_id: VALID_UUID_1 })
+    );
+    expect(result.valid).toBe(true);
+  });
+
+  it("rejects an invalid UUID string as voice_question_id with 400", () => {
+    const result = validateRolePostBody(
+      validBody({ voice_question_id: "not-a-uuid" })
+    );
+    expect(result.valid).toBe(false);
+    if (!result.valid) {
+      expect(result.status).toBe(400);
+      expect(result.error).toBe("voice_question_id must be a valid UUID.");
+    }
+  });
+
+  it("rejects a plain integer string as voice_question_id with 400", () => {
+    const result = validateRolePostBody(
+      validBody({ voice_question_id: "12345" })
+    );
+    expect(result.valid).toBe(false);
+    if (!result.valid) {
+      expect(result.status).toBe(400);
+      expect(result.error).toBe("voice_question_id must be a valid UUID.");
+    }
+  });
+
+  it("rejects a UUID missing hyphens as voice_question_id with 400", () => {
+    const result = validateRolePostBody(
+      validBody({ voice_question_id: "a1b2c3d4e5f67890abcdef1234567890" })
+    );
+    expect(result.valid).toBe(false);
+    if (!result.valid) {
+      expect(result.status).toBe(400);
+      expect(result.error).toBe("voice_question_id must be a valid UUID.");
+    }
+  });
+
+  it("accepts voice_question_id = undefined (treated as not provided)", () => {
+    const body = validBody();
+    delete body.voice_question_id;
+    const result = validateRolePostBody(body);
+    expect(result.valid).toBe(true);
+  });
+
+  it("accepts voice_question_id = null (treated as not provided)", () => {
+    const result = validateRolePostBody(
+      validBody({ voice_question_id: null })
+    );
+    expect(result.valid).toBe(true);
+  });
+
+  it("preserves voice_question_id in the validated body when provided", () => {
+    const result = validateRolePostBody(
+      validBody({ voice_question_id: VALID_UUID_2 })
+    );
+    expect(result.valid).toBe(true);
+    if (result.valid) {
+      expect(result.body.voice_question_id).toBe(VALID_UUID_2);
+    }
+  });
+
+  it("validated body has no voice_question_id when not provided", () => {
+    const result = validateRolePostBody(validBody());
+    expect(result.valid).toBe(true);
+    if (result.valid) {
+      expect(result.body.voice_question_id).toBeUndefined();
+    }
+  });
+
+  it("voice_question_id validation is independent of mcq_question_ids — both valid together", () => {
+    const result = validateRolePostBody(
+      validBody({
+        mcq_question_ids: [VALID_UUID_1, VALID_UUID_2, VALID_UUID_3],
+        voice_question_id: VALID_UUID_4,
+      })
+    );
+    expect(result.valid).toBe(true);
+    if (result.valid) {
+      expect(result.body.mcq_question_ids).toHaveLength(3);
+      expect(result.body.voice_question_id).toBe(VALID_UUID_4);
+    }
+  });
+});

@@ -102,7 +102,7 @@ export default function QuestionBankPage() {
     await fetchQuestions();
   }, [supabase, fetchQuestions]);
 
-  const allTags = [...new Set(questions.map((q) => q.tag).filter(Boolean))];
+  const allTags = Array.from(new Set(questions.map((q) => q.tag).filter(Boolean)));
   const filtered = questions.filter((q) => {
     const matchesSearch = !search || q.question_text.toLowerCase().includes(search.toLowerCase());
     const matchesTag = !tagFilter || q.tag === tagFilter;
