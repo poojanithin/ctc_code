@@ -124,6 +124,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
   const [extractError, setExtractError] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [skillsDiscardedCount, setSkillsDiscardedCount] = useState(0);
 
   const [profile, setProfile] = useState<ExtractedProfile>({
     first_name: '', last_name: '', contact_email: '',
@@ -169,6 +170,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
 
       const data = await res.json() as {
         extracted?: Record<string, unknown>;
+        skills_discarded_count?: number;
         error?: string;
       };
 
@@ -179,6 +181,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
       }
 
       const ext = data.extracted;
+      const discarded = data.skills_discarded_count ?? 0;
 
       // Map extracted fields to editable profile state
       setProfile({
@@ -201,6 +204,10 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
           ? (ext.experience_timeline as Array<{ domain: string; years: number }>)
           : [],
       });
+
+      if (discarded > 0) {
+        setSkillsDiscardedCount(discarded);
+      }
 
       setConfirmed(false);
       setStep('review');
@@ -400,6 +407,13 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         {/* Skills */}
         <View style={styles.fieldGroup}>
           <Text style={styles.label}>Skills * <Text style={styles.hint}>(up to 5)</Text></Text>
+          {skillsDiscardedCount > 0 && (
+            <View style={styles.skillsDiscardedNote}>
+              <Text style={styles.skillsDiscardedText}>
+                {skillsDiscardedCount} skill{skillsDiscardedCount > 1 ? 's' : ''} from your CV were not recognised and have been removed. You can add them manually below.
+              </Text>
+            </View>
+          )}
           {profile.skills.map((skill, i) => (
             <View key={i} style={styles.skillRow}>
               <TextInput
@@ -581,6 +595,8 @@ const styles = StyleSheet.create({
   removeSkillBtnText: { fontSize: 14, color: '#dc2626' },
   addSkillBtn: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, paddingVertical: 10, alignItems: 'center', borderStyle: 'dashed' },
   addSkillBtnText: { fontSize: 14, color: '#6b7280' },
+  skillsDiscardedNote: { backgroundColor: '#fef3c7', borderRadius: 6, padding: 10, marginBottom: 10 },
+  skillsDiscardedText: { fontSize: 13, color: '#92400e', lineHeight: 18 },
   // Projects
   projectEditCard: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 12, marginBottom: 8, backgroundColor: '#f9fafb' },
   projectCard: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 12, marginBottom: 8, backgroundColor: '#f9fafb' },

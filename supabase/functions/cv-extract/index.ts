@@ -279,6 +279,110 @@ async function extractFromClaude(pdfBase64: string, mode: "onboarding" | "update
 }
 
 // ---------------------------------------------------------------------------
+// Skill normalisation — fuzzy match extracted skills to canonical skills table
+// ---------------------------------------------------------------------------
+
+/**
+ * Compute a similarity score (0–100) between a raw extracted skill and a
+ * canonical skill name. Uses a layered approach:
+ *   1. Exact match (case-insensitive) → 100
+ *   2. One is a substring of the other (normalised) → 90
+ *   3. Token overlap ratio → scaled 0–85
+ *
+ * This handles common cases:
+ *   "Node" → "Node.js" (substring)
+ *   "Postgres" → "PostgreSQL" (substring)
+ *   "AWS" → "AWS" (exact)
+ *   "RAG Systems" → no canonical match (low token overlap)
+ */
+function skillSimilarity(raw: string, canonical: string): number {
+  const r = raw.toLowerCase().trim();
+  const c = canonical.toLowerCase().trim();
+
+  // 1. Exact match
+  if (r === c) return 100;
+
+  // 2. Substring match — one contains the other
+  if (c.includes(r) || r.includes(c)) return 90;
+
+  // 3. Token overlap ratio
+  const rTokens = new Set(r.split(/[\s\-_.\/]+/).filter(Boolean));
+  const cTokens = new Set(c.split(/[\s\-_.\/]+/).filter(Boolean));
+
+  let overlap = 0;
+  for (const t of rTokens) {
+    if (cTokens.has(t)) overlap++;
+    // Partial token match — e.g. "postgres" in "postgresql"
+    else {
+      for (const ct of cTokens) {
+        if (ct.includes(t) || t.includes(ct)) { overlap += 0.7; break; }
+      }
+    }
+  }
+
+  const union = rTokens.size + cTokens.size - overlap;
+  if (union === 0) return 0;
+  return Math.round((overlap / union) * 85);
+}
+
+/**
+ * Normalise an array of raw extracted skills against the canonical skills table.
+ *
+ * Returns:
+ *   - normalisedSkills: array of canonical skill names (max 5, above threshold)
+ *   - discardedCount: number of raw skills that had no canonical match
+ */
+async function normaliseSkills(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  rawSkills: string[],
+  threshold = 80
+): Promise<{ normalisedSkills: string[]; discardedCount: number }> {
+  if (rawSkills.length === 0) return { normalisedSkills: [], discardedCount: 0 };
+
+  // Fetch all canonical skills from the skills table
+  const { data: canonicalRows, error } = await serviceClient
+    .from("skills")
+    .select("name");
+
+  if (error || !canonicalRows) {
+    console.warn("[cv-extract] Could not fetch skills table — returning raw skills as-is:", error?.message);
+    return { normalisedSkills: rawSkills.slice(0, 5), discardedCount: 0 };
+  }
+
+  const canonicalNames = canonicalRows.map((r: { name: string }) => r.name);
+  const normalisedSkills: string[] = [];
+  let discardedCount = 0;
+
+  for (const raw of rawSkills) {
+    let bestScore = 0;
+    let bestCanonical = "";
+
+    for (const canonical of canonicalNames) {
+      const score = skillSimilarity(raw, canonical);
+      if (score > bestScore) {
+        bestScore = score;
+        bestCanonical = canonical;
+      }
+    }
+
+    if (bestScore >= threshold) {
+      // Avoid duplicates
+      if (!normalisedSkills.includes(bestCanonical)) {
+        normalisedSkills.push(bestCanonical);
+        console.info(`[cv-extract] Skill normalised: "${raw}" → "${bestCanonical}" (score: ${bestScore})`);
+      }
+    } else {
+      discardedCount++;
+      console.info(`[cv-extract] Skill discarded: "${raw}" (best match: "${bestCanonical}", score: ${bestScore})`);
+    }
+
+    if (normalisedSkills.length >= 5) break;
+  }
+
+  return { normalisedSkills, discardedCount };
+}
+
+// ---------------------------------------------------------------------------
 // Inflation detection — Requirement 23.5
 // ---------------------------------------------------------------------------
 
@@ -398,6 +502,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   console.info(`[cv-extract] Extraction complete. Skills: ${extracted.skills.length}, Projects: ${extracted.projects.length}`);
 
+  // 4b. Normalise extracted skills against canonical skills table
+  //     Discard skills with no canonical match above 80% confidence
+  const { normalisedSkills, discardedCount } = await normaliseSkills(serviceClient, extracted.skills);
+  extracted.skills = normalisedSkills;
+  console.info(`[cv-extract] Skills after normalisation: [${normalisedSkills.join(", ")}], discarded: ${discardedCount}`);
+
   // 5. Inflation check on re-upload
   const currentCvVersion = candidateData?.cv_version ?? 0;
   const previousTimeline = (candidateData?.extracted_experience_timeline ?? []) as Array<{ domain: string; years: number }>;
@@ -440,6 +550,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       extracted,
       cv_version: currentCvVersion + 1,
       cv_cooldown_until: cooldownUntil,
+      skills_discarded_count: discardedCount,
       message: "CV processed. Review the extracted data and confirm to update your profile.",
     },
     200
