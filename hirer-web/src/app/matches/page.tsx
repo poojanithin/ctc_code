@@ -11,9 +11,9 @@ interface MatchRecord {
   matched_at: string;
   candidate_id: string;
   role_id: string;
-  // Joined fields (only available because matched = true — Req 14.4)
-  candidate_full_name?: string;
-  contact_email?: string;
+  // Joined fields
+  candidate_first_name?: string;
+  relay_email?: string; // masked relay — never candidate's real email (Req 29.2)
   skills?: string[];
   years_experience?: string;
   city?: string;
@@ -52,20 +52,18 @@ export default function MatchesPage() {
 
       if (matchErr) { setError('Failed to load matches.'); return; }
 
-      // Enrich each match with candidate identity + profile (only valid because matched=true — Req 14.4)
+      // Enrich each match with candidate profile + relay address
       const enriched = await Promise.all((matchData ?? []).map(async (m) => {
-        const [{ data: identity }, { data: candidate }, { data: assessment }, { data: role }] = await Promise.all([
-          supabase.from('candidate_identity').select('last_name,contact_email').eq('candidate_id', m.candidate_id).single(),
+        const [{ data: candidate }, { data: assessment }, { data: role }, { data: relay }] = await Promise.all([
           supabase.from('candidates').select('first_name,skills,years_experience,city,work_preference,portfolio_url,github_url,linkedin_url').eq('id', m.candidate_id).single(),
           supabase.from('assessments').select('mcq_score,voice_summary').eq('candidate_id', m.candidate_id).eq('role_id', m.role_id).single(),
           supabase.from('roles').select('title').eq('id', m.role_id).single(),
+          supabase.from('match_relays').select('relay_address').eq('match_id', m.id).eq('is_active', true).maybeSingle(),
         ]);
-        const firstName = candidate?.first_name ?? '';
-        const lastName = identity?.last_name ?? '';
         return {
           ...m,
-          candidate_full_name: [firstName, lastName].filter(Boolean).join(' '),
-          contact_email: identity?.contact_email ?? '',
+          candidate_first_name: candidate?.first_name ?? 'Candidate',
+          relay_email: relay?.relay_address ?? null,
           skills: (candidate?.skills ?? []) as string[],
           years_experience: candidate?.years_experience ?? '',
           city: candidate?.city ?? '',
@@ -146,9 +144,19 @@ export default function MatchesPage() {
 
               <p style={styles.roleTitle}>{m.role_title}</p>
 
-              {/* Full candidate details — only shown because matched=true (Req 14.4) */}
-              <h2 style={styles.candidateName}>{m.candidate_full_name}</h2>
-              <a href={`mailto:${m.contact_email}`} style={styles.email}>{m.contact_email}</a>
+              {/* Candidate first name only — Requirement 29.2 */}
+              <h2 style={styles.candidateName}>{m.candidate_first_name}</h2>
+
+              {/* Relay address — never candidate's real email — Requirement 29.2 */}
+              {m.relay_email ? (
+                <div style={styles.relayBox}>
+                  <p style={styles.relayLabel}>Email to reach your match</p>
+                  <a href={`mailto:${m.relay_email}`} style={styles.relayEmail}>{m.relay_email}</a>
+                  <p style={styles.relayNote}>Your real email will not be revealed unless you share it directly.</p>
+                </div>
+              ) : (
+                <p style={{ color: '#9ca3af', fontSize: '13px', marginBottom: '16px' }}>Relay address unavailable</p>
+              )}
 
               <div style={styles.metaGrid}>
                 <MetaItem label="Experience" value={`${m.years_experience} yrs`} />
@@ -181,7 +189,7 @@ export default function MatchesPage() {
                 </div>
               )}
 
-              <p style={styles.ctaMessage}>You matched. Take it from here.</p>
+              <p style={styles.ctaMessage}>You matched. Reach out to the candidate directly.</p>
             </div>
           ))}
         </div>
@@ -221,7 +229,11 @@ const styles: Record<string, React.CSSProperties> = {
   matchBadge: { backgroundColor: '#16a34a', color: '#fff', borderRadius: '20px', padding: '3px 10px', fontSize: '12px', fontWeight: 700 },
   matchDate: { fontSize: '13px', color: '#9ca3af' },
   roleTitle: { fontSize: '14px', color: '#6b7280', margin: '0 0 8px' },
-  candidateName: { fontSize: '22px', fontWeight: 700, color: '#111827', margin: '0 0 6px' },
+  candidateName: { fontSize: '22px', fontWeight: 700, color: '#111827', margin: '0 0 12px' },
+  relayBox: { backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', padding: '14px', marginBottom: '20px' },
+  relayLabel: { fontSize: '12px', fontWeight: 600, color: '#6b7280', textTransform: 'uppercase' as const, letterSpacing: '0.05em', margin: '0 0 6px' },
+  relayEmail: { fontSize: '16px', fontWeight: 700, color: '#2563eb', textDecoration: 'underline', display: 'block', marginBottom: '6px' },
+  relayNote: { fontSize: '12px', color: '#6b7280', margin: 0 },
   email: { fontSize: '15px', color: '#2563eb', textDecoration: 'underline', display: 'block', marginBottom: '20px' },
   metaGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '20px' },
   section: { marginBottom: '16px' },

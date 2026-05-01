@@ -54,11 +54,11 @@ interface HirerDecisionRequest {
 
 /**
  * Match reveal payload sent to the hirer when a mutual match occurs.
- * Requirement 14.3 — includes candidate identity (only revealed on match).
+ * Requirement 14.3, 29.2 — relay address shown instead of candidate real email.
  */
 interface HirerMatchReveal {
-  candidate_full_name: string;
-  contact_email: string;
+  candidate_first_name: string;
+  relay_email: string; // masked relay address — never the candidate's real email
   links: {
     portfolio?: string;
     github?: string;
@@ -209,7 +209,8 @@ async function triggerNotificationWorker(
   applicationId: string,
   candidateId: string,
   hirerId: string,
-  roleId: string
+  roleId: string,
+  relayAddress?: string
 ): Promise<void> {
   const notificationWorkerUrl = `${SUPABASE_URL}/functions/v1/notification-worker`;
 
@@ -226,6 +227,7 @@ async function triggerNotificationWorker(
         candidate_id: candidateId,
         hirer_id: hirerId,
         role_id: roleId,
+        relay_address: relayAddress ?? null,
       }),
     });
 
@@ -514,9 +516,37 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     // -----------------------------------------------------------------------
-    // 6c. JOIN candidate_identity — ONLY because matched = true
+    // 6c. Generate relay address and insert into match_relays
+    //     Requirement 29.1 — unique relay per match, expires in 30 days
+    // -----------------------------------------------------------------------
+    const relayUuid = crypto.randomUUID();
+    const mailDomain = Deno.env.get("MAIL_DOMAIN") ?? "mail.cutthecrap.io";
+    const relayAddress = `match-${relayUuid}@${mailDomain}`;
+    const relayExpiresAt = new Date();
+    relayExpiresAt.setDate(relayExpiresAt.getDate() + 30);
+
+    const { error: relayInsertError } = await serviceClient
+      .from("match_relays")
+      .insert({
+        match_id: matchId,
+        relay_address: relayAddress,
+        hirer_id: hirerId,
+        candidate_id: candidateId,
+        expires_at: relayExpiresAt.toISOString(),
+        is_active: true,
+      });
+
+    if (relayInsertError) {
+      console.error("match_relays insert error:", relayInsertError.message);
+      // Non-fatal — match is created; relay is best-effort
+    } else {
+      console.info(`Relay address created: ${relayAddress} for match ${matchId}`);
+    }
+
+    // -----------------------------------------------------------------------
+    // 6d. JOIN candidate_identity — ONLY because matched = true
     //     Requirement 17.4 — identity reveal is gated on matched = true
-    //     Requirement 14.4 — join Candidate_Identity_Table on match
+    //     Note: candidate real email is NOT included in hirer reveal (Req 29.3)
     // -----------------------------------------------------------------------
     const { data: identityData, error: identityError } = await serviceClient
       .from("candidate_identity")
@@ -555,14 +585,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     // Build the HirerMatchReveal payload
-    // Requirement 14.3 — full candidate details on match
-    const firstName = candidateProfile?.first_name ?? "";
-    const lastName = identityData?.last_name ?? "";
-    const fullName = [firstName, lastName].filter(Boolean).join(" ");
+    // Requirement 29.2 — relay address shown, candidate first name only
+    // Candidate real email NEVER exposed to hirer
+    const firstName = candidateProfile?.first_name ?? "Candidate";
 
     matchReveal = {
-      candidate_full_name: fullName,
-      contact_email: identityData?.contact_email ?? "",
+      candidate_first_name: firstName,
+      relay_email: relayAddress,
       links: {
         portfolio: candidateProfile?.portfolio_url ?? undefined,
         github: candidateProfile?.github_url ?? undefined,
@@ -572,7 +601,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       mcq_score: assessmentData?.mcq_score ?? 0,
       voice_summary: assessmentData?.voice_summary ?? "",
       short_answer_responses: {},
-      message: "You matched. Take it from here.",
+      message: `Email ${relayAddress} to reach your match. Your real email will not be revealed unless you share it directly.`,
     };
 
     // -----------------------------------------------------------------------
@@ -584,11 +613,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
     broadcastMatchEvent(application_id, candidateId, hirerId, roleId, matchId);
 
     // -----------------------------------------------------------------------
-    // 6e. Trigger notification worker (fire-and-forget)
+    // 6f. Trigger notification worker (fire-and-forget)
     //     Requirements 15.1, 15.2
     // -----------------------------------------------------------------------
     // Intentionally not awaited — notifications are async
-    triggerNotificationWorker(application_id, candidateId, hirerId, roleId);
+    triggerNotificationWorker(application_id, candidateId, hirerId, roleId, relayAddress);
   }
 
   // -------------------------------------------------------------------------

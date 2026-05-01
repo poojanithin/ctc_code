@@ -86,6 +86,7 @@ interface MatchCreatedEvent {
   candidate_id: string;
   hirer_id: string;
   role_id: string;
+  relay_address?: string | null; // Requirement 29 — relay address for hirer email
 }
 
 interface ApplicationExpiryWarningEvent {
@@ -195,6 +196,7 @@ function validateEventBody(
           candidate_id: body.candidate_id,
           hirer_id: body.hirer_id,
           role_id: body.role_id,
+          relay_address: typeof body.relay_address === "string" ? body.relay_address : null,
         },
       };
     }
@@ -552,11 +554,9 @@ async function handleMatchCreated(
     );
   }
 
-  // Build email content
+  // Build email content — relay address shown, NOT candidate real email (Req 29.3)
   const firstName = candidateData?.first_name ?? "Candidate";
-  const lastName = identityData?.last_name ?? "";
-  const fullName = [firstName, lastName].filter(Boolean).join(" ");
-  const contactEmail = identityData?.contact_email ?? "(not available)";
+  const relayEmail = ev.relay_address ?? "(relay address unavailable)";
   const skills = (candidateData?.skills ?? []).join(", ") || "(none listed)";
   const mcqScore = assessmentData?.mcq_score != null
     ? `${assessmentData.mcq_score}%`
@@ -580,22 +580,22 @@ async function handleMatchCreated(
     "",
     `You matched with a candidate for your role: ${roleTitle}.`,
     "",
-    "Candidate Details:",
-    `  Name: ${fullName}`,
-    `  Email: ${contactEmail}`,
-    `  Skills: ${skills}`,
-    `  Experience: ${candidateData?.years_experience ?? "N/A"}`,
-    `  Work Preference: ${candidateData?.work_preference ?? "N/A"}`,
-    `  City: ${candidateData?.city ?? "N/A"}`,
+    `Candidate first name: ${firstName}`,
+    "",
+    `To reach your match, email: ${relayEmail}`,
+    "Your real email will not be revealed to the candidate unless you share it directly.",
+    "The candidate's real email will not be revealed to you by the platform.",
+    "",
+    "Candidate Skills:",
+    `  ${skills}`,
     "",
     "Assessment Results:",
     `  MCQ Score: ${mcqScore}`,
     `  Voice Summary: ${voiceSummary}`,
     "",
-    "Links:",
     linksText,
     "",
-    "You matched. Take it from here.",
+    "You matched. Reach out to the candidate directly.",
     "",
     "— The CutTheCrap Team",
   ].join("\n");
@@ -609,15 +609,15 @@ async function handleMatchCreated(
   <p>Hi <strong>${hirerData.company_name}</strong>,</p>
   <p>You matched with a candidate for your role: <strong>${roleTitle}</strong>.</p>
 
-  <h3>Candidate Details</h3>
-  <table style="border-collapse: collapse; width: 100%;">
-    <tr><td style="padding: 4px 8px; font-weight: bold;">Name</td><td style="padding: 4px 8px;">${fullName}</td></tr>
-    <tr><td style="padding: 4px 8px; font-weight: bold;">Email</td><td style="padding: 4px 8px;"><a href="mailto:${contactEmail}">${contactEmail}</a></td></tr>
-    <tr><td style="padding: 4px 8px; font-weight: bold;">Skills</td><td style="padding: 4px 8px;">${skills}</td></tr>
-    <tr><td style="padding: 4px 8px; font-weight: bold;">Experience</td><td style="padding: 4px 8px;">${candidateData?.years_experience ?? "N/A"}</td></tr>
-    <tr><td style="padding: 4px 8px; font-weight: bold;">Work Preference</td><td style="padding: 4px 8px;">${candidateData?.work_preference ?? "N/A"}</td></tr>
-    <tr><td style="padding: 4px 8px; font-weight: bold;">City</td><td style="padding: 4px 8px;">${candidateData?.city ?? "N/A"}</td></tr>
-  </table>
+  <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:16px;margin:20px 0;">
+    <p style="margin:0 0 8px;font-weight:600;">Candidate first name: ${firstName}</p>
+    <p style="margin:0 0 4px;">To reach your match, email:</p>
+    <a href="mailto:${relayEmail}" style="font-size:16px;font-weight:700;color:#2563eb;">${relayEmail}</a>
+    <p style="margin:8px 0 0;font-size:13px;color:#6b7280;">Your real email will not be revealed to the candidate unless you share it directly. The candidate's real email will not be revealed to you by the platform.</p>
+  </div>
+
+  <h3>Skills</h3>
+  <p>${skills}</p>
 
   <h3>Assessment Results</h3>
   <table style="border-collapse: collapse; width: 100%;">
@@ -628,7 +628,7 @@ async function handleMatchCreated(
   <h3>Links</h3>
   <ul>${linksHtml}</ul>
 
-  <p style="margin-top: 24px; font-size: 1.1em; font-weight: bold;">You matched. Take it from here.</p>
+  <p style="margin-top: 24px; font-size: 1.1em; font-weight: bold;">You matched. Reach out to the candidate directly.</p>
   <p style="color: #666; font-size: 0.9em;">— The CutTheCrap Team</p>
 </body>
 </html>

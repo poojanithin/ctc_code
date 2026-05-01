@@ -191,6 +191,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: "Failed to delete push tokens." }, 500);
   }
 
+  // 4a-relay. Deactivate all relay addresses for this candidate — Requirement 29.4
+  const { error: relayDeactivateError } = await serviceClient
+    .from("match_relays")
+    .update({ is_active: false })
+    .eq("candidate_id", candidateId)
+    .eq("is_active", true);
+
+  if (relayDeactivateError) {
+    console.error("match_relays deactivate error:", relayDeactivateError.message);
+    // Non-fatal — continue with deletion
+  }
+
   // 4b. Delete review queue entries
   const { error: reviewQueueError } = await serviceClient
     .from("review_queue")
