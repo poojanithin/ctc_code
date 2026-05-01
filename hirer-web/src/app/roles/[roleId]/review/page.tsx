@@ -204,6 +204,12 @@ export default function CandidateReviewPage({ params }: Props) {
         </div>
       ) : (
         <>
+          {/* Bias-free policy note — Requirement 30 */}
+          <div style={styles.policyNote} role="note">
+            <span style={styles.policyNoteText}>
+              🔒 Raw CVs are never shared. You see structured extracted data only — no company names, no university names, no employment gaps.
+            </span>
+          </div>
           <div style={styles.card} role="region" aria-label="Candidate card">
             {/* Overall match score */}
             <div style={styles.matchRow}>
@@ -336,4 +342,6 @@ const styles: Record<string, React.CSSProperties> = {
   keyboardHint: { textAlign: 'center', fontSize: '12px', color: '#9ca3af', margin: '0 0 16px' },
   progress: { textAlign: 'center', fontSize: '13px', color: '#6b7280' },
   emptyText: { fontSize: '18px', fontWeight: 600, color: '#111827', textAlign: 'center' },
+  policyNote: { backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', padding: '10px 14px', marginBottom: '16px' },
+  policyNoteText: { fontSize: '13px', color: '#15803d' },
 };

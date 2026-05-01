@@ -198,13 +198,13 @@ function validateCVOnboardingOutput(raw: unknown): CVOnboardingOutput | null {
 const UPDATE_PROMPT = `You are a CV data extractor. Extract only the following from this CV:
 - skills: array of technical skills mentioned
 - projects: array of {description: one line max, scale: users/requests/team size if mentioned, otherwise null}
-- experience_timeline: array of {domain: string, years: number} — no company names
+- experience_timeline: array of {domain: string, years: number} — domain is a technical area (e.g. "Backend Engineering", "Mobile Development"), NOT a company name or employer
 - tech_stack: array of technologies used
 - largest_scale: the biggest system built in one line, or null if not mentioned
 
-Return JSON only. Do not extract or infer name, email, phone, address, nationality, age, gender, photo, or any demographic information. If you cannot find a field, return an empty array or null.`;
+Return JSON only. Do not extract or infer name, email, phone, address, nationality, age, gender, photo, or any demographic information. Do NOT include company names, employer names, university names, or education institution names anywhere in the output — not in projects, not in experience_timeline, not anywhere. If you cannot find a field, return an empty array or null.`;
 
-const ONBOARDING_PROMPT = `You are a CV data extractor for a hiring platform. Extract the following fields from this CV:
+const ONBOARDING_PROMPT = `You are a CV data extractor for a bias-free hiring platform. Extract the following fields from this CV:
 - first_name: string
 - last_name: string
 - contact_email: string or null
@@ -216,12 +216,22 @@ const ONBOARDING_PROMPT = `You are a CV data extractor for a hiring platform. Ex
 - portfolio_url: string or null
 - github_url: string or null
 - linkedin_url: string or null
-- projects: array of {description: one line max, scale: string or null}
-- experience_timeline: array of {domain: string, years: number}
+- projects: array of {description: one line max describing what was built, scale: string or null}
+- experience_timeline: array of {domain: string, years: number} — domain is a technical area (e.g. "Backend Engineering"), NOT a company name
 - tech_stack: array of technologies used
 - largest_scale: the single largest system built, one line or null
 
-Return JSON only. No preamble. No markdown. For fields you cannot find or infer, return null. Do not infer or include photo, nationality, age, gender, marital status, or any demographic data.`;
+Return JSON only. No preamble. No markdown. For fields you cannot find or infer, return null.
+
+CRITICAL — do NOT extract or include any of the following anywhere in the output:
+- Company names or employer names
+- University names or education institution names
+- Employment gaps or career breaks
+- Candidate photo
+- Nationality, age, gender, marital status, or any demographic data
+- Writing style signals or formatting choices
+
+These fields introduce unconscious bias and must never appear in the output. If you cannot describe a project or experience without naming a company, describe it by what was built and at what scale instead.`;
 
 async function extractFromClaude(pdfBase64: string, mode: "onboarding" | "update"): Promise<CVExtractOutput | CVOnboardingOutput> {
   const prompt = mode === "onboarding" ? ONBOARDING_PROMPT : UPDATE_PROMPT;

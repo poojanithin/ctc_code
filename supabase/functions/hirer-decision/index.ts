@@ -43,6 +43,46 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY) {
 }
 
 // ---------------------------------------------------------------------------
+// Response sanitiser — Requirement 30.7
+// Strips forbidden fields from any hirer-facing response as defence in depth.
+// These fields must NEVER appear in hirer-facing responses.
+// ---------------------------------------------------------------------------
+const FORBIDDEN_HIRER_FIELDS = new Set([
+  "resume_url",
+  "cv_url",
+  "raw_cv",
+  "company_history",
+  "university",
+  "education_institution",
+  "employer_names",
+  "employment_gaps",
+  "candidate_photo",
+  "contact_email",  // real email never shown — relay address used instead (Req 29)
+  "last_name",      // last name not shown during review — only first name on match
+]);
+
+/**
+ * Recursively strip forbidden fields from any object or array.
+ * Applied to all hirer-facing API responses as defence in depth beyond RLS.
+ * Requirement 30.7
+ */
+function sanitiseHirerResponse(obj: unknown): unknown {
+  if (Array.isArray(obj)) {
+    return obj.map(sanitiseHirerResponse);
+  }
+  if (obj && typeof obj === "object") {
+    const sanitised: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
+      if (!FORBIDDEN_HIRER_FIELDS.has(key)) {
+        sanitised[key] = sanitiseHirerResponse(value);
+      }
+    }
+    return sanitised;
+  }
+  return obj;
+}
+
+// ---------------------------------------------------------------------------
 // Interfaces
 // ---------------------------------------------------------------------------
 
@@ -643,20 +683,20 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // -------------------------------------------------------------------------
   if (isMutualMatch && matchReveal) {
     return jsonResponse(
-      {
+      sanitiseHirerResponse({
         matched: true,
         message: "Mutual match! Candidate details revealed.",
         match_reveal: matchReveal,
-      },
+      }),
       200
     );
   }
 
   return jsonResponse(
-    {
+    sanitiseHirerResponse({
       matched: false,
       message: decision === "yes" ? "Decision recorded." : "Candidate skipped.",
-    },
+    }),
     200
   );
 });

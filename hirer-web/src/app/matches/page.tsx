@@ -190,6 +190,7 @@ export default function MatchesPage() {
               )}
 
               <p style={styles.ctaMessage}>You matched. Reach out to the candidate directly.</p>
+              <p style={styles.onboardingNote}>For formal onboarding documentation, request directly from the candidate.</p>
             </div>
           ))}
         </div>
@@ -243,7 +244,8 @@ const styles: Record<string, React.CSSProperties> = {
   voiceSummary: { fontSize: '14px', color: '#374151', lineHeight: '1.6', margin: 0 },
   linksRow: { display: 'flex', gap: '16px', marginBottom: '16px' },
   link: { fontSize: '14px', color: '#2563eb', textDecoration: 'underline' },
-  ctaMessage: { fontSize: '15px', fontWeight: 700, color: '#111827', margin: '16px 0 0', paddingTop: '16px', borderTop: '1px solid #f3f4f6' },
+  ctaMessage: { fontSize: '15px', fontWeight: 700, color: '#111827', margin: '16px 0 4px', paddingTop: '16px', borderTop: '1px solid #f3f4f6' },
+  onboardingNote: { fontSize: '12px', color: '#9ca3af', margin: 0 },
   emptyText: { fontSize: '18px', fontWeight: 600, color: '#111827' },
   emptySubtext: { fontSize: '14px', color: '#6b7280', textAlign: 'center' },
 };

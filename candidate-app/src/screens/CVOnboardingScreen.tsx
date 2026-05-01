@@ -346,7 +346,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         </TouchableOpacity>
 
         <Text style={styles.privacyNote}>
-          Your CV is never stored. Only structured data is extracted and saved.
+          Your CV is used to build your profile and improve match quality. The raw CV is never shared with hirers. Only structured extracted data is shown — no company names, no university names, no employment gaps.
         </Text>
       </View>
     );

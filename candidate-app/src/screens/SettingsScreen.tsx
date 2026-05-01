@@ -1,8 +1,8 @@
 /**
- * SettingsScreen — edit profile and account deletion.
- * Requirements: 19.3
+ * SettingsScreen — edit profile, account deletion, and data transparency.
+ * Requirements: 19.3, 30.5
  */
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, ScrollView,
 } from 'react-native';
@@ -16,6 +16,27 @@ interface Props {
 export default function SettingsScreen({ onAccountDeleted }: Props): React.JSX.Element {
   const [editingProfile, setEditingProfile] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [hirerPreview, setHirerPreview] = useState<{
+    skills: string[];
+    years_experience: string;
+    work_preference: string;
+    city: string;
+    extracted_projects: Array<{ description: string; scale: string | null }>;
+    extracted_scale: string | null;
+  } | null>(null);
+
+  // Fetch what hirers see — Requirement 30.5
+  useEffect(() => {
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      if (!session) return;
+      const { data } = await supabase
+        .from('candidates')
+        .select('skills,years_experience,work_preference,city,extracted_projects,extracted_scale')
+        .eq('auth_user_id', session.user.id)
+        .single();
+      if (data) setHirerPreview(data as typeof hirerPreview);
+    });
+  }, []);
 
   const handleLogout = useCallback(async () => {
     await supabase.auth.signOut();
@@ -88,6 +109,52 @@ export default function SettingsScreen({ onAccountDeleted }: Props): React.JSX.E
         <Text style={styles.rowChevron}>›</Text>
       </TouchableOpacity>
 
+      {/* What hirers see — Requirement 30.5 */}
+      {hirerPreview && (
+        <View style={styles.hirerPreviewSection}>
+          <Text style={styles.hirerPreviewHeading}>What hirers see about you</Text>
+          <Text style={styles.hirerPreviewSubtext}>
+            Raw CVs are never shared. Hirers only see this structured data — no company names, no university names, no employment gaps.
+          </Text>
+
+          <View style={styles.hirerPreviewCard}>
+            <Text style={styles.hirerPreviewLabel}>Skills</Text>
+            <View style={styles.hirerPreviewTags}>
+              {(hirerPreview.skills ?? []).map(s => (
+                <Text key={s} style={styles.hirerPreviewTag}>{s}</Text>
+              ))}
+            </View>
+
+            <Text style={styles.hirerPreviewLabel}>Experience</Text>
+            <Text style={styles.hirerPreviewValue}>{hirerPreview.years_experience} years</Text>
+
+            <Text style={styles.hirerPreviewLabel}>Work preference</Text>
+            <Text style={styles.hirerPreviewValue}>{hirerPreview.work_preference}</Text>
+
+            <Text style={styles.hirerPreviewLabel}>City</Text>
+            <Text style={styles.hirerPreviewValue}>{hirerPreview.city}</Text>
+
+            {hirerPreview.extracted_scale ? (
+              <>
+                <Text style={styles.hirerPreviewLabel}>Largest system built</Text>
+                <Text style={styles.hirerPreviewValue}>{hirerPreview.extracted_scale}</Text>
+              </>
+            ) : null}
+
+            {(hirerPreview.extracted_projects ?? []).length > 0 ? (
+              <>
+                <Text style={styles.hirerPreviewLabel}>Projects</Text>
+                {(hirerPreview.extracted_projects ?? []).slice(0, 3).map((p, i) => (
+                  <Text key={i} style={styles.hirerPreviewProject}>
+                    • {p.description}{p.scale ? ` (${p.scale})` : ''}
+                  </Text>
+                ))}
+              </>
+            ) : null}
+          </View>
+        </View>
+      )}
+
       <View style={styles.dangerZone}>
         <Text style={styles.dangerLabel}>Danger zone</Text>
         <TouchableOpacity
@@ -117,6 +184,15 @@ const styles = StyleSheet.create({
   rowText: { fontSize: 16, color: '#111827' },
   rowChevron: { fontSize: 20, color: '#9ca3af' },
   dangerZone: { marginTop: 48 },
+  hirerPreviewSection: { marginTop: 40 },
+  hirerPreviewHeading: { fontSize: 16, fontWeight: '700', color: '#111827', marginBottom: 6 },
+  hirerPreviewSubtext: { fontSize: 13, color: '#6b7280', marginBottom: 16, lineHeight: 18 },
+  hirerPreviewCard: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 16, backgroundColor: '#f9fafb' },
+  hirerPreviewLabel: { fontSize: 11, fontWeight: '600', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 12, marginBottom: 4 },
+  hirerPreviewValue: { fontSize: 14, color: '#111827' },
+  hirerPreviewTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 4 },
+  hirerPreviewTag: { backgroundColor: '#eff6ff', color: '#1d4ed8', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 3, fontSize: 12, fontWeight: '500' },
+  hirerPreviewProject: { fontSize: 13, color: '#374151', marginBottom: 4, lineHeight: 18 },
   dangerLabel: { fontSize: 13, fontWeight: '600', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 12 },
   deleteButton: {
     borderWidth: 1, borderColor: '#fecaca', borderRadius: 8,
