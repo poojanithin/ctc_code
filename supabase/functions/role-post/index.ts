@@ -223,6 +223,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     salary_max: body.salary_max,
     team_size: body.team_size.trim(),
     expires_at: expiresAt,
+    // private_job_context stored only if provided — never exposed to candidates (Req 27.4)
+    ...(body.private_job_context?.trim()
+      ? { private_job_context: body.private_job_context.trim() }
+      : {}),
   };
 
   const { data: roleData, error: roleInsertError } = await hirerClient

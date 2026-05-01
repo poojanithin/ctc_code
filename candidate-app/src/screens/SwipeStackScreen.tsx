@@ -24,6 +24,7 @@ interface RoleCard {
   required_skills: string[];
   week_one: string;
   experience_needed: string;
+  match_pct: number; // computed from candidate skills overlap
 }
 
 interface Props {
@@ -51,12 +52,14 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { setError('Not authenticated.'); setLoading(false); return; }
 
-      // Get candidate ID
+      // Get candidate ID and skills
       const { data: candidateData } = await supabase
         .from('candidates')
-        .select('id')
+        .select('id, skills')
         .eq('auth_user_id', session.user.id)
         .single();
+
+      const candidateSkills: string[] = (candidateData?.skills ?? []) as string[];
 
       // Get roles already applied to (exclude from swipe stack)
       const { data: appliedData } = candidateData
@@ -86,7 +89,19 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
         setLoading(false); 
         return; 
       }
-      setRoles((data ?? []) as RoleCard[]);
+
+      // Compute match percentage for each role based on skills overlap
+      const rolesWithMatch = ((data ?? []) as RoleCard[]).map((role) => {
+        const requiredLower = role.required_skills.map(s => s.toLowerCase());
+        const candidateLower = candidateSkills.map(s => s.toLowerCase());
+        const overlap = requiredLower.filter(s => candidateLower.includes(s)).length;
+        const match_pct = requiredLower.length > 0
+          ? Math.round((overlap / requiredLower.length) * 100)
+          : 0;
+        return { ...role, match_pct };
+      });
+
+      setRoles(rolesWithMatch);
     } catch {
       setError('Network error. Please try again.');
     } finally {
@@ -222,6 +237,16 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
           // Front — Requirement 6.1 (no company name — Requirement 6.2)
           <TouchableOpacity style={styles.cardInner} onPress={() => setFlipped(true)} activeOpacity={0.95}
             accessibilityRole="button" accessibilityLabel="Tap to see more details">
+            {/* Match percentage badge */}
+            <View style={[styles.matchBadge, {
+              backgroundColor: role.match_pct >= 70 ? '#dcfce7' : role.match_pct >= 40 ? '#fef3c7' : '#f3f4f6'
+            }]}>
+              <Text style={[styles.matchBadgeText, {
+                color: role.match_pct >= 70 ? '#16a34a' : role.match_pct >= 40 ? '#92400e' : '#6b7280'
+              }]}>
+                {role.match_pct >= 70 ? '⚡ Strong match' : role.match_pct >= 40 ? '~ Good match' : '○ Possible match'} · {role.match_pct}%
+              </Text>
+            </View>
             <Text style={styles.roleTitle}>{role.title}</Text>
             <View style={styles.tagRow}>
               <Text style={styles.tag}>{role.work_preference}</Text>
@@ -293,6 +318,8 @@ const styles = StyleSheet.create({
   noOverlay: { left: 24, borderColor: '#dc2626' },
   overlayText: { fontSize: 22, fontWeight: '800', color: '#111827' },
   roleTitle: { fontSize: 22, fontWeight: '700', color: '#111827', marginBottom: 12 },
+  matchBadge: { alignSelf: 'flex-start', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4, marginBottom: 10 },
+  matchBadgeText: { fontSize: 12, fontWeight: '700' },
   tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
   tag: {
     backgroundColor: '#f3f4f6', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4,

@@ -33,6 +33,7 @@ export default function NewRolePage() {
     title: '', category: '', week_one: '', experience_needed: '',
     work_preference: '', city: '', salary_min: '', salary_max: '', team_size: '',
     required_skills: [] as string[], nice_to_have_skills: [] as string[],
+    private_job_context: '',
   });
   const [questions, setQuestions] = useState<MCQQuestion[]>([]);
   const [newQ, setNewQ] = useState<MCQQuestion>({ question_text: '', option_a: '', option_b: '', option_c: '', option_d: '', correct_answer: 'A', tag: '' });
@@ -180,6 +181,24 @@ export default function NewRolePage() {
         <Field label={`Week one (max 280 chars) * — ${form.week_one.length}/280`}>
           <textarea style={{ ...styles.input, height: '80px', resize: 'vertical' }} value={form.week_one} maxLength={280}
             onChange={(e) => setForm((p) => ({ ...p, week_one: e.target.value }))} required />
+        </Field>
+
+        <Field label={`Private role context — ${form.private_job_context.length}/1000 chars`}>
+          <p style={{ fontSize: '12px', color: '#6b7280', margin: '0 0 6px' }}>
+            Never shown to candidates — used only for matching. Describe the ideal candidate, technical environment, seniority signals, and what good looks like in this role.
+          </p>
+          <textarea
+            style={{ ...styles.input, height: '120px', resize: 'vertical', borderColor: '#f59e0b', backgroundColor: '#fffbeb' }}
+            value={form.private_job_context}
+            maxLength={1000}
+            placeholder="e.g. We need someone who has built distributed systems at scale, not just used cloud services. Ideal candidate has led a team through a major incident and improved the system afterwards. We value depth over breadth..."
+            onChange={(e) => setForm((p) => ({ ...p, private_job_context: e.target.value }))}
+          />
+          {form.private_job_context.length > 0 && form.private_job_context.length < 500 && (
+            <p style={{ fontSize: '12px', color: '#dc2626', margin: '4px 0 0' }}>
+              Minimum 500 characters if provided ({500 - form.private_job_context.length} more needed)
+            </p>
+          )}
         </Field>
 
         <Field label="Experience needed *"><select style={styles.input} value={form.experience_needed} onChange={(e) => setForm((p) => ({ ...p, experience_needed: e.target.value }))} required><option value="">Select</option>{EXPERIENCE_OPTIONS.map((o) => <option key={o}>{o}</option>)}</select></Field>

@@ -34,6 +34,8 @@ export interface RolePostBody {
   team_size: string;
   mcq_question_ids: string[];
   voice_question_id?: string;
+  /** Optional private context for matching — never exposed to candidates. Requirement 27. */
+  private_job_context?: string;
 }
 
 export interface ValidationResult {
@@ -260,6 +262,30 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
         valid: false,
         status: 400,
         error: "voice_question_id must be a valid UUID.",
+      };
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // private_job_context — optional; if provided, 500-1000 chars — Requirement 27.1
+  // -------------------------------------------------------------------------
+  if (body.private_job_context !== undefined && body.private_job_context !== null && body.private_job_context !== "") {
+    if (typeof body.private_job_context !== "string") {
+      return { valid: false, status: 400, error: "private_job_context must be a string." };
+    }
+    const trimmed = (body.private_job_context as string).trim();
+    if (trimmed.length > 0 && trimmed.length < 500) {
+      return {
+        valid: false,
+        status: 400,
+        error: "private_job_context must be at least 500 characters if provided.",
+      };
+    }
+    if (trimmed.length > 1000) {
+      return {
+        valid: false,
+        status: 400,
+        error: "private_job_context must not exceed 1000 characters.",
       };
     }
   }

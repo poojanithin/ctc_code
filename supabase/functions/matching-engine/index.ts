@@ -138,7 +138,7 @@ async function fetchRole(
 ): Promise<RoleEligibilityData | null> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, work_preference, city, experience_needed")
+    .select("id, category, required_skills, work_preference, city, experience_needed, private_job_context, week_one")
     .eq("id", roleId)
     .eq("is_active", true)
     .single();
@@ -153,7 +153,7 @@ async function fetchActiveRoles(
 ): Promise<RoleEligibilityData[]> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, work_preference, city, experience_needed")
+    .select("id, category, required_skills, work_preference, city, experience_needed, private_job_context, week_one")
     .eq("is_active", true);
 
   if (error || !data) return [];
@@ -168,26 +168,37 @@ async function fetchCandidate(
   const { data, error } = await serviceClient
     .from("candidates")
     .select(
-      "id, role_category, skills, work_preference, city, years_experience, profile_complete, last_active_at, selectivity_score"
+      "id, role_category, skills, work_preference, city, years_experience, profile_complete, last_active_at, selectivity_score, cv_cooldown_until, extracted_projects, extracted_scale, extracted_experience_timeline"
     )
     .eq("id", candidateId)
     .eq("is_active", true)
     .single();
 
   if (error || !data) return null;
-  return data as CandidateEligibilityData;
+
+  // Exclude candidate from new queues while CV cooldown is active (Req 23.6)
+  const candidate = data as CandidateEligibilityData & { cv_cooldown_until: string | null };
+  if (candidate.cv_cooldown_until && new Date(candidate.cv_cooldown_until) > new Date()) {
+    console.info(`Candidate ${candidateId} is in CV cooldown until ${candidate.cv_cooldown_until} — skipping.`);
+    return null;
+  }
+
+  return candidate;
 }
 
 /** Fetch all active candidates. */
 async function fetchActiveCandidates(
   serviceClient: ReturnType<typeof getServiceClient>
 ): Promise<CandidateEligibilityData[]> {
+  const now = new Date().toISOString();
   const { data, error } = await serviceClient
     .from("candidates")
     .select(
       "id, role_category, skills, work_preference, city, years_experience, profile_complete, last_active_at, selectivity_score"
     )
-    .eq("is_active", true);
+    .eq("is_active", true)
+    // Exclude candidates in CV cooldown (Req 23.6)
+    .or(`cv_cooldown_until.is.null,cv_cooldown_until.lte.${now}`);
 
   if (error || !data) return [];
   return data as CandidateEligibilityData[];
@@ -273,6 +284,7 @@ async function upsertReviewQueueEntry(
       voice_score: rankingInputs.voice_score,
       selectivity_score: ranking.components.selectivity_score,
       profile_completeness: ranking.components.profile_completeness,
+      cv_relevance_score: ranking.components.cv_relevance_score,
       last_active_at: lastActiveAt,
       updated_at: new Date().toISOString(),
     },
@@ -402,6 +414,106 @@ async function reRankQueue(
 }
 
 // ---------------------------------------------------------------------------
+// CV relevance scoring via Claude — Requirement 27.6, 27.7
+// ---------------------------------------------------------------------------
+
+const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
+
+/**
+ * Call Claude to score how well a candidate's CV extracted data aligns
+ * with the role's private job context.
+ *
+ * Returns a score 0.0-1.0. Returns 0.5 (neutral) on any failure.
+ * Never logs the content of private_job_context — only that it was used.
+ * Requirement 27.6, 27.10
+ */
+async function scoreCvRelevance(
+  candidate: CandidateEligibilityData & {
+    extracted_projects?: unknown;
+    extracted_scale?: string | null;
+    extracted_experience_timeline?: unknown;
+  },
+  role: RoleEligibilityData & {
+    private_job_context?: string | null;
+    week_one?: string;
+  }
+): Promise<number> {
+  // Default to neutral if no private context or no CV data
+  const hasPrivateContext = role.private_job_context && role.private_job_context.trim().length > 0;
+  const hasCvData = candidate.extracted_projects || candidate.extracted_scale || candidate.extracted_experience_timeline;
+
+  if (!hasPrivateContext || !hasCvData) {
+    return 0.5;
+  }
+
+  if (!ANTHROPIC_API_KEY) {
+    console.warn("ANTHROPIC_API_KEY not set — cv_relevance_score defaulting to 0.5");
+    return 0.5;
+  }
+
+  const prompt = `You are a hiring signal evaluator. Compare this candidate's experience against this role's requirements.
+
+Role requirements: ${role.private_job_context}
+Required skills: ${(role.required_skills ?? []).join(", ")}
+Week one: ${role.week_one ?? ""}
+
+Candidate experience:
+Projects: ${JSON.stringify(candidate.extracted_projects ?? [])}
+Largest scale: ${candidate.extracted_scale ?? "not provided"}
+Experience timeline: ${JSON.stringify(candidate.extracted_experience_timeline ?? [])}
+
+Return a single JSON object:
+{
+  "cv_relevance_score": 0.0,
+  "reasoning": "one sentence explanation"
+}
+
+Score from 0.0 to 1.0.
+0.0 = no relevant experience at all
+0.5 = some relevant experience
+1.0 = highly relevant experience
+
+Score objectively on experience relevance only. Do not infer or factor in gender, nationality, age, accent, name, or any demographic signal.`;
+
+  try {
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": ANTHROPIC_API_KEY,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: "claude-haiku-4-5",
+        max_tokens: 256,
+        messages: [{ role: "user", content: prompt }],
+      }),
+    });
+
+    if (!response.ok) {
+      console.warn(`cv_relevance Claude API error ${response.status} — defaulting to 0.5`);
+      return 0.5;
+    }
+
+    const data = await response.json() as { content: Array<{ type: string; text: string }> };
+    const textBlock = data.content?.find((b) => b.type === "text");
+    if (!textBlock) return 0.5;
+
+    const jsonMatch = textBlock.text.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) return 0.5;
+
+    const parsed = JSON.parse(jsonMatch[0]) as { cv_relevance_score?: number };
+    const score = parsed.cv_relevance_score;
+
+    if (typeof score !== "number" || !Number.isFinite(score)) return 0.5;
+    return Math.min(Math.max(score, 0.0), 1.0);
+  } catch (err) {
+    console.warn("cv_relevance scoring failed (non-fatal):", err instanceof Error ? err.message : String(err));
+    return 0.5;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Core: process a single candidate-role pair
 // ---------------------------------------------------------------------------
 
@@ -426,7 +538,28 @@ async function processPair(
   const { yesCount, totalSeen } = await fetchSelectivityData(serviceClient, candidate.id);
   const selectivityScore = computeSelectivityScore(yesCount, totalSeen);
 
-  // Build ranking inputs (needed for audit log even if ineligible)
+  // Compute CV relevance score via Claude (Requirement 27.6)
+  // Uses private_job_context from role — never logged, never exposed to candidates
+  const cvRelevanceScore = await scoreCvRelevance(
+    candidate as CandidateEligibilityData & {
+      extracted_projects?: unknown;
+      extracted_scale?: string | null;
+      extracted_experience_timeline?: unknown;
+    },
+    role as RoleEligibilityData & { private_job_context?: string | null; week_one?: string }
+  );
+
+  // Compute experience match score (1.0 = exact, 0.5 = within 1 band, 0.0 = outside)
+  const { experienceBandIndex } = await import("./eligibility.ts");
+  const candidateBandIdx = experienceBandIndex(candidate.years_experience);
+  const roleBandIdx = experienceBandIndex(role.experience_needed);
+  const bandDiff = Math.abs(candidateBandIdx - roleBandIdx);
+  const experienceMatchScore = bandDiff === 0 ? 1.0 : bandDiff === 1 ? 0.5 : 0.0;
+
+  // Category match score
+  const categoryMatchScore = candidate.role_category.toLowerCase() === role.category.toLowerCase() ? 1.0 : 0.0;
+
+  // Build ranking inputs
   const rankingInputs: RankingInputs = {
     candidate_id: candidate.id,
     role_id: role.id,
@@ -437,6 +570,9 @@ async function processPair(
     selectivity_score: selectivityScore,
     profile_complete: candidate.profile_complete,
     last_active_at: candidate.last_active_at,
+    cv_relevance_score: cvRelevanceScore,
+    experience_match_score: experienceMatchScore,
+    category_match_score: categoryMatchScore,
   };
 
   let ranking: RankingResult | null = null;
@@ -470,6 +606,9 @@ async function processPair(
         selectivity_score: rankingInputs.selectivity_score,
         profile_complete: rankingInputs.profile_complete,
         last_active_at: rankingInputs.last_active_at,
+        cv_relevance_score: rankingInputs.cv_relevance_score ?? 0.5,
+        // private_job_context_used: true/false — content never logged (Req 27.10)
+        private_job_context_used: !!(role as RoleEligibilityData & { private_job_context?: string | null }).private_job_context,
       },
       ranking_result: ranking
         ? {
