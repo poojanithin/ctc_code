@@ -19,6 +19,8 @@ interface ReviewCandidate {
   voice_summary: string | null;
   voice_score: number | null;
   profile_completeness: number | null;
+  extracted_projects: Array<{ description: string; scale: string | null }>;
+  extracted_scale: string | null;
 }
 
 /**
@@ -100,7 +102,7 @@ export default function CandidateReviewPage({ params }: Props) {
       // Enrich with candidate profile data (no identity fields — Req 12.2)
       const enriched = await Promise.all((queueData ?? []).map(async (entry) => {
         const [{ data: candidate }, { data: assessment }, { data: application }] = await Promise.all([
-          supabase.from('candidates').select('skills,years_experience,city,work_preference').eq('id', entry.candidate_id).single(),
+          supabase.from('candidates').select('skills,years_experience,city,work_preference,extracted_projects,extracted_scale').eq('id', entry.candidate_id).single(),
           supabase.from('assessments').select('voice_summary').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
           supabase.from('applications').select('id').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
         ]);
@@ -117,6 +119,8 @@ export default function CandidateReviewPage({ params }: Props) {
           voice_summary: assessment?.voice_summary ?? null,
           voice_score: entry.voice_score,
           profile_completeness: entry.profile_completeness,
+          extracted_projects: (candidate?.extracted_projects ?? []) as Array<{ description: string; scale: string | null }>,
+          extracted_scale: candidate?.extracted_scale ?? null,
         } as ReviewCandidate;
       }));
 
@@ -247,6 +251,26 @@ export default function CandidateReviewPage({ params }: Props) {
                 <p style={styles.voiceSummary}>{candidate.voice_summary}</p>
               </div>
             )}
+
+            {/* Project highlights — Requirement 23.10, no company names */}
+            {candidate.extracted_scale && (
+              <div style={styles.section}>
+                <p style={styles.sectionLabel}>Largest system built</p>
+                <p style={styles.voiceSummary}>{candidate.extracted_scale}</p>
+              </div>
+            )}
+
+            {candidate.extracted_projects.length > 0 && (
+              <div style={styles.section}>
+                <p style={styles.sectionLabel}>Project highlights</p>
+                {candidate.extracted_projects.slice(0, 3).map((p, i) => (
+                  <div key={i} style={styles.projectRow}>
+                    <span style={styles.projectDesc}>{p.description}</span>
+                    {p.scale && <span style={styles.projectScale}>{p.scale}</span>}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Action buttons + keyboard hint */}
@@ -302,6 +326,9 @@ const styles: Record<string, React.CSSProperties> = {
   metaLabel: { fontSize: '11px', fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em' },
   metaValue: { fontSize: '15px', color: '#111827', fontWeight: 500 },
   voiceSummary: { fontSize: '14px', color: '#374151', lineHeight: '1.6', margin: 0 },
+  projectRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', marginBottom: '6px' },
+  projectDesc: { fontSize: '13px', color: '#374151', flex: 1 },
+  projectScale: { fontSize: '12px', color: '#2563eb', fontWeight: 600, whiteSpace: 'nowrap' as const, backgroundColor: '#eff6ff', borderRadius: '20px', padding: '2px 8px' },
   actions: { display: 'flex', justifyContent: 'center', gap: '24px', marginBottom: '12px' },
   actionBtn: { padding: '14px 36px', borderRadius: '50px', fontSize: '16px', fontWeight: 600, cursor: 'pointer', border: 'none', minWidth: '120px' },
   noBtn: { backgroundColor: '#fef2f2', color: '#dc2626', border: '2px solid #fecaca' },

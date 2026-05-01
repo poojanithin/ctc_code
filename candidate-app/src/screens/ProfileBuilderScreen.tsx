@@ -5,8 +5,9 @@
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, ScrollView,
-  StyleSheet, ActivityIndicator, Platform, KeyboardAvoidingView,
+  StyleSheet, ActivityIndicator, Platform, KeyboardAvoidingView, Alert,
 } from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
 import { supabase, edgeFunctionUrl } from '../lib/supabase';
 
 // ---------------------------------------------------------------------------
@@ -184,6 +185,17 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
   const [errors, setErrors] = useState<FormErrors>({});
   const [loading, setLoading] = useState(false);
 
+  // CV extraction state — separate from the main form, never blocks submission
+  const [cvUploading, setCvUploading] = useState(false);
+  const [cvExtracted, setCvExtracted] = useState<{
+    skills: string[];
+    projects: Array<{ description: string; scale: string | null }>;
+    experience_timeline: Array<{ domain: string; years: number }>;
+    largest_scale: string | null;
+    cv_version: number;
+    cv_cooldown_until: string | null;
+  } | null>(null);
+
   // Pre-fill contact email from auth session and load existing profile
   React.useEffect(() => {
     supabase.auth.getSession().then(async ({ data: { session } }) => {
@@ -250,6 +262,81 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
     setField('role_category', cat);
     setForm((prev) => ({ ...prev, category_fields: {} }));
   }, [setField]);
+
+  // ---------------------------------------------------------------------------
+  // CV upload handler — Requirement 23.1, 23.2, 23.8
+  // ---------------------------------------------------------------------------
+  const handleCVUpload = useCallback(async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: 'application/pdf',
+        copyToCacheDirectory: true,
+      });
+
+      if (result.canceled || !result.assets?.[0]) return;
+
+      const asset = result.assets[0];
+      console.log('[CV] Selected file:', asset.name, 'size:', asset.size);
+
+      setCvUploading(true);
+      setCvExtracted(null);
+
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { Alert.alert('Error', 'Not authenticated.'); setCvUploading(false); return; }
+
+      const formData = new FormData();
+      formData.append('cv', {
+        uri: asset.uri,
+        name: asset.name,
+        type: 'application/pdf',
+      } as unknown as Blob);
+
+      console.log('[CV] Uploading to cv-extract...');
+      const res = await fetch(edgeFunctionUrl('cv-extract'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.access_token}` },
+        body: formData,
+      });
+
+      const data = await res.json() as {
+        extracted?: {
+          skills: string[];
+          projects: Array<{ description: string; scale: string | null }>;
+          experience_timeline: Array<{ domain: string; years: number }>;
+          largest_scale: string | null;
+        };
+        cv_version?: number;
+        cv_cooldown_until?: string | null;
+        error?: string;
+      };
+
+      console.log('[CV] Response status:', res.status, '| keys:', Object.keys(data));
+
+      if (!res.ok || !data.extracted) {
+        Alert.alert('Extraction failed', data.error ?? 'Could not extract data from CV. Please try again.');
+        return;
+      }
+
+      setCvExtracted({
+        ...data.extracted,
+        cv_version: data.cv_version ?? 1,
+        cv_cooldown_until: data.cv_cooldown_until ?? null,
+      });
+
+      // Pre-populate skills from extracted data (up to 5, candidate can adjust)
+      const extractedSkills = data.extracted.skills.slice(0, 5);
+      if (extractedSkills.length > 0) {
+        setForm((prev) => ({ ...prev, skills: extractedSkills }));
+      }
+
+      console.log('[CV] Extraction complete. Skills pre-populated:', extractedSkills);
+    } catch (err) {
+      console.error('[CV] Upload error:', err);
+      Alert.alert('Error', 'Failed to process CV. Please try again.');
+    } finally {
+      setCvUploading(false);
+    }
+  }, []);
 
   function validate(): FormErrors {
     const e: FormErrors = {};
@@ -466,6 +553,75 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           </View>
         ))}
 
+        {/* CV Upload — Requirement 23.1, 23.8 */}
+        <View style={styles.cvSection}>
+          <Text style={styles.sectionLabel}>Auto-fill from CV (optional)</Text>
+          <Text style={styles.cvHint}>
+            Upload a PDF and we'll extract your skills and projects. No CV is stored — only the extracted data.
+          </Text>
+
+          <TouchableOpacity
+            style={[styles.cvUploadBtn, cvUploading && styles.buttonDisabled]}
+            onPress={handleCVUpload}
+            disabled={cvUploading}
+            accessibilityRole="button"
+            accessibilityLabel="Upload CV PDF"
+            accessibilityState={{ disabled: cvUploading, busy: cvUploading }}
+          >
+            {cvUploading
+              ? <><ActivityIndicator color={ACCENT} size="small" /><Text style={styles.cvUploadBtnText}>  Extracting…</Text></>
+              : <Text style={styles.cvUploadBtnText}>📄  Upload CV (PDF)</Text>}
+          </TouchableOpacity>
+
+          {/* Extracted data preview — Requirement 23.8 */}
+          {cvExtracted && (
+            <View style={styles.cvPreview}>
+              <Text style={styles.cvPreviewTitle}>✓ Extracted from CV — review and adjust above</Text>
+
+              {cvExtracted.skills.length > 0 && (
+                <View style={styles.cvPreviewSection}>
+                  <Text style={styles.cvPreviewLabel}>Skills pre-filled</Text>
+                  <Text style={styles.cvPreviewValue}>{cvExtracted.skills.join(', ')}</Text>
+                </View>
+              )}
+
+              {cvExtracted.largest_scale && (
+                <View style={styles.cvPreviewSection}>
+                  <Text style={styles.cvPreviewLabel}>Largest system built</Text>
+                  <Text style={styles.cvPreviewValue}>{cvExtracted.largest_scale}</Text>
+                </View>
+              )}
+
+              {cvExtracted.projects.length > 0 && (
+                <View style={styles.cvPreviewSection}>
+                  <Text style={styles.cvPreviewLabel}>Projects ({cvExtracted.projects.length})</Text>
+                  {cvExtracted.projects.slice(0, 3).map((p, i) => (
+                    <Text key={i} style={styles.cvPreviewValue}>
+                      • {p.description}{p.scale ? ` (${p.scale})` : ''}
+                    </Text>
+                  ))}
+                </View>
+              )}
+
+              {cvExtracted.experience_timeline.length > 0 && (
+                <View style={styles.cvPreviewSection}>
+                  <Text style={styles.cvPreviewLabel}>Experience timeline</Text>
+                  {cvExtracted.experience_timeline.map((e, i) => (
+                    <Text key={i} style={styles.cvPreviewValue}>• {e.domain}: {e.years}y</Text>
+                  ))}
+                </View>
+              )}
+
+              {cvExtracted.cv_cooldown_until && (
+                <Text style={styles.cvCooldownNote}>
+                  Profile update cooldown active until {new Date(cvExtracted.cv_cooldown_until).toLocaleDateString()}.
+                  You won't appear in new role queues until then.
+                </Text>
+              )}
+            </View>
+          )}
+        </View>
+
         <TouchableOpacity
           style={[styles.submitButton, loading && styles.buttonDisabled]}
           onPress={handleSubmit}
@@ -543,4 +699,22 @@ const styles = StyleSheet.create({
   },
   submitButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
   buttonDisabled: { opacity: 0.6 },
+  // CV upload
+  cvSection: { marginTop: 8, marginBottom: 8 },
+  cvHint: { fontSize: 13, color: '#6b7280', marginBottom: 12, lineHeight: 18 },
+  cvUploadBtn: {
+    borderWidth: 1, borderColor: ACCENT, borderRadius: 8, borderStyle: 'dashed',
+    paddingVertical: 14, alignItems: 'center', flexDirection: 'row',
+    justifyContent: 'center', backgroundColor: '#eff6ff',
+  },
+  cvUploadBtnText: { fontSize: 15, fontWeight: '600', color: ACCENT },
+  cvPreview: {
+    marginTop: 16, borderWidth: 1, borderColor: '#d1fae5', borderRadius: 8,
+    padding: 14, backgroundColor: '#f0fdf4',
+  },
+  cvPreviewTitle: { fontSize: 14, fontWeight: '600', color: '#16a34a', marginBottom: 12 },
+  cvPreviewSection: { marginBottom: 10 },
+  cvPreviewLabel: { fontSize: 12, fontWeight: '600', color: '#6b7280', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 },
+  cvPreviewValue: { fontSize: 13, color: '#111827', lineHeight: 18 },
+  cvCooldownNote: { fontSize: 12, color: '#92400e', backgroundColor: '#fef3c7', borderRadius: 6, padding: 8, marginTop: 8 },
 });

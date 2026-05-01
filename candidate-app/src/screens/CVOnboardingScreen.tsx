@@ -1,0 +1,581 @@
+/**
+ * CVOnboardingScreen — CV-driven profile onboarding.
+ *
+ * Flow:
+ *   Step 1 (upload): Single CV upload button + "Fill manually instead" option
+ *   Step 2 (review): Editable review of all extracted fields, grouped into
+ *                    Personal / Professional / Links / Work history sections
+ *                    with confirmation checkbox before submit
+ *
+ * Requirements: 24.1–24.10
+ */
+import React, { useState, useCallback } from 'react';
+import {
+  View, Text, TextInput, TouchableOpacity, ScrollView,
+  StyleSheet, ActivityIndicator, Alert, Platform,
+  KeyboardAvoidingView,
+} from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
+import { supabase, edgeFunctionUrl } from '../lib/supabase';
+
+// ---------------------------------------------------------------------------
+// Constants — must match profile-upsert validation
+// ---------------------------------------------------------------------------
+const ROLE_CATEGORIES = ['Engineering','Design','Product','Marketing','Operations','Finance','Other'] as const;
+const YEARS_EXPERIENCE = ['0-2','3-5','6-10','10+'] as const;
+const WORK_PREFERENCES = ['Remote','Hybrid','On-site'] as const;
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+interface ExtractedProfile {
+  first_name: string;
+  last_name: string;
+  contact_email: string;
+  role_category: string;
+  years_experience: string;
+  skills: string[];
+  work_preference: string;
+  city: string;
+  portfolio_url: string;
+  github_url: string;
+  linkedin_url: string;
+  extracted_projects: Array<{ description: string; scale: string | null }>;
+  extracted_scale: string;
+  extracted_experience_timeline: Array<{ domain: string; years: number }>;
+}
+
+interface Props {
+  onComplete: () => void;
+  onFillManually: () => void;
+}
+
+type Step = 'upload' | 'processing' | 'review' | 'submitting';
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+function Field({
+  label, value, onChangeText, placeholder, keyboardType, hint, multiline,
+}: {
+  label: string;
+  value: string;
+  onChangeText: (v: string) => void;
+  placeholder?: string;
+  keyboardType?: 'default' | 'email-address' | 'url';
+  hint?: string;
+  multiline?: boolean;
+}) {
+  return (
+    <View style={styles.fieldGroup}>
+      <Text style={styles.label}>{label}</Text>
+      {hint ? <Text style={styles.hint}>{hint}</Text> : null}
+      <TextInput
+        style={[styles.input, multiline && { height: 72, textAlignVertical: 'top' }]}
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder ?? ''}
+        placeholderTextColor="#9ca3af"
+        keyboardType={keyboardType ?? 'default'}
+        autoCapitalize={keyboardType === 'email-address' || keyboardType === 'url' ? 'none' : 'sentences'}
+        multiline={multiline}
+        accessibilityLabel={label}
+      />
+    </View>
+  );
+}
+
+function SegmentedPicker({
+  label, value, options, onSelect,
+}: {
+  label: string;
+  value: string;
+  options: readonly string[];
+  onSelect: (v: string) => void;
+}) {
+  return (
+    <View style={styles.fieldGroup}>
+      <Text style={styles.label}>{label}</Text>
+      <View style={styles.segmentRow}>
+        {options.map((opt) => (
+          <TouchableOpacity
+            key={opt}
+            style={[styles.segment, value === opt && styles.segmentActive]}
+            onPress={() => onSelect(opt)}
+            accessibilityRole="radio"
+            accessibilityLabel={opt}
+            accessibilityState={{ selected: value === opt }}
+          >
+            <Text style={[styles.segmentText, value === opt && styles.segmentTextActive]}>
+              {opt}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Main screen
+// ---------------------------------------------------------------------------
+export default function CVOnboardingScreen({ onComplete, onFillManually }: Props): React.JSX.Element {
+  const [step, setStep] = useState<Step>('upload');
+  const [extractError, setExtractError] = useState<string | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const [profile, setProfile] = useState<ExtractedProfile>({
+    first_name: '', last_name: '', contact_email: '',
+    role_category: '', years_experience: '', skills: [],
+    work_preference: '', city: '',
+    portfolio_url: '', github_url: '', linkedin_url: '',
+    extracted_projects: [], extracted_scale: '',
+    extracted_experience_timeline: [],
+  });
+
+  // ---------------------------------------------------------------------------
+  // Step 1: Upload
+  // ---------------------------------------------------------------------------
+  const handleUpload = useCallback(async () => {
+    setExtractError(null);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: 'application/pdf',
+        copyToCacheDirectory: true,
+      });
+
+      if (result.canceled || !result.assets?.[0]) return;
+      const asset = result.assets[0];
+
+      setStep('processing');
+
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        setExtractError('Not authenticated. Please sign in again.');
+        setStep('upload');
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append('cv', { uri: asset.uri, name: asset.name, type: 'application/pdf' } as unknown as Blob);
+      formData.append('mode', 'onboarding');
+
+      const res = await fetch(edgeFunctionUrl('cv-extract'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.access_token}` },
+        body: formData,
+      });
+
+      const data = await res.json() as {
+        extracted?: Record<string, unknown>;
+        error?: string;
+      };
+
+      if (!res.ok || !data.extracted) {
+        setExtractError(data.error ?? 'Could not extract data from CV. You can fill the form manually instead.');
+        setStep('upload');
+        return;
+      }
+
+      const ext = data.extracted;
+
+      // Map extracted fields to editable profile state
+      setProfile({
+        first_name: (ext.first_name as string) ?? '',
+        last_name: (ext.last_name as string) ?? '',
+        contact_email: (ext.contact_email as string) ?? session.user.email ?? '',
+        role_category: (ext.role_category as string) ?? '',
+        years_experience: (ext.years_experience as string) ?? '',
+        skills: Array.isArray(ext.skills) ? (ext.skills as string[]).slice(0, 5) : [],
+        work_preference: (ext.work_preference as string) ?? '',
+        city: (ext.city as string) ?? '',
+        portfolio_url: (ext.portfolio_url as string) ?? '',
+        github_url: (ext.github_url as string) ?? '',
+        linkedin_url: (ext.linkedin_url as string) ?? '',
+        extracted_projects: Array.isArray(ext.projects)
+          ? (ext.projects as Array<{ description: string; scale: string | null }>)
+          : [],
+        extracted_scale: (ext.largest_scale as string) ?? '',
+        extracted_experience_timeline: Array.isArray(ext.experience_timeline)
+          ? (ext.experience_timeline as Array<{ domain: string; years: number }>)
+          : [],
+      });
+
+      setConfirmed(false);
+      setStep('review');
+    } catch (err) {
+      console.error('[CVOnboarding] Upload error:', err);
+      setExtractError('Failed to process CV. Please try again or fill the form manually.');
+      setStep('upload');
+    }
+  }, []);
+
+  // ---------------------------------------------------------------------------
+  // Step 2: Submit confirmed profile
+  // ---------------------------------------------------------------------------
+  const handleSubmit = useCallback(async () => {
+    if (!confirmed) return;
+    setSubmitError(null);
+    setStep('submitting');
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { setSubmitError('Not authenticated.'); setStep('review'); return; }
+
+      const res = await fetch(edgeFunctionUrl('profile-upsert'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({
+          first_name: profile.first_name.trim(),
+          last_name: profile.last_name.trim(),
+          contact_email: profile.contact_email.trim() || session.user.email || '',
+          role_category: profile.role_category,
+          years_experience: profile.years_experience,
+          skills: profile.skills.filter(Boolean),
+          what_you_want_next: 'New challenge', // default — candidate can update in settings
+          work_preference: profile.work_preference,
+          city: profile.city.trim(),
+          category_fields: {},
+          portfolio_url: profile.portfolio_url.trim() || null,
+          github_url: profile.github_url.trim() || null,
+          linkedin_url: profile.linkedin_url.trim() || null,
+        }),
+      });
+
+      const data = await res.json() as { error?: string };
+      if (!res.ok) {
+        setSubmitError(data.error ?? 'Failed to save profile. Please check all required fields.');
+        setStep('review');
+        return;
+      }
+
+      onComplete();
+    } catch {
+      setSubmitError('Network error. Please try again.');
+      setStep('review');
+    }
+  }, [profile, confirmed, onComplete]);
+
+  // ---------------------------------------------------------------------------
+  // Field helpers
+  // ---------------------------------------------------------------------------
+  const setField = useCallback(<K extends keyof ExtractedProfile>(key: K, value: ExtractedProfile[K]) => {
+    setProfile((prev) => ({ ...prev, [key]: value }));
+  }, []);
+
+  const setSkillAt = useCallback((index: number, value: string) => {
+    setProfile((prev) => {
+      const skills = [...prev.skills];
+      skills[index] = value;
+      return { ...prev, skills };
+    });
+  }, []);
+
+  const addSkill = useCallback(() => {
+    setProfile((prev) => {
+      if (prev.skills.length >= 5) return prev;
+      return { ...prev, skills: [...prev.skills, ''] };
+    });
+  }, []);
+
+  const removeSkill = useCallback((index: number) => {
+    setProfile((prev) => ({
+      ...prev,
+      skills: prev.skills.filter((_, i) => i !== index),
+    }));
+  }, []);
+
+  // ---------------------------------------------------------------------------
+  // Render: Step 1 — Upload
+  // ---------------------------------------------------------------------------
+  if (step === 'upload') {
+    return (
+      <View style={styles.uploadContainer}>
+        <Text style={styles.heading} accessibilityRole="header">Build your profile</Text>
+        <Text style={styles.subheading}>Upload your CV and we'll fill in your profile automatically.</Text>
+
+        {extractError ? (
+          <View style={styles.errorBanner} accessibilityRole="alert">
+            <Text style={styles.errorBannerText}>{extractError}</Text>
+          </View>
+        ) : null}
+
+        <TouchableOpacity
+          style={styles.uploadBtn}
+          onPress={handleUpload}
+          accessibilityRole="button"
+          accessibilityLabel="Upload CV PDF"
+        >
+          <Text style={styles.uploadBtnIcon}>📄</Text>
+          <Text style={styles.uploadBtnText}>Upload CV (PDF)</Text>
+          <Text style={styles.uploadBtnHint}>Skills, experience and projects extracted automatically</Text>
+        </TouchableOpacity>
+
+        <View style={styles.dividerRow}>
+          <View style={styles.dividerLine} />
+          <Text style={styles.dividerText}>or</Text>
+          <View style={styles.dividerLine} />
+        </View>
+
+        {/* Requirement 24.10 — fill manually option */}
+        <TouchableOpacity
+          style={styles.manualBtn}
+          onPress={onFillManually}
+          accessibilityRole="button"
+          accessibilityLabel="Fill profile manually"
+        >
+          <Text style={styles.manualBtnText}>Fill manually instead</Text>
+        </TouchableOpacity>
+
+        <Text style={styles.privacyNote}>
+          Your CV is never stored. Only structured data is extracted and saved.
+        </Text>
+      </View>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Render: Processing
+  // ---------------------------------------------------------------------------
+  if (step === 'processing') {
+    return (
+      <View style={styles.uploadContainer}>
+        <ActivityIndicator size="large" color="#111827" accessibilityLabel="Extracting CV data" />
+        <Text style={styles.processingText}>Reading your CV…</Text>
+        <Text style={styles.processingSubtext}>Extracting skills, experience and projects</Text>
+      </View>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Render: Submitting
+  // ---------------------------------------------------------------------------
+  if (step === 'submitting') {
+    return (
+      <View style={styles.uploadContainer}>
+        <ActivityIndicator size="large" color="#111827" accessibilityLabel="Saving profile" />
+        <Text style={styles.processingText}>Saving your profile…</Text>
+      </View>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Render: Step 2 — Review and edit
+  // ---------------------------------------------------------------------------
+  const canSubmit = confirmed &&
+    profile.first_name.trim() &&
+    profile.last_name.trim() &&
+    profile.role_category &&
+    profile.years_experience &&
+    profile.skills.filter(Boolean).length >= 1 &&
+    profile.work_preference &&
+    profile.city.trim();
+
+  return (
+    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+      <ScrollView contentContainerStyle={styles.reviewContainer} keyboardShouldPersistTaps="handled">
+        <Text style={styles.heading} accessibilityRole="header">Review your profile</Text>
+        <Text style={styles.subheading}>Check and edit anything before saving. All fields are editable.</Text>
+
+        {submitError ? (
+          <View style={styles.errorBanner} accessibilityRole="alert">
+            <Text style={styles.errorBannerText}>{submitError}</Text>
+          </View>
+        ) : null}
+
+        {/* Section 1: Personal */}
+        <Text style={styles.sectionLabel}>Personal</Text>
+        <Field label="First name *" value={profile.first_name} onChangeText={(v) => setField('first_name', v)} placeholder="Your first name" />
+        <Field label="Last name *" value={profile.last_name} onChangeText={(v) => setField('last_name', v)} placeholder="Your last name" hint="Only revealed to hirers after a mutual match" />
+        <Field label="Contact email *" value={profile.contact_email} onChangeText={(v) => setField('contact_email', v)} placeholder="your@email.com" keyboardType="email-address" hint="Only revealed to hirers after a mutual match" />
+
+        {/* Section 2: Professional */}
+        <Text style={styles.sectionLabel}>Professional</Text>
+        <SegmentedPicker label="Role category *" value={profile.role_category} options={ROLE_CATEGORIES} onSelect={(v) => setField('role_category', v)} />
+        <SegmentedPicker label="Years of experience *" value={profile.years_experience} options={YEARS_EXPERIENCE} onSelect={(v) => setField('years_experience', v)} />
+        <SegmentedPicker label="Work preference *" value={profile.work_preference} options={WORK_PREFERENCES} onSelect={(v) => setField('work_preference', v)} />
+        <Field label="City *" value={profile.city} onChangeText={(v) => setField('city', v)} placeholder="e.g. London" />
+
+        {/* Skills */}
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Skills * <Text style={styles.hint}>(up to 5)</Text></Text>
+          {profile.skills.map((skill, i) => (
+            <View key={i} style={styles.skillRow}>
+              <TextInput
+                style={[styles.input, styles.skillInput]}
+                value={skill}
+                onChangeText={(v) => setSkillAt(i, v)}
+                placeholder={`Skill ${i + 1}`}
+                placeholderTextColor="#9ca3af"
+                accessibilityLabel={`Skill ${i + 1}`}
+              />
+              <TouchableOpacity
+                style={styles.removeSkillBtn}
+                onPress={() => removeSkill(i)}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove skill ${i + 1}`}
+              >
+                <Text style={styles.removeSkillBtnText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+          ))}
+          {profile.skills.length < 5 && (
+            <TouchableOpacity style={styles.addSkillBtn} onPress={addSkill} accessibilityRole="button" accessibilityLabel="Add skill">
+              <Text style={styles.addSkillBtnText}>+ Add skill</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* Section 3: Links */}
+        <Text style={styles.sectionLabel}>Links</Text>
+        <Field label="Portfolio URL" value={profile.portfolio_url} onChangeText={(v) => setField('portfolio_url', v)} placeholder="https://yoursite.com" keyboardType="url" />
+        <Field label="GitHub URL" value={profile.github_url} onChangeText={(v) => setField('github_url', v)} placeholder="https://github.com/you" keyboardType="url" />
+        <Field label="LinkedIn URL" value={profile.linkedin_url} onChangeText={(v) => setField('linkedin_url', v)} placeholder="https://linkedin.com/in/you" keyboardType="url" />
+
+        {/* Section 4: Work history */}
+        <Text style={styles.sectionLabel}>Work history</Text>
+
+        {profile.extracted_scale ? (
+          <Field label="Largest system built" value={profile.extracted_scale} onChangeText={(v) => setField('extracted_scale', v)} placeholder="e.g. 50k concurrent users on a real-time platform" multiline />
+        ) : null}
+
+        {profile.extracted_projects.length > 0 && (
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>Projects</Text>
+            {profile.extracted_projects.map((p, i) => (
+              <View key={i} style={styles.projectCard}>
+                <Text style={styles.projectDesc}>{p.description}</Text>
+                {p.scale ? <Text style={styles.projectScale}>{p.scale}</Text> : null}
+              </View>
+            ))}
+            <Text style={styles.hint}>Edit projects by re-uploading your CV or filling manually.</Text>
+          </View>
+        )}
+
+        {profile.extracted_experience_timeline.length > 0 && (
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>Experience timeline</Text>
+            {profile.extracted_experience_timeline.map((e, i) => (
+              <View key={i} style={styles.timelineRow}>
+                <Text style={styles.timelineDomain}>{e.domain}</Text>
+                <Text style={styles.timelineYears}>{e.years}y</Text>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {/* Confirmation checkbox — Requirement 24.6 */}
+        <TouchableOpacity
+          style={styles.confirmRow}
+          onPress={() => setConfirmed((v) => !v)}
+          accessibilityRole="checkbox"
+          accessibilityLabel="I confirm this information is accurate and represents my actual experience"
+          accessibilityState={{ checked: confirmed }}
+        >
+          <View style={[styles.checkbox, confirmed && styles.checkboxChecked]}>
+            {confirmed ? <Text style={styles.checkboxTick}>✓</Text> : null}
+          </View>
+          <Text style={styles.confirmText}>
+            I confirm this information is accurate and represents my actual experience.
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.submitBtn, !canSubmit && styles.submitBtnDisabled]}
+          onPress={handleSubmit}
+          disabled={!canSubmit}
+          accessibilityRole="button"
+          accessibilityLabel="Save profile"
+          accessibilityState={{ disabled: !canSubmit }}
+        >
+          <Text style={styles.submitBtnText}>Save profile</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.reuploadBtn}
+          onPress={() => { setStep('upload'); setExtractError(null); }}
+          accessibilityRole="button"
+          accessibilityLabel="Re-upload CV"
+        >
+          <Text style={styles.reuploadBtnText}>Re-upload CV</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Styles
+// ---------------------------------------------------------------------------
+const BRAND = '#111827';
+const ACCENT = '#2563eb';
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, backgroundColor: '#fff' },
+  uploadContainer: {
+    flex: 1, alignItems: 'center', justifyContent: 'center',
+    paddingHorizontal: 32, paddingVertical: 48, backgroundColor: '#fff',
+  },
+  reviewContainer: { paddingHorizontal: 24, paddingTop: 56, paddingBottom: 48 },
+  heading: { fontSize: 24, fontWeight: '700', color: BRAND, marginBottom: 8, textAlign: 'center' },
+  subheading: { fontSize: 14, color: '#6b7280', marginBottom: 32, textAlign: 'center', lineHeight: 20 },
+  // Upload step
+  uploadBtn: {
+    width: '100%', borderWidth: 2, borderColor: ACCENT, borderRadius: 12,
+    borderStyle: 'dashed', padding: 28, alignItems: 'center', backgroundColor: '#eff6ff', marginBottom: 24,
+  },
+  uploadBtnIcon: { fontSize: 40, marginBottom: 8 },
+  uploadBtnText: { fontSize: 17, fontWeight: '700', color: ACCENT, marginBottom: 4 },
+  uploadBtnHint: { fontSize: 13, color: '#6b7280', textAlign: 'center' },
+  dividerRow: { flexDirection: 'row', alignItems: 'center', width: '100%', marginBottom: 20 },
+  dividerLine: { flex: 1, height: 1, backgroundColor: '#e5e7eb' },
+  dividerText: { fontSize: 13, color: '#9ca3af', marginHorizontal: 12 },
+  manualBtn: { width: '100%', borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, paddingVertical: 14, alignItems: 'center', marginBottom: 24 },
+  manualBtnText: { fontSize: 15, fontWeight: '600', color: BRAND },
+  privacyNote: { fontSize: 12, color: '#9ca3af', textAlign: 'center', lineHeight: 18 },
+  errorBanner: { backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca', borderRadius: 8, padding: 12, marginBottom: 16, width: '100%' },
+  errorBannerText: { color: '#dc2626', fontSize: 14 },
+  // Processing
+  processingText: { fontSize: 18, fontWeight: '600', color: BRAND, marginTop: 20, textAlign: 'center' },
+  processingSubtext: { fontSize: 14, color: '#6b7280', marginTop: 8, textAlign: 'center' },
+  // Review step
+  sectionLabel: { fontSize: 16, fontWeight: '700', color: BRAND, marginTop: 24, marginBottom: 12, borderBottomWidth: 1, borderBottomColor: '#f3f4f6', paddingBottom: 8 },
+  fieldGroup: { marginBottom: 16 },
+  label: { fontSize: 14, fontWeight: '500', color: BRAND, marginBottom: 4 },
+  hint: { fontSize: 12, color: '#9ca3af', marginBottom: 6 },
+  input: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: BRAND, backgroundColor: '#fff' },
+  // Segmented picker
+  segmentRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  segment: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, borderWidth: 1, borderColor: '#d1d5db', backgroundColor: '#fff' },
+  segmentActive: { backgroundColor: ACCENT, borderColor: ACCENT },
+  segmentText: { fontSize: 13, color: BRAND },
+  segmentTextActive: { color: '#fff', fontWeight: '600' },
+  // Skills
+  skillRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8, gap: 8 },
+  skillInput: { flex: 1, marginBottom: 0 },
+  removeSkillBtn: { padding: 8 },
+  removeSkillBtnText: { fontSize: 14, color: '#dc2626' },
+  addSkillBtn: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, paddingVertical: 10, alignItems: 'center', borderStyle: 'dashed' },
+  addSkillBtnText: { fontSize: 14, color: '#6b7280' },
+  // Projects
+  projectCard: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 12, marginBottom: 8, backgroundColor: '#f9fafb' },
+  projectDesc: { fontSize: 14, color: BRAND, marginBottom: 4 },
+  projectScale: { fontSize: 12, color: ACCENT, fontWeight: '600' },
+  // Timeline
+  timelineRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
+  timelineDomain: { fontSize: 14, color: BRAND },
+  timelineYears: { fontSize: 14, color: '#6b7280', fontWeight: '600' },
+  // Confirmation
+  confirmRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginTop: 24, marginBottom: 20, padding: 16, backgroundColor: '#f9fafb', borderRadius: 8, borderWidth: 1, borderColor: '#e5e7eb' },
+  checkbox: { width: 22, height: 22, borderRadius: 4, borderWidth: 2, borderColor: '#d1d5db', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginTop: 1 },
+  checkboxChecked: { backgroundColor: ACCENT, borderColor: ACCENT },
+  checkboxTick: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  confirmText: { flex: 1, fontSize: 14, color: BRAND, lineHeight: 20 },
+  // Submit
+  submitBtn: { backgroundColor: BRAND, borderRadius: 8, paddingVertical: 14, alignItems: 'center', marginBottom: 12 },
+  submitBtnDisabled: { opacity: 0.4 },
+  submitBtnText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  reuploadBtn: { alignItems: 'center', paddingVertical: 12 },
+  reuploadBtnText: { fontSize: 14, color: '#6b7280' },
+});

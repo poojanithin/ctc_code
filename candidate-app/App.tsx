@@ -24,6 +24,7 @@ import type { Session } from '@supabase/supabase-js';
 import { supabase } from './src/lib/supabase';
 import AuthScreen from './src/screens/AuthScreen';
 import ProfileBuilderScreen from './src/screens/ProfileBuilderScreen';
+import CVOnboardingScreen from './src/screens/CVOnboardingScreen';
 import SwipeStackScreen from './src/screens/SwipeStackScreen';
 import ActiveApplicationsScreen from './src/screens/ActiveApplicationsScreen';
 import MatchesScreen from './src/screens/MatchesScreen';
@@ -37,6 +38,8 @@ export default function App(): React.JSX.Element {
   const [initialising, setInitialising] = useState(true);
   const [profileComplete, setProfileComplete] = useState<boolean | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>('swipe');
+  // When true, candidate chose "Fill manually" from CV onboarding
+  const [useManualForm, setUseManualForm] = useState(false);
 
   // Check profile completeness after login
   const checkProfile = useCallback(async (userId: string) => {
@@ -93,12 +96,18 @@ export default function App(): React.JSX.Element {
     );
   }
 
-  // Profile not yet complete — show builder
+  // Profile not yet complete — show CV onboarding or manual form
   if (!profileComplete) {
     return (
       <>
         <StatusBar style="dark" />
-        <ProfileBuilderScreen onComplete={() => setProfileComplete(true)} />
+        {useManualForm
+          ? <ProfileBuilderScreen onComplete={() => setProfileComplete(true)} />
+          : <CVOnboardingScreen
+              onComplete={() => setProfileComplete(true)}
+              onFillManually={() => setUseManualForm(true)}
+            />
+        }
       </>
     );
   }
