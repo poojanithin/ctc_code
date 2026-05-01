@@ -151,7 +151,7 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
   return (
     <View style={styles.container}>
       <Text style={styles.heading} accessibilityRole="header">Applications</Text>
-      <Text style={styles.subheading}>{applications.filter(a => a.status === 'pending').length} / 5 active slots used</Text>
+      <Text style={styles.subheading}>{applications.filter(a => a.status === 'pending').length} / 10 active slots used</Text>
       {applications.length === 0 ? (
         <View style={styles.center}>
           <Text style={styles.emptyText}>No active applications.</Text>

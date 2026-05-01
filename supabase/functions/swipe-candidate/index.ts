@@ -38,10 +38,10 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY) {
 // ---------------------------------------------------------------------------
 
 /** Maximum number of active (pending) applications a candidate may hold. Requirement 6.6. */
-const MAX_ACTIVE_APPLICATIONS = 5;
+const MAX_ACTIVE_APPLICATIONS = 10;
 
-/** Application expiry window in hours. Requirement 6.8. */
-const APPLICATION_EXPIRY_HOURS = 72;
+/** Application expiry window in hours — matches role window of 7 days. Requirement 6.8. */
+const APPLICATION_EXPIRY_HOURS = 168;
 
 // ---------------------------------------------------------------------------
 // Interfaces

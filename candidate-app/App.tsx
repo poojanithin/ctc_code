@@ -20,6 +20,7 @@ import {
   SafeAreaView,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import * as ScreenCapture from 'expo-screen-capture';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './src/lib/supabase';
 import AuthScreen from './src/screens/AuthScreen';
@@ -40,6 +41,14 @@ export default function App(): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<Tab>('swipe');
   // When true, candidate chose "Fill manually" from CV onboarding
   const [useManualForm, setUseManualForm] = useState(false);
+
+  // Prevent screenshots and screen recording on all screens
+  useEffect(() => {
+    ScreenCapture.preventScreenCaptureAsync();
+    return () => {
+      ScreenCapture.allowScreenCaptureAsync();
+    };
+  }, []);
 
   // Check profile completeness after login
   const checkProfile = useCallback(async (userId: string) => {

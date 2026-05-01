@@ -11,7 +11,12 @@ import { supabase } from '../lib/supabase';
 interface Match {
   id: string;
   matched_at: string;
-  roles: { title: string } | null;
+  roles: {
+    title: string;
+    required_skills: string[];
+    week_one: string;
+    team_size: string;
+  } | null;
   hirers: { company_name: string; contact_email: string } | null;
 }
 
@@ -45,7 +50,7 @@ export default function MatchesScreen(): React.JSX.Element {
 
       const { data, error: dbErr } = await supabase
         .from('matches')
-        .select('id,matched_at,roles(title),hirers(company_name,contact_email)')
+        .select('id,matched_at,roles(title,required_skills,week_one,team_size),hirers(company_name,contact_email)')
         .eq('candidate_id', candidateData.id)
         .is('anonymised_at', null)
         .order('matched_at', { ascending: false });
@@ -105,6 +110,32 @@ export default function MatchesScreen(): React.JSX.Element {
               {/* Requirement 14.2 — company name revealed on match */}
               <Text style={styles.companyName}>{item.hirers?.company_name ?? 'Company'}</Text>
               <Text style={styles.roleTitle}>{item.roles?.title ?? 'Role'}</Text>
+
+              {/* Required skills */}
+              {item.roles?.required_skills && item.roles.required_skills.length > 0 && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionLabel}>Required skills</Text>
+                  <View style={styles.skillsRow}>
+                    {item.roles.required_skills.map((s) => (
+                      <Text key={s} style={styles.skillTag}>{s}</Text>
+                    ))}
+                  </View>
+                </View>
+              )}
+
+              {/* Week one */}
+              {item.roles?.week_one ? (
+                <View style={styles.section}>
+                  <Text style={styles.sectionLabel}>What you'll do in week one</Text>
+                  <Text style={styles.weekOne}>{item.roles.week_one}</Text>
+                </View>
+              ) : null}
+
+              {/* Team size */}
+              {item.roles?.team_size ? (
+                <Text style={styles.meta}>Team size: {item.roles.team_size}</Text>
+              ) : null}
+
               <Text style={styles.message}>You matched. Reach out directly.</Text>
               {item.hirers?.contact_email ? (
                 <TouchableOpacity
@@ -142,6 +173,12 @@ const styles = StyleSheet.create({
   matchBadgeText: { color: '#fff', fontSize: 12, fontWeight: '700' },
   companyName: { fontSize: 20, fontWeight: '700', color: '#111827', marginBottom: 4 },
   roleTitle: { fontSize: 15, color: '#374151', marginBottom: 12 },
+  section: { marginBottom: 12 },
+  sectionLabel: { fontSize: 11, fontWeight: '600', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
+  skillsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  skillTag: { backgroundColor: '#eff6ff', color: '#1d4ed8', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4, fontSize: 12, fontWeight: '500' },
+  weekOne: { fontSize: 14, color: '#374151', lineHeight: 20 },
+  meta: { fontSize: 13, color: '#6b7280', marginBottom: 12 },
   message: { fontSize: 14, fontWeight: '600', color: '#15803d', marginBottom: 8 },
   email: { fontSize: 15, color: '#2563eb', textDecorationLine: 'underline', marginBottom: 8 },
   matchedAt: { fontSize: 12, color: '#9ca3af' },

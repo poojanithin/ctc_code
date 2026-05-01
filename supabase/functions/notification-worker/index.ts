@@ -27,6 +27,11 @@
  *     { candidate_id }
  *     → Expo push to candidate: "Your profile is inactive. Tap to reactivate."
  *
+ *   'role_expired'
+ *     { role_id }
+ *     → Expo push to all candidates with pending applications on that role:
+ *       "This role has closed. Your slot is now free."
+ *
  * All notification failures are logged but do not cause a non-2xx response —
  * notifications are best-effort and must not block the calling function.
  *
@@ -72,7 +77,8 @@ type NotificationEvent =
   | MatchCreatedEvent
   | ApplicationExpiryWarningEvent
   | NewRoleMatchEvent
-  | ProfileDeactivatedEvent;
+  | ProfileDeactivatedEvent
+  | RoleExpiredEvent;
 
 interface MatchCreatedEvent {
   event: "match_created";
@@ -97,6 +103,11 @@ interface NewRoleMatchEvent {
 interface ProfileDeactivatedEvent {
   event: "profile_deactivated";
   candidate_id: string;
+}
+
+interface RoleExpiredEvent {
+  event: "role_expired";
+  role_id: string;
 }
 
 /** Expo push message payload. */
@@ -243,6 +254,23 @@ function validateEventBody(
         event: {
           event: "profile_deactivated",
           candidate_id: body.candidate_id,
+        },
+      };
+    }
+
+    case "role_expired": {
+      if (typeof body.role_id !== "string") {
+        return {
+          valid: false,
+          error: "role_expired requires: role_id.",
+          status: 400,
+        };
+      }
+      return {
+        valid: true,
+        event: {
+          event: "role_expired",
+          role_id: body.role_id,
         },
       };
     }
@@ -663,6 +691,41 @@ async function handleProfileDeactivated(
   );
 }
 
+/**
+ * Handle 'role_expired' event.
+ *
+ * Find all candidates with pending applications on the expired role and
+ * send each a push: "This role has closed. Your slot is now free."
+ */
+async function handleRoleExpired(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: RoleExpiredEvent
+): Promise<void> {
+  // Find all pending applications for this role
+  const { data: applications, error } = await serviceClient
+    .from("applications")
+    .select("candidate_id")
+    .eq("role_id", ev.role_id)
+    .eq("status", "pending");
+
+  if (error) {
+    console.error(`handleRoleExpired: failed to fetch applications for role ${ev.role_id}:`, error.message);
+    return;
+  }
+
+  const candidateIds = (applications ?? []).map((a: { candidate_id: string }) => a.candidate_id);
+  console.info(`handleRoleExpired: notifying ${candidateIds.length} candidate(s) for role ${ev.role_id}`);
+
+  for (const candidateId of candidateIds) {
+    await pushToCandidate(
+      serviceClient,
+      candidateId,
+      "This role has closed. Your slot is now free.",
+      { event: "role_expired", role_id: ev.role_id }
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Main handler
 // ---------------------------------------------------------------------------
@@ -717,6 +780,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
       case "profile_deactivated":
         await handleProfileDeactivated(serviceClient, ev);
+        break;
+
+      case "role_expired":
+        await handleRoleExpired(serviceClient, ev);
         break;
     }
   } catch (err) {

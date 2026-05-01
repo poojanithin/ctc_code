@@ -119,7 +119,25 @@ Deno.serve(async (_req: Request): Promise<Response> => {
   console.log(`role-expiry: expired ${expiredCount} role(s) and cleaned review_queue.`);
 
   // -------------------------------------------------------------------------
-  // 4. Notify each hirer by email — Requirement 10.7, 17.2
+  // 4. Notify candidates with pending applications on expired roles
+  //    "This role has closed. Your slot is now free."
+  // -------------------------------------------------------------------------
+  const NOTIFICATION_WORKER_URL = `${SUPABASE_URL}/functions/v1/notification-worker`;
+  for (const roleId of expiredRoleIds) {
+    fetch(NOTIFICATION_WORKER_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+      body: JSON.stringify({ event: "role_expired", role_id: roleId }),
+    }).catch((err: Error) =>
+      console.error(`role-expiry: candidate notification failed for role ${roleId}:`, err.message)
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // 5. Notify each hirer by email — Requirement 10.7, 17.2
   //    "Your role [title] has expired. Repost to keep receiving candidates."
   //    Fire-and-forget via SendGrid directly (no notification-worker dependency).
   // -------------------------------------------------------------------------
@@ -164,7 +182,7 @@ Deno.serve(async (_req: Request): Promise<Response> => {
   }
 
   // -------------------------------------------------------------------------
-  // 5. Return result
+  // 6. Return result
   // -------------------------------------------------------------------------
   return jsonResponse(
     {
