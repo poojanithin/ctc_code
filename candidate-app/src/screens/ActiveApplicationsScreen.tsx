@@ -1,0 +1,186 @@
+/**
+ * ActiveApplicationsScreen — list active applications with Withdraw action.
+ * Requirements: 7.1, 7.2, 7.3
+ */
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator, Alert,
+} from 'react-native';
+import { supabase, edgeFunctionUrl } from '../lib/supabase';
+
+interface Application {
+  id: string;
+  role_id: string;
+  status: string;
+  matched: boolean;
+  applied_at: string;
+  expires_at: string;
+  roles: { title: string; city: string; work_preference: string } | null;
+}
+
+export default function ActiveApplicationsScreen(): React.JSX.Element {
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [withdrawing, setWithdrawing] = useState<string | null>(null);
+
+  const fetchApplications = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { setError('Not authenticated.'); setLoading(false); return; }
+
+      const { data: candidateData } = await supabase
+        .from('candidates')
+        .select('id')
+        .eq('auth_user_id', session.user.id)
+        .single();
+
+      if (!candidateData) { setError('Profile not found.'); setLoading(false); return; }
+
+      const { data, error: dbErr } = await supabase
+        .from('applications')
+        .select('id,role_id,status,matched,applied_at,expires_at,roles(title,city,work_preference)')
+        .eq('candidate_id', candidateData.id)
+        .eq('status', 'pending')
+        .order('applied_at', { ascending: false });
+
+      if (dbErr) { setError('Failed to load applications.'); setLoading(false); return; }
+      setApplications((data ?? []) as Application[]);
+    } catch {
+      setError('Network error. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { fetchApplications(); }, [fetchApplications]);
+
+  const handleWithdraw = useCallback((app: Application) => {
+    if (app.matched) return; // Requirement 7.3 — cannot withdraw matched
+    Alert.alert(
+      'Withdraw application',
+      `Withdraw your application for ${app.roles?.title ?? 'this role'}? This will free up an application slot.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Withdraw',
+          style: 'destructive',
+          onPress: async () => {
+            setWithdrawing(app.id);
+            try {
+              const { data: { session } } = await supabase.auth.getSession();
+              if (!session) return;
+              const res = await fetch(edgeFunctionUrl('application-withdraw'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+                body: JSON.stringify({ application_id: app.id }),
+              });
+              if (res.ok) {
+                setApplications((prev) => prev.filter((a) => a.id !== app.id));
+              } else {
+                const data = await res.json() as { error?: string };
+                Alert.alert('Error', data.error ?? 'Failed to withdraw. Please try again.');
+              }
+            } catch {
+              Alert.alert('Error', 'Network error. Please try again.');
+            } finally {
+              setWithdrawing(null);
+            }
+          },
+        },
+      ]
+    );
+  }, []);
+
+  if (loading) {
+    return <View style={styles.center}><ActivityIndicator size="large" color="#111827" accessibilityLabel="Loading applications" /></View>;
+  }
+  if (error) {
+    return (
+      <View style={styles.center}>
+        <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>
+        <TouchableOpacity style={styles.retryBtn} onPress={fetchApplications} accessibilityRole="button" accessibilityLabel="Retry">
+          <Text style={styles.retryBtnText}>Retry</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      <Text style={styles.heading} accessibilityRole="header">Active applications</Text>
+      <Text style={styles.subheading}>{applications.length} / 5 slots used</Text>
+      {applications.length === 0 ? (
+        <View style={styles.center}>
+          <Text style={styles.emptyText}>No active applications.</Text>
+          <Text style={styles.emptySubtext}>Swipe right on a role to apply.</Text>
+        </View>
+      ) : (
+        <FlatList
+          data={applications}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.list}
+          renderItem={({ item }) => {
+            const expiresAt = new Date(item.expires_at);
+            const hoursLeft = Math.max(0, Math.round((expiresAt.getTime() - Date.now()) / 3600000));
+            const isWithdrawing = withdrawing === item.id;
+            return (
+              <View style={styles.card}>
+                <View style={styles.cardContent}>
+                  <Text style={styles.roleTitle}>{item.roles?.title ?? 'Unknown role'}</Text>
+                  <Text style={styles.roleMeta}>{item.roles?.city} · {item.roles?.work_preference}</Text>
+                  <Text style={styles.expiry}>Expires in {hoursLeft}h</Text>
+                </View>
+                {/* Requirement 7.1 — Withdraw action; disabled if matched (Req 7.3) */}
+                <TouchableOpacity
+                  style={[styles.withdrawBtn, (item.matched || isWithdrawing) && styles.withdrawBtnDisabled]}
+                  onPress={() => handleWithdraw(item)}
+                  disabled={item.matched || isWithdrawing}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.matched ? 'Cannot withdraw a matched application' : `Withdraw application for ${item.roles?.title}`}
+                  accessibilityState={{ disabled: item.matched || isWithdrawing }}
+                >
+                  {isWithdrawing
+                    ? <ActivityIndicator size="small" color="#dc2626" accessibilityLabel="Withdrawing" />
+                    : <Text style={[styles.withdrawBtnText, item.matched && styles.withdrawBtnTextDisabled]}>
+                        {item.matched ? 'Matched' : 'Withdraw'}
+                      </Text>}
+                </TouchableOpacity>
+              </View>
+            );
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#fff', paddingTop: 56 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  heading: { fontSize: 24, fontWeight: '700', color: '#111827', paddingHorizontal: 24, marginBottom: 4 },
+  subheading: { fontSize: 14, color: '#6b7280', paddingHorizontal: 24, marginBottom: 20 },
+  list: { paddingHorizontal: 24, paddingBottom: 40 },
+  card: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 16, marginBottom: 12, backgroundColor: '#fff',
+  },
+  cardContent: { flex: 1, marginRight: 12 },
+  roleTitle: { fontSize: 16, fontWeight: '600', color: '#111827', marginBottom: 4 },
+  roleMeta: { fontSize: 13, color: '#6b7280', marginBottom: 4 },
+  expiry: { fontSize: 12, color: '#f59e0b' },
+  withdrawBtn: {
+    borderWidth: 1, borderColor: '#fecaca', borderRadius: 8,
+    paddingHorizontal: 14, paddingVertical: 8, minWidth: 80, alignItems: 'center',
+  },
+  withdrawBtnDisabled: { borderColor: '#e5e7eb' },
+  withdrawBtnText: { fontSize: 14, fontWeight: '600', color: '#dc2626' },
+  withdrawBtnTextDisabled: { color: '#9ca3af' },
+  emptyText: { fontSize: 16, fontWeight: '600', color: '#111827', marginBottom: 8 },
+  emptySubtext: { fontSize: 14, color: '#6b7280' },
+  errorText: { fontSize: 15, color: '#dc2626', textAlign: 'center', marginBottom: 16 },
+  retryBtn: { backgroundColor: '#111827', borderRadius: 8, paddingVertical: 12, paddingHorizontal: 24 },
+  retryBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+});

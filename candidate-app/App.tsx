@@ -1,0 +1,176 @@
+/**
+ * App.tsx — Root component for the CutTheCrap Candidate_App.
+ *
+ * Auth flow:
+ *   - No session → AuthScreen
+ *   - Session + no profile → ProfileBuilderScreen
+ *   - Session + profile → Main tab navigator (Swipe, Applications, Matches, Settings)
+ *
+ * Also renders the ReactivationPrompt overlay when the candidate's profile
+ * is inactive (Requirement 8.2).
+ */
+
+import React, { useEffect, useState, useCallback } from 'react';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  ActivityIndicator,
+  SafeAreaView,
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import type { Session } from '@supabase/supabase-js';
+import { supabase } from './src/lib/supabase';
+import AuthScreen from './src/screens/AuthScreen';
+import ProfileBuilderScreen from './src/screens/ProfileBuilderScreen';
+import SwipeStackScreen from './src/screens/SwipeStackScreen';
+import ActiveApplicationsScreen from './src/screens/ActiveApplicationsScreen';
+import MatchesScreen from './src/screens/MatchesScreen';
+import SettingsScreen from './src/screens/SettingsScreen';
+import ReactivationPrompt from './src/components/ReactivationPrompt';
+
+type Tab = 'swipe' | 'applications' | 'matches' | 'settings';
+
+export default function App(): React.JSX.Element {
+  const [session, setSession] = useState<Session | null>(null);
+  const [initialising, setInitialising] = useState(true);
+  const [profileComplete, setProfileComplete] = useState<boolean | null>(null);
+  const [activeTab, setActiveTab] = useState<Tab>('swipe');
+
+  // Check profile completeness after login
+  const checkProfile = useCallback(async (userId: string) => {
+    const { data } = await supabase
+      .from('candidates')
+      .select('profile_complete')
+      .eq('auth_user_id', userId)
+      .single();
+    setProfileComplete(data?.profile_complete ?? false);
+  }, []);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session: s } }) => {
+      setSession(s);
+      if (s) checkProfile(s.user.id);
+      setInitialising(false);
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, s) => {
+      setSession(s);
+      if (s) {
+        checkProfile(s.user.id);
+      } else {
+        setProfileComplete(null);
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, [checkProfile]);
+
+  if (initialising) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator size="large" color="#111827" accessibilityLabel="Loading" />
+      </View>
+    );
+  }
+
+  if (!session) {
+    return (
+      <>
+        <StatusBar style="dark" />
+        <AuthScreen />
+      </>
+    );
+  }
+
+  // Profile check still loading
+  if (profileComplete === null) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator size="large" color="#111827" accessibilityLabel="Loading profile" />
+      </View>
+    );
+  }
+
+  // Profile not yet complete — show builder
+  if (!profileComplete) {
+    return (
+      <>
+        <StatusBar style="dark" />
+        <ProfileBuilderScreen onComplete={() => setProfileComplete(true)} />
+      </>
+    );
+  }
+
+  // Main app
+  const renderScreen = () => {
+    switch (activeTab) {
+      case 'swipe': return <SwipeStackScreen />;
+      case 'applications': return <ActiveApplicationsScreen />;
+      case 'matches': return <MatchesScreen />;
+      case 'settings': return <SettingsScreen onAccountDeleted={() => setSession(null)} />;
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.root}>
+      <StatusBar style="dark" />
+
+      {/* Reactivation overlay — Requirement 8.2 */}
+      <ReactivationPrompt />
+
+      {/* Screen content */}
+      <View style={styles.screen}>{renderScreen()}</View>
+
+      {/* Bottom tab bar */}
+      <View style={styles.tabBar} accessibilityRole="tablist">
+        {(
+          [
+            { key: 'swipe', label: 'Roles', icon: '⚡' },
+            { key: 'applications', label: 'Applied', icon: '📋' },
+            { key: 'matches', label: 'Matches', icon: '✓' },
+            { key: 'settings', label: 'Settings', icon: '⚙' },
+          ] as Array<{ key: Tab; label: string; icon: string }>
+        ).map(({ key, label, icon }) => (
+          <TouchableOpacity
+            key={key}
+            style={[styles.tabItem, activeTab === key && styles.tabItemActive]}
+            onPress={() => setActiveTab(key)}
+            accessibilityRole="tab"
+            accessibilityLabel={label}
+            accessibilityState={{ selected: activeTab === key }}
+          >
+            <Text style={styles.tabIcon}>{icon}</Text>
+            <Text style={[styles.tabLabel, activeTab === key && styles.tabLabelActive]}>
+              {label}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#fff' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
+  screen: { flex: 1 },
+  tabBar: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    borderTopColor: '#e5e7eb',
+    backgroundColor: '#fff',
+    paddingBottom: 4,
+  },
+  tabItem: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 10,
+    gap: 2,
+  },
+  tabItemActive: {},
+  tabIcon: { fontSize: 20 },
+  tabLabel: { fontSize: 11, color: '#9ca3af' },
+  tabLabelActive: { color: '#111827', fontWeight: '600' },
+});

@@ -1,0 +1,198 @@
+/**
+ * profile-upsert Edge Function
+ *
+ * POST /profile — authenticated (requires Authorization: Bearer <user-jwt>)
+ *
+ * Validates and upserts a candidate's structured profile. Writes public fields
+ * to `candidates` (using the user-scoped client so RLS enforces own-row access)
+ * and writes identity fields (last_name, contact_email) to `candidate_identity`
+ * using the service-role client (required because the candidate_id FK must be
+ * resolved before the identity row can be upserted).
+ *
+ * Requirements: 2.1, 2.2, 2.3, 2.6, 2.7, 2.8, 16.1
+ */
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { isProfileComplete, validateProfileBody } from "./validation.ts";
+
+// ---------------------------------------------------------------------------
+// Environment — all secrets from env vars only (Requirement 18.4)
+// ---------------------------------------------------------------------------
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
+const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+
+if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY) {
+  console.error(
+    "Missing required environment variables: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY"
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Client factories
+// ---------------------------------------------------------------------------
+
+/**
+ * User-scoped client — uses the anon key + the caller's JWT.
+ * RLS policies on `candidates` enforce that the user can only write their own row.
+ */
+function getUserClient(authHeader: string) {
+  return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    global: { headers: { Authorization: authHeader } },
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+}
+
+/**
+ * Service-role client — bypasses RLS.
+ * Used only for `candidate_identity` upsert where we need to resolve the
+ * candidate_id FK before the identity row can be written.
+ */
+function getServiceClient() {
+  return createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function jsonResponse(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" },
+  });
+}
+
+function corsHeaders(): Record<string, string> {
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers":
+      "authorization, x-client-info, apikey, content-type",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Main handler
+// ---------------------------------------------------------------------------
+
+Deno.serve(async (req: Request): Promise<Response> => {
+  // Handle CORS preflight
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders() });
+  }
+
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed." }, 405);
+  }
+
+  // -------------------------------------------------------------------------
+  // 1. Authenticate — extract user JWT from Authorization header
+  // -------------------------------------------------------------------------
+  const authHeader = req.headers.get("Authorization");
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return jsonResponse({ error: "Missing or invalid Authorization header." }, 401);
+  }
+
+  // Verify the JWT and get the authenticated user's ID
+  const userClient = getUserClient(authHeader);
+  const { data: { user }, error: authError } = await userClient.auth.getUser();
+
+  if (authError || !user) {
+    return jsonResponse({ error: "Unauthorized." }, 401);
+  }
+
+  const authUserId = user.id;
+
+  // -------------------------------------------------------------------------
+  // 2. Parse and validate request body
+  // -------------------------------------------------------------------------
+  let rawBody: unknown;
+  try {
+    rawBody = await req.json();
+  } catch {
+    return jsonResponse({ error: "Invalid JSON body." }, 400);
+  }
+
+  const validation = validateProfileBody(rawBody);
+  if (!validation.valid) {
+    return jsonResponse({ error: validation.error }, validation.status);
+  }
+
+  const body = validation.body;
+
+  // -------------------------------------------------------------------------
+  // 3. Upsert into `candidates` — user-scoped client (RLS enforces own row)
+  //    ON CONFLICT on auth_user_id → UPDATE
+  // -------------------------------------------------------------------------
+  const profileComplete = isProfileComplete(body);
+
+  const candidatePayload = {
+    auth_user_id: authUserId,
+    first_name: body.first_name.trim(),
+    role_category: body.role_category,
+    years_experience: body.years_experience,
+    skills: body.skills,
+    what_you_want_next: body.what_you_want_next,
+    work_preference: body.work_preference,
+    city: body.city.trim(),
+    category_fields: body.category_fields,
+    profile_complete: profileComplete,
+    last_active_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    // Optional URL fields — only include if provided and non-empty
+    ...(body.portfolio_url ? { portfolio_url: body.portfolio_url } : {}),
+    ...(body.github_url ? { github_url: body.github_url } : {}),
+    ...(body.linkedin_url ? { linkedin_url: body.linkedin_url } : {}),
+  };
+
+  const { data: candidateData, error: candidateError } = await userClient
+    .from("candidates")
+    .upsert(candidatePayload, { onConflict: "auth_user_id" })
+    .select("id")
+    .single();
+
+  if (candidateError || !candidateData) {
+    console.error("candidates upsert error:", candidateError?.message, candidateError?.code, candidateError?.details);
+    return jsonResponse({ error: `Failed to save profile: ${candidateError?.message ?? 'unknown error'}` }, 500);
+  }
+
+  const candidateId: string = candidateData.id;
+
+  // -------------------------------------------------------------------------
+  // 4. Upsert into `candidate_identity` — service-role client
+  //    ON CONFLICT on candidate_id → UPDATE
+  //    (RLS on candidate_identity requires candidate_id FK; we use service role
+  //    here because the user-scoped client cannot resolve the candidate_id
+  //    before the candidates row exists, and the identity upsert must be atomic
+  //    with the candidates upsert.)
+  // -------------------------------------------------------------------------
+  const serviceClient = getServiceClient();
+
+  const identityPayload = {
+    candidate_id: candidateId,
+    last_name: body.last_name.trim(),
+    contact_email: body.contact_email.trim(),
+  };
+
+  const { error: identityError } = await serviceClient
+    .from("candidate_identity")
+    .upsert(identityPayload, { onConflict: "candidate_id" });
+
+  if (identityError) {
+    console.error("candidate_identity upsert error:", identityError.message);
+    return jsonResponse({ error: "Failed to save identity details." }, 500);
+  }
+
+  // -------------------------------------------------------------------------
+  // 5. Return success
+  // -------------------------------------------------------------------------
+  return jsonResponse(
+    {
+      message: "Profile saved.",
+      profile_complete: profileComplete,
+    },
+    200
+  );
+});

@@ -1,0 +1,250 @@
+'use client';
+/**
+ * Role Posting page — structured form, MCQ attachment, no free text.
+ * Requirements: 10.1–10.5
+ */
+import { useState, useCallback, FormEvent } from 'react';
+import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+import SkillTagSelect from '@/components/SkillTagSelect';
+
+const CATEGORIES = ['Engineering','Design','Product','Marketing','Operations','Finance','Other'];
+const EXPERIENCE_OPTIONS = ['0-2','3-5','6-10','10+'];
+const WORK_PREFS = ['Remote','Hybrid','On-site'];
+const TEAM_SIZES = ['1-5','6-15','16-50','51-200','200+'];
+
+interface MCQQuestion {
+  id?: string;
+  question_text: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  correct_answer: 'A' | 'B' | 'C' | 'D';
+  tag: string;
+}
+
+export default function NewRolePage() {
+  const [form, setForm] = useState({
+    title: '', category: '', week_one: '', experience_needed: '',
+    work_preference: '', city: '', salary_min: '', salary_max: '', team_size: '',
+    required_skills: [] as string[], nice_to_have_skills: [] as string[],
+  });
+  const [questions, setQuestions] = useState<MCQQuestion[]>([]);
+  const [newQ, setNewQ] = useState<MCQQuestion>({ question_text: '', option_a: '', option_b: '', option_c: '', option_d: '', correct_answer: 'A', tag: '' });
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
+  const supabase = createClient();
+
+  const toggleSkill = useCallback((arr: 'required_skills' | 'nice_to_have_skills', skill: string, max: number) => {
+    setForm((prev) => {
+      const current = prev[arr];
+      const next = current.includes(skill) ? current.filter((s) => s !== skill) : current.length < max ? [...current, skill] : current;
+      return { ...prev, [arr]: next };
+    });
+  }, []);
+
+  const addQuestion = useCallback(() => {
+    if (!newQ.question_text || !newQ.option_a || !newQ.option_b || !newQ.option_c || !newQ.option_d || !newQ.tag) {
+      setError('Fill in all question fields before adding.');
+      return;
+    }
+    setQuestions((prev) => [...prev, { ...newQ }]);
+    setNewQ({ question_text: '', option_a: '', option_b: '', option_c: '', option_d: '', correct_answer: 'A', tag: '' });
+    setError(null);
+  }, [newQ]);
+
+  const handleSubmit = useCallback(async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    // Requirement 10.4 — minimum 3 MCQ questions
+    if (questions.length < 3) {
+      setError('You must attach at least 3 MCQ questions before posting a role.');
+      return;
+    }
+    if (!form.salary_min || !form.salary_max) {
+      setError('Salary minimum and maximum are required.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { window.location.href = '/auth'; return; }
+
+      // Step 1: Save any new questions to the question bank first,
+      // then collect their IDs to pass to role-post
+      const mcqQuestionIds: string[] = [];
+
+      for (const q of questions) {
+        if (q.id) {
+          // Already saved in question bank
+          mcqQuestionIds.push(q.id);
+        } else {
+          // New question — save to question bank via edge function
+          const qRes = await fetch(`${edgeFunctionUrl('question-bank')}/mcq`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+            body: JSON.stringify({
+              question_text: q.question_text,
+              option_a: q.option_a,
+              option_b: q.option_b,
+              option_c: q.option_c,
+              option_d: q.option_d,
+              correct_answer: q.correct_answer,
+              tag: q.tag,
+            }),
+          });
+          const qData = await qRes.json() as { question_id?: string; id?: string; error?: string };
+          if (!qRes.ok) {
+            setError(qData.error ?? 'Failed to save question to bank.');
+            return;
+          }
+          const savedId = qData.question_id ?? qData.id;
+          if (!savedId) {
+            setError('Failed to get question ID after saving.');
+            return;
+          }
+          mcqQuestionIds.push(savedId);
+        }
+      }
+
+      // Step 2: Post the role with question IDs
+      const res = await fetch(edgeFunctionUrl('role-post'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({
+          ...form,
+          salary_min: parseInt(form.salary_min, 10),
+          salary_max: parseInt(form.salary_max, 10),
+          mcq_question_ids: mcqQuestionIds,
+        }),
+      });
+      const data = await res.json() as { error?: string };
+      if (!res.ok) { setError(data.error ?? 'Failed to post role.'); return; }
+      setSuccess(true);
+      setTimeout(() => { window.location.href = '/dashboard'; }, 1500);
+    } catch {
+      setError('Network error. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, [form, questions, supabase]);
+
+  if (success) return <div style={styles.center}><p style={{ color: '#16a34a', fontSize: '18px', fontWeight: 600 }}>✓ Role posted! Redirecting…</p></div>;
+
+  return (
+    <main style={styles.page}>
+      <h1 style={styles.heading}>Post a role</h1>
+      <p style={styles.subheading}>Structured fields only — no free text descriptions.</p>
+
+      <form onSubmit={handleSubmit} style={styles.form}>
+        {error && <p style={styles.error} role="alert">{error}</p>}
+
+        <Field label="Role title *"><input style={styles.input} value={form.title} onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))} required /></Field>
+        <Field label="Category *"><select style={styles.input} value={form.category} onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))} required><option value="">Select</option>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
+
+        <Field label={`Week one (max 280 chars) * — ${form.week_one.length}/280`}>
+          <textarea style={{ ...styles.input, height: '80px', resize: 'vertical' }} value={form.week_one} maxLength={280}
+            onChange={(e) => setForm((p) => ({ ...p, week_one: e.target.value }))} required />
+        </Field>
+
+        <Field label="Experience needed *"><select style={styles.input} value={form.experience_needed} onChange={(e) => setForm((p) => ({ ...p, experience_needed: e.target.value }))} required><option value="">Select</option>{EXPERIENCE_OPTIONS.map((o) => <option key={o}>{o}</option>)}</select></Field>
+        <Field label="Work preference *"><select style={styles.input} value={form.work_preference} onChange={(e) => setForm((p) => ({ ...p, work_preference: e.target.value }))} required><option value="">Select</option>{WORK_PREFS.map((o) => <option key={o}>{o}</option>)}</select></Field>
+        <Field label="City *"><input style={styles.input} value={form.city} onChange={(e) => setForm((p) => ({ ...p, city: e.target.value }))} required /></Field>
+
+        <div style={styles.row}>
+          <Field label="Salary min (£) *"><input style={styles.input} type="number" value={form.salary_min} onChange={(e) => setForm((p) => ({ ...p, salary_min: e.target.value }))} required min={0} /></Field>
+          <Field label="Salary max (£) *"><input style={styles.input} type="number" value={form.salary_max} onChange={(e) => setForm((p) => ({ ...p, salary_max: e.target.value }))} required min={0} /></Field>
+        </div>
+
+        <Field label="Team size *"><select style={styles.input} value={form.team_size} onChange={(e) => setForm((p) => ({ ...p, team_size: e.target.value }))} required><option value="">Select</option>{TEAM_SIZES.map((o) => <option key={o}>{o}</option>)}</select></Field>
+
+        <SkillTagSelect
+          label="Required skills"
+          selected={form.required_skills}
+          onToggle={(s) => toggleSkill('required_skills', s, 8)}
+          max={8}
+          error={form.required_skills.length === 0 ? undefined : undefined}
+          required
+        />
+
+        <SkillTagSelect
+          label="Nice-to-have skills"
+          selected={form.nice_to_have_skills}
+          onToggle={(s) => toggleSkill('nice_to_have_skills', s, 4)}
+          max={4}
+        />
+
+        {/* MCQ questions — Requirement 10.4 */}
+        <section style={styles.section}>
+          <h2 style={styles.sectionHeading}>MCQ questions <span style={{ color: questions.length >= 3 ? '#16a34a' : '#dc2626' }}>({questions.length}/3 minimum)</span></h2>
+
+          {questions.map((q, i) => (
+            <div key={i} style={styles.questionCard}>
+              <p style={styles.questionText}>{i + 1}. {q.question_text}</p>
+              <p style={styles.questionMeta}>A: {q.option_a} · B: {q.option_b} · C: {q.option_c} · D: {q.option_d} · Correct: {q.correct_answer} · Tag: {q.tag}</p>
+              <button type="button" style={styles.removeBtn} onClick={() => setQuestions((prev) => prev.filter((_, j) => j !== i))} aria-label={`Remove question ${i + 1}`}>Remove</button>
+            </div>
+          ))}
+
+          <div style={styles.newQuestionForm}>
+            <h3 style={styles.subHeading}>Add a question</h3>
+            <Field label="Question text *"><input style={styles.input} value={newQ.question_text} onChange={(e) => setNewQ((p) => ({ ...p, question_text: e.target.value }))} /></Field>
+            <div style={styles.row}>
+              <Field label="Option A *"><input style={styles.input} value={newQ.option_a} onChange={(e) => setNewQ((p) => ({ ...p, option_a: e.target.value }))} /></Field>
+              <Field label="Option B *"><input style={styles.input} value={newQ.option_b} onChange={(e) => setNewQ((p) => ({ ...p, option_b: e.target.value }))} /></Field>
+            </div>
+            <div style={styles.row}>
+              <Field label="Option C *"><input style={styles.input} value={newQ.option_c} onChange={(e) => setNewQ((p) => ({ ...p, option_c: e.target.value }))} /></Field>
+              <Field label="Option D *"><input style={styles.input} value={newQ.option_d} onChange={(e) => setNewQ((p) => ({ ...p, option_d: e.target.value }))} /></Field>
+            </div>
+            <div style={styles.row}>
+              <Field label="Correct answer *">
+                <select style={styles.input} value={newQ.correct_answer} onChange={(e) => setNewQ((p) => ({ ...p, correct_answer: e.target.value as 'A'|'B'|'C'|'D' }))}>
+                  {['A','B','C','D'].map((o) => <option key={o}>{o}</option>)}
+                </select>
+              </Field>
+              <Field label="Tag *"><input style={styles.input} value={newQ.tag} onChange={(e) => setNewQ((p) => ({ ...p, tag: e.target.value }))} placeholder="e.g. TypeScript" /></Field>
+            </div>
+            <button type="button" style={styles.addQBtn} onClick={addQuestion}>+ Add question</button>
+          </div>
+        </section>
+
+        <button type="submit" style={styles.submitBtn} disabled={loading} aria-busy={loading}>
+          {loading ? 'Posting…' : 'Post role'}
+        </button>
+      </form>
+    </main>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '18px', fontSize: '14px', fontWeight: 500, color: '#111827' }}>{label}{children}</label>;
+}
+
+const styles: Record<string, React.CSSProperties> = {
+  page: { maxWidth: '720px', margin: '0 auto', padding: '48px 24px' },
+  center: { display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' },
+  heading: { fontSize: '28px', fontWeight: 700, color: '#111827', marginBottom: '4px' },
+  subheading: { fontSize: '14px', color: '#6b7280', marginBottom: '32px' },
+  form: { display: 'flex', flexDirection: 'column' },
+  error: { color: '#dc2626', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', padding: '10px 14px', marginBottom: '16px', fontSize: '14px' },
+  input: { border: '1px solid #d1d5db', borderRadius: '8px', padding: '10px 14px', fontSize: '15px', color: '#111827', outline: 'none', width: '100%', boxSizing: 'border-box' },
+  row: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' },
+  tagGrid: { display: 'flex', flexWrap: 'wrap', gap: '8px' },
+  tag: { padding: '6px 12px', borderRadius: '20px', border: '1px solid #d1d5db', cursor: 'pointer', fontSize: '13px', backgroundColor: '#fff', color: '#111827' },
+  tagActive: { backgroundColor: '#2563eb', borderColor: '#2563eb', color: '#fff', fontWeight: 600 },
+  tagDisabled: { opacity: 0.4, cursor: 'not-allowed' },
+  section: { borderTop: '1px solid #e5e7eb', paddingTop: '24px', marginTop: '8px', marginBottom: '24px' },
+  sectionHeading: { fontSize: '18px', fontWeight: 700, color: '#111827', marginBottom: '16px' },
+  subHeading: { fontSize: '15px', fontWeight: 600, color: '#374151', marginBottom: '12px' },
+  questionCard: { border: '1px solid #e5e7eb', borderRadius: '8px', padding: '14px', marginBottom: '10px', backgroundColor: '#f9fafb' },
+  questionText: { fontSize: '14px', fontWeight: 600, color: '#111827', margin: '0 0 4px' },
+  questionMeta: { fontSize: '12px', color: '#6b7280', margin: '0 0 8px' },
+  removeBtn: { fontSize: '12px', color: '#dc2626', border: 'none', background: 'none', cursor: 'pointer', padding: 0 },
+  newQuestionForm: { border: '1px dashed #d1d5db', borderRadius: '8px', padding: '20px', marginTop: '12px' },
+  addQBtn: { backgroundColor: '#f3f4f6', border: '1px solid #d1d5db', borderRadius: '8px', padding: '10px 16px', fontSize: '14px', cursor: 'pointer', fontWeight: 500 },
+  submitBtn: { backgroundColor: '#111827', color: '#fff', border: 'none', borderRadius: '8px', padding: '14px', fontSize: '16px', fontWeight: 600, cursor: 'pointer', marginTop: '8px' },
+};

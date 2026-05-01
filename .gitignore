@@ -1,0 +1,19 @@
+# Environment files — never commit these
+hirer-web/.env.local
+hirer-web/.env
+candidate-app/.env
+candidate-app/.env.local
+
+# Dependencies
+node_modules/
+.next/
+.expo/
+
+# Supabase
+supabase/.temp/
+.env
+.env.local
+.env*.local
+node_modules/
+.expo/
+.next/

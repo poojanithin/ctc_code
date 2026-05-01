@@ -1,0 +1,736 @@
+/**
+ * notification-worker Edge Function
+ *
+ * Internal function — called by other edge functions (hirer-decision,
+ * matching-engine, application-expiry). Not exposed directly to clients.
+ *
+ * POST /notification-worker
+ * Authorization: Bearer <service-role-key>
+ * Body: { event: string, ...event-specific fields }
+ *
+ * Supported events:
+ *
+ *   'match_created'
+ *     { application_id, candidate_id, hirer_id, role_id }
+ *     → Expo push to candidate: "You matched with a company — check matches."
+ *     → SendGrid email to hirer with full match details
+ *
+ *   'application_expiry_warning'
+ *     { application_id, candidate_id }
+ *     → Expo push to candidate: "Application expires in 24 hours."
+ *
+ *   'new_role_match'
+ *     { candidate_id, role_id }
+ *     → Expo push to candidate: "New role matched your profile."
+ *
+ *   'profile_deactivated'
+ *     { candidate_id }
+ *     → Expo push to candidate: "Your profile is inactive. Tap to reactivate."
+ *
+ * All notification failures are logged but do not cause a non-2xx response —
+ * notifications are best-effort and must not block the calling function.
+ *
+ * Requirements: 15.1, 15.2, 15.3, 15.4
+ */
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+// ---------------------------------------------------------------------------
+// Environment — all secrets from env vars only (Requirement 18.4)
+// ---------------------------------------------------------------------------
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const EXPO_ACCESS_TOKEN = Deno.env.get("EXPO_ACCESS_TOKEN") ?? "";
+const SENDGRID_API_KEY = Deno.env.get("SENDGRID_API_KEY") ?? "";
+
+if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+  console.error(
+    "Missing required environment variables: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY"
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+/** Expo Push API endpoint. */
+const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
+
+/** SendGrid send endpoint. */
+const SENDGRID_SEND_URL = "https://api.sendgrid.com/v3/mail/send";
+
+/** Platform sender address for SendGrid emails. */
+const SENDGRID_FROM_EMAIL = "noreply@cutthecrap.io";
+const SENDGRID_FROM_NAME = "CutTheCrap";
+
+// ---------------------------------------------------------------------------
+// Interfaces
+// ---------------------------------------------------------------------------
+
+/** Discriminated union of all supported notification events. */
+type NotificationEvent =
+  | MatchCreatedEvent
+  | ApplicationExpiryWarningEvent
+  | NewRoleMatchEvent
+  | ProfileDeactivatedEvent;
+
+interface MatchCreatedEvent {
+  event: "match_created";
+  application_id: string;
+  candidate_id: string;
+  hirer_id: string;
+  role_id: string;
+}
+
+interface ApplicationExpiryWarningEvent {
+  event: "application_expiry_warning";
+  application_id: string;
+  candidate_id: string;
+}
+
+interface NewRoleMatchEvent {
+  event: "new_role_match";
+  candidate_id: string;
+  role_id: string;
+}
+
+interface ProfileDeactivatedEvent {
+  event: "profile_deactivated";
+  candidate_id: string;
+}
+
+/** Expo push message payload. */
+interface ExpoPushMessage {
+  to: string;
+  title?: string;
+  body: string;
+  data?: Record<string, unknown>;
+  sound?: "default" | null;
+  badge?: number;
+  channelId?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Client factory
+// ---------------------------------------------------------------------------
+
+/**
+ * Service-role client — bypasses RLS.
+ * Used for all DB reads (push_tokens, hirers, candidates, assessments, roles).
+ */
+function getServiceClient() {
+  return createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function jsonResponse(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" },
+  });
+}
+
+function corsHeaders(): Record<string, string> {
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers":
+      "authorization, x-client-info, apikey, content-type",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Request body validation
+// ---------------------------------------------------------------------------
+
+function validateEventBody(
+  raw: unknown
+):
+  | { valid: true; event: NotificationEvent }
+  | { valid: false; error: string; status: number } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { valid: false, error: "Request body must be a JSON object.", status: 400 };
+  }
+
+  const body = raw as Record<string, unknown>;
+
+  if (typeof body.event !== "string") {
+    return { valid: false, error: "event field is required and must be a string.", status: 400 };
+  }
+
+  switch (body.event) {
+    case "match_created": {
+      if (
+        typeof body.application_id !== "string" ||
+        typeof body.candidate_id !== "string" ||
+        typeof body.hirer_id !== "string" ||
+        typeof body.role_id !== "string"
+      ) {
+        return {
+          valid: false,
+          error: "match_created requires: application_id, candidate_id, hirer_id, role_id.",
+          status: 400,
+        };
+      }
+      return {
+        valid: true,
+        event: {
+          event: "match_created",
+          application_id: body.application_id,
+          candidate_id: body.candidate_id,
+          hirer_id: body.hirer_id,
+          role_id: body.role_id,
+        },
+      };
+    }
+
+    case "application_expiry_warning": {
+      if (
+        typeof body.application_id !== "string" ||
+        typeof body.candidate_id !== "string"
+      ) {
+        return {
+          valid: false,
+          error: "application_expiry_warning requires: application_id, candidate_id.",
+          status: 400,
+        };
+      }
+      return {
+        valid: true,
+        event: {
+          event: "application_expiry_warning",
+          application_id: body.application_id,
+          candidate_id: body.candidate_id,
+        },
+      };
+    }
+
+    case "new_role_match": {
+      if (
+        typeof body.candidate_id !== "string" ||
+        typeof body.role_id !== "string"
+      ) {
+        return {
+          valid: false,
+          error: "new_role_match requires: candidate_id, role_id.",
+          status: 400,
+        };
+      }
+      return {
+        valid: true,
+        event: {
+          event: "new_role_match",
+          candidate_id: body.candidate_id,
+          role_id: body.role_id,
+        },
+      };
+    }
+
+    case "profile_deactivated": {
+      if (typeof body.candidate_id !== "string") {
+        return {
+          valid: false,
+          error: "profile_deactivated requires: candidate_id.",
+          status: 400,
+        };
+      }
+      return {
+        valid: true,
+        event: {
+          event: "profile_deactivated",
+          candidate_id: body.candidate_id,
+        },
+      };
+    }
+
+    default:
+      return {
+        valid: false,
+        error: `Unknown event type: ${body.event}. Supported: match_created, application_expiry_warning, new_role_match, profile_deactivated.`,
+        status: 400,
+      };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Expo push notifications
+// ---------------------------------------------------------------------------
+
+/**
+ * Fetch all Expo push tokens for a candidate from the push_tokens table.
+ * A candidate may have multiple devices registered.
+ */
+async function fetchPushTokens(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  candidateId: string
+): Promise<string[]> {
+  const { data, error } = await serviceClient
+    .from("push_tokens")
+    .select("token")
+    .eq("candidate_id", candidateId);
+
+  if (error) {
+    console.error(
+      `push_tokens fetch failed for candidate ${candidateId}:`,
+      error.message
+    );
+    return [];
+  }
+
+  return (data ?? []).map((row: { token: string }) => row.token);
+}
+
+/**
+ * Send one or more Expo push notifications.
+ * Uses the Expo Push API batch endpoint.
+ * Requirement 15.1, 15.3, 15.4
+ */
+async function sendExpoPush(messages: ExpoPushMessage[]): Promise<void> {
+  if (messages.length === 0) return;
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  };
+
+  // Include access token if configured (required for enhanced delivery receipts)
+  if (EXPO_ACCESS_TOKEN) {
+    headers["Authorization"] = `Bearer ${EXPO_ACCESS_TOKEN}`;
+  }
+
+  try {
+    const response = await fetch(EXPO_PUSH_URL, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(messages),
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      console.error(
+        `Expo Push API error (status ${response.status}):`,
+        text
+      );
+    } else {
+      const result = await response.json();
+      console.info(
+        `Expo push sent (${messages.length} message(s)):`,
+        JSON.stringify(result)
+      );
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("Expo push fetch error:", message);
+  }
+}
+
+/**
+ * Convenience: fetch push tokens for a candidate and send a push notification.
+ * Silently skips if the candidate has no registered tokens.
+ */
+async function pushToCandidate(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  candidateId: string,
+  body: string,
+  data?: Record<string, unknown>
+): Promise<void> {
+  const tokens = await fetchPushTokens(serviceClient, candidateId);
+
+  if (tokens.length === 0) {
+    console.info(
+      `No push tokens found for candidate ${candidateId} — skipping push.`
+    );
+    return;
+  }
+
+  const messages: ExpoPushMessage[] = tokens.map((token) => ({
+    to: token,
+    body,
+    sound: "default",
+    ...(data ? { data } : {}),
+  }));
+
+  await sendExpoPush(messages);
+}
+
+// ---------------------------------------------------------------------------
+// SendGrid email
+// ---------------------------------------------------------------------------
+
+/**
+ * Send a transactional email via SendGrid.
+ * Requirement 15.2
+ */
+async function sendEmail(
+  toEmail: string,
+  subject: string,
+  htmlBody: string,
+  textBody: string
+): Promise<void> {
+  if (!SENDGRID_API_KEY) {
+    console.error("SENDGRID_API_KEY is not set — skipping email.");
+    return;
+  }
+
+  const payload = {
+    personalizations: [
+      {
+        to: [{ email: toEmail }],
+        subject,
+      },
+    ],
+    from: {
+      email: SENDGRID_FROM_EMAIL,
+      name: SENDGRID_FROM_NAME,
+    },
+    content: [
+      { type: "text/plain", value: textBody },
+      { type: "text/html", value: htmlBody },
+    ],
+  };
+
+  try {
+    const response = await fetch(SENDGRID_SEND_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${SENDGRID_API_KEY}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      console.error(
+        `SendGrid API error (status ${response.status}):`,
+        text
+      );
+    } else {
+      console.info(`SendGrid email sent to ${toEmail} — subject: "${subject}"`);
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("SendGrid fetch error:", message);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Event handlers
+// ---------------------------------------------------------------------------
+
+/**
+ * Handle 'match_created' event.
+ *
+ * 1. Send Expo push to candidate: "You matched with a company — check matches."
+ * 2. Send SendGrid email to hirer with full match details.
+ *
+ * Requirements: 15.1, 15.2
+ */
+async function handleMatchCreated(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: MatchCreatedEvent
+): Promise<void> {
+  const { application_id, candidate_id, hirer_id, role_id } = ev;
+
+  // -------------------------------------------------------------------------
+  // 1. Expo push to candidate — Requirement 15.1
+  // -------------------------------------------------------------------------
+  await pushToCandidate(
+    serviceClient,
+    candidate_id,
+    "You matched with a company — check matches.",
+    { event: "match_created", application_id, role_id }
+  );
+
+  // -------------------------------------------------------------------------
+  // 2. SendGrid email to hirer — Requirement 15.2
+  //    Fetch hirer contact_email and match details for the email body.
+  // -------------------------------------------------------------------------
+
+  // Fetch hirer email
+  const { data: hirerData, error: hirerError } = await serviceClient
+    .from("hirers")
+    .select("contact_email, company_name")
+    .eq("id", hirer_id)
+    .single();
+
+  if (hirerError || !hirerData) {
+    console.error(
+      `handleMatchCreated: failed to fetch hirer ${hirer_id}:`,
+      hirerError?.message
+    );
+    return;
+  }
+
+  // Fetch candidate profile (anonymised fields only — identity revealed via separate join)
+  const { data: candidateData, error: candidateError } = await serviceClient
+    .from("candidates")
+    .select("first_name, skills, years_experience, work_preference, city, portfolio_url, github_url, linkedin_url")
+    .eq("id", candidate_id)
+    .single();
+
+  if (candidateError || !candidateData) {
+    console.error(
+      `handleMatchCreated: failed to fetch candidate ${candidate_id}:`,
+      candidateError?.message
+    );
+    // Still attempt to send a minimal email without candidate details
+  }
+
+  // Fetch candidate identity (only valid because matched = true — Requirement 17.4)
+  const { data: identityData, error: identityError } = await serviceClient
+    .from("candidate_identity")
+    .select("last_name, contact_email")
+    .eq("candidate_id", candidate_id)
+    .single();
+
+  if (identityError || !identityData) {
+    console.error(
+      `handleMatchCreated: failed to fetch candidate_identity for ${candidate_id}:`,
+      identityError?.message
+    );
+  }
+
+  // Fetch assessment data for MCQ score and voice summary
+  const { data: assessmentData, error: assessmentError } = await serviceClient
+    .from("assessments")
+    .select("mcq_score, voice_summary")
+    .eq("candidate_id", candidate_id)
+    .eq("role_id", role_id)
+    .single();
+
+  if (assessmentError) {
+    console.error(
+      `handleMatchCreated: failed to fetch assessment for candidate ${candidate_id}, role ${role_id}:`,
+      assessmentError.message
+    );
+  }
+
+  // Fetch role title for context
+  const { data: roleData, error: roleError } = await serviceClient
+    .from("roles")
+    .select("title")
+    .eq("id", role_id)
+    .single();
+
+  if (roleError) {
+    console.error(
+      `handleMatchCreated: failed to fetch role ${role_id}:`,
+      roleError.message
+    );
+  }
+
+  // Build email content
+  const firstName = candidateData?.first_name ?? "Candidate";
+  const lastName = identityData?.last_name ?? "";
+  const fullName = [firstName, lastName].filter(Boolean).join(" ");
+  const contactEmail = identityData?.contact_email ?? "(not available)";
+  const skills = (candidateData?.skills ?? []).join(", ") || "(none listed)";
+  const mcqScore = assessmentData?.mcq_score != null
+    ? `${assessmentData.mcq_score}%`
+    : "N/A";
+  const voiceSummary = assessmentData?.voice_summary ?? "N/A";
+  const roleTitle = roleData?.title ?? "your role";
+
+  const links: string[] = [];
+  if (candidateData?.portfolio_url) links.push(`Portfolio: ${candidateData.portfolio_url}`);
+  if (candidateData?.github_url) links.push(`GitHub: ${candidateData.github_url}`);
+  if (candidateData?.linkedin_url) links.push(`LinkedIn: ${candidateData.linkedin_url}`);
+  const linksText = links.length > 0 ? links.join("\n") : "No links provided.";
+  const linksHtml = links.length > 0
+    ? links.map((l) => `<li>${l}</li>`).join("")
+    : "<li>No links provided.</li>";
+
+  const subject = `You matched with a candidate for ${roleTitle}`;
+
+  const textBody = [
+    `Hi ${hirerData.company_name},`,
+    "",
+    `You matched with a candidate for your role: ${roleTitle}.`,
+    "",
+    "Candidate Details:",
+    `  Name: ${fullName}`,
+    `  Email: ${contactEmail}`,
+    `  Skills: ${skills}`,
+    `  Experience: ${candidateData?.years_experience ?? "N/A"}`,
+    `  Work Preference: ${candidateData?.work_preference ?? "N/A"}`,
+    `  City: ${candidateData?.city ?? "N/A"}`,
+    "",
+    "Assessment Results:",
+    `  MCQ Score: ${mcqScore}`,
+    `  Voice Summary: ${voiceSummary}`,
+    "",
+    "Links:",
+    linksText,
+    "",
+    "You matched. Take it from here.",
+    "",
+    "— The CutTheCrap Team",
+  ].join("\n");
+
+  const htmlBody = `
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>${subject}</title></head>
+<body style="font-family: sans-serif; color: #111; max-width: 600px; margin: 0 auto; padding: 24px;">
+  <h2 style="color: #1a1a1a;">You matched with a candidate 🎉</h2>
+  <p>Hi <strong>${hirerData.company_name}</strong>,</p>
+  <p>You matched with a candidate for your role: <strong>${roleTitle}</strong>.</p>
+
+  <h3>Candidate Details</h3>
+  <table style="border-collapse: collapse; width: 100%;">
+    <tr><td style="padding: 4px 8px; font-weight: bold;">Name</td><td style="padding: 4px 8px;">${fullName}</td></tr>
+    <tr><td style="padding: 4px 8px; font-weight: bold;">Email</td><td style="padding: 4px 8px;"><a href="mailto:${contactEmail}">${contactEmail}</a></td></tr>
+    <tr><td style="padding: 4px 8px; font-weight: bold;">Skills</td><td style="padding: 4px 8px;">${skills}</td></tr>
+    <tr><td style="padding: 4px 8px; font-weight: bold;">Experience</td><td style="padding: 4px 8px;">${candidateData?.years_experience ?? "N/A"}</td></tr>
+    <tr><td style="padding: 4px 8px; font-weight: bold;">Work Preference</td><td style="padding: 4px 8px;">${candidateData?.work_preference ?? "N/A"}</td></tr>
+    <tr><td style="padding: 4px 8px; font-weight: bold;">City</td><td style="padding: 4px 8px;">${candidateData?.city ?? "N/A"}</td></tr>
+  </table>
+
+  <h3>Assessment Results</h3>
+  <table style="border-collapse: collapse; width: 100%;">
+    <tr><td style="padding: 4px 8px; font-weight: bold;">MCQ Score</td><td style="padding: 4px 8px;">${mcqScore}</td></tr>
+    <tr><td style="padding: 4px 8px; font-weight: bold;">Voice Summary</td><td style="padding: 4px 8px;">${voiceSummary}</td></tr>
+  </table>
+
+  <h3>Links</h3>
+  <ul>${linksHtml}</ul>
+
+  <p style="margin-top: 24px; font-size: 1.1em; font-weight: bold;">You matched. Take it from here.</p>
+  <p style="color: #666; font-size: 0.9em;">— The CutTheCrap Team</p>
+</body>
+</html>
+`.trim();
+
+  await sendEmail(hirerData.contact_email, subject, htmlBody, textBody);
+}
+
+/**
+ * Handle 'application_expiry_warning' event.
+ *
+ * Send Expo push to candidate: "Application expires in 24 hours."
+ * Requirement 15.3
+ */
+async function handleApplicationExpiryWarning(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: ApplicationExpiryWarningEvent
+): Promise<void> {
+  await pushToCandidate(
+    serviceClient,
+    ev.candidate_id,
+    "Application expires in 24 hours.",
+    { event: "application_expiry_warning", application_id: ev.application_id }
+  );
+}
+
+/**
+ * Handle 'new_role_match' event.
+ *
+ * Send Expo push to candidate: "New role matched your profile."
+ * Requirement 15.4
+ */
+async function handleNewRoleMatch(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: NewRoleMatchEvent
+): Promise<void> {
+  await pushToCandidate(
+    serviceClient,
+    ev.candidate_id,
+    "New role matched your profile.",
+    { event: "new_role_match", role_id: ev.role_id }
+  );
+}
+
+/**
+ * Handle 'profile_deactivated' event.
+ *
+ * Send Expo push to candidate: "Your profile is inactive. Tap to reactivate."
+ * Requirement 8.1 (deactivation notification)
+ */
+async function handleProfileDeactivated(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: ProfileDeactivatedEvent
+): Promise<void> {
+  await pushToCandidate(
+    serviceClient,
+    ev.candidate_id,
+    "Your profile is inactive. Tap to reactivate.",
+    { event: "profile_deactivated" }
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Main handler
+// ---------------------------------------------------------------------------
+
+Deno.serve(async (req: Request): Promise<Response> => {
+  // Handle CORS preflight
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders() });
+  }
+
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed." }, 405);
+  }
+
+  // -------------------------------------------------------------------------
+  // Parse and validate request body
+  // -------------------------------------------------------------------------
+  let rawBody: unknown;
+  try {
+    rawBody = await req.json();
+  } catch {
+    return jsonResponse({ error: "Invalid JSON body." }, 400);
+  }
+
+  const validation = validateEventBody(rawBody);
+  if (!validation.valid) {
+    return jsonResponse({ error: validation.error }, validation.status);
+  }
+
+  const ev = validation.event;
+  const serviceClient = getServiceClient();
+
+  console.info(`notification-worker: handling event '${ev.event}'`, ev);
+
+  // -------------------------------------------------------------------------
+  // Dispatch to the appropriate handler
+  // All handlers are best-effort — errors are logged, not propagated.
+  // -------------------------------------------------------------------------
+  try {
+    switch (ev.event) {
+      case "match_created":
+        await handleMatchCreated(serviceClient, ev);
+        break;
+
+      case "application_expiry_warning":
+        await handleApplicationExpiryWarning(serviceClient, ev);
+        break;
+
+      case "new_role_match":
+        await handleNewRoleMatch(serviceClient, ev);
+        break;
+
+      case "profile_deactivated":
+        await handleProfileDeactivated(serviceClient, ev);
+        break;
+    }
+  } catch (err) {
+    // Unhandled error in a handler — log but still return 200 so the caller
+    // (hirer-decision, matching-engine, etc.) is not blocked.
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(
+      `notification-worker: unhandled error for event '${ev.event}':`,
+      message
+    );
+  }
+
+  return jsonResponse(
+    { event: ev.event, status: "dispatched" },
+    200
+  );
+});

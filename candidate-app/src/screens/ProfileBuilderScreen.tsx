@@ -1,0 +1,546 @@
+/**
+ * ProfileBuilderScreen — structured profile form for candidates.
+ * No free text, no demographic fields. Requirements: 2.1–2.8, 16.1
+ */
+import React, { useState, useCallback } from 'react';
+import {
+  View, Text, TextInput, TouchableOpacity, ScrollView,
+  StyleSheet, ActivityIndicator, Platform, KeyboardAvoidingView,
+} from 'react-native';
+import { supabase, edgeFunctionUrl } from '../lib/supabase';
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+const ROLE_CATEGORIES = ['Engineering','Design','Product','Marketing','Operations','Finance','Other'] as const;
+type RoleCategory = typeof ROLE_CATEGORIES[number];
+
+const YEARS_EXPERIENCE = ['0-2','3-5','6-10','10+'] as const;
+const WORK_PREFERENCES = ['Remote','Hybrid','On-site'] as const;
+
+const ALL_SKILLS = [
+  'TypeScript','JavaScript','Python','Go','Java','Rust','C++','Ruby',
+  'React','React Native','Vue','Angular','Node.js','Next.js',
+  'PostgreSQL','MySQL','MongoDB','Redis','GraphQL','REST APIs',
+  'AWS','GCP','Azure','Docker','Kubernetes','Terraform',
+  'Figma','Sketch','Adobe XD','Framer',
+  'Product Strategy','Roadmapping','A/B Testing','Analytics',
+  'SEO','Content','Paid Ads','Email Marketing','Social Media',
+  'Finance','Accounting','FP&A','Operations','Project Management',
+];
+
+const WHAT_YOU_WANT_OPTIONS = [
+  'New challenge','More seniority','Remote work','Better pay',
+  'Career change','Startup','Scale-up','Enterprise','Work-life balance',
+  'Technical depth','People management','International exposure',
+];
+
+const CATEGORY_FIELDS: Record<RoleCategory, Array<{ key: string; label: string; options: string[] }>> = {
+  Engineering: [
+    { key: 'strongest_area', label: 'Strongest area', options: ['Frontend','Backend','Full-stack','Mobile','DevOps','Data','ML/AI'] },
+    { key: 'primary_language', label: 'Primary language', options: ['TypeScript','Python','Go','Java','Rust','C++','Ruby','Other'] },
+    { key: 'last_role_type', label: 'Last role type', options: ['IC','Tech Lead','Engineering Manager','Founder'] },
+  ],
+  Design: [
+    { key: 'design_tools', label: 'Primary tool', options: ['Figma','Sketch','Adobe XD','Framer','Other'] },
+    { key: 'specialisation', label: 'Specialisation', options: ['UX','UI','Product Design','Brand','Motion'] },
+  ],
+  Product: [
+    { key: 'product_type', label: 'Product type', options: ['B2B','B2C','Platform','Internal Tools','Marketplace'] },
+    { key: 'methodology', label: 'Methodology', options: ['Agile','Shape Up','Kanban','Scrum','Other'] },
+  ],
+  Marketing: [
+    { key: 'channel_focus', label: 'Channel focus', options: ['Content','Paid','SEO','Social','Email','Brand','Other'] },
+    { key: 'b2b_or_b2c', label: 'B2B or B2C', options: ['B2B','B2C','Both'] },
+  ],
+  Operations: [
+    { key: 'ops_type', label: 'Ops type', options: ['Finance Ops','HR Ops','RevOps','General Ops','Legal Ops'] },
+    { key: 'tools', label: 'Primary tools', options: ['Notion','Jira','Asana','Monday','Salesforce','Other'] },
+  ],
+  Finance: [
+    { key: 'finance_type', label: 'Finance type', options: ['FP&A','Accounting','VC','PE','Corp Dev','Other'] },
+    { key: 'stage_experience', label: 'Stage experience', options: ['Seed','Series A','Series B','Growth','Public'] },
+  ],
+  Other: [],
+};
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+interface ProfileForm {
+  first_name: string;
+  last_name: string;
+  contact_email: string;
+  role_category: RoleCategory | '';
+  years_experience: string;
+  skills: string[];
+  what_you_want_next: string[];
+  work_preference: string;
+  city: string;
+  category_fields: Record<string, string>;
+  portfolio_url: string;
+  github_url: string;
+  linkedin_url: string;
+}
+
+type FormErrors = Partial<Record<keyof ProfileForm | 'general', string>>;
+
+interface Props {
+  onComplete?: () => void;
+}
+
+// ---------------------------------------------------------------------------
+// Sub-components
+// ---------------------------------------------------------------------------
+function DropdownField({
+  label, value, options, onSelect, error, required,
+}: {
+  label: string; value: string; options: readonly string[] | string[];
+  onSelect: (v: string) => void; error?: string; required?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={styles.fieldGroup}>
+      <Text style={styles.label}>{label}{required ? ' *' : ''}</Text>
+      <TouchableOpacity
+        style={[styles.dropdown, error ? styles.inputError : null]}
+        onPress={() => setOpen(!open)}
+        accessibilityRole="button"
+        accessibilityLabel={`${label}: ${value || 'Select'}`}
+        accessibilityHint={`Tap to ${open ? 'close' : 'open'} ${label} options`}
+      >
+        <Text style={value ? styles.dropdownValue : styles.dropdownPlaceholder}>
+          {value || `Select ${label.toLowerCase()}`}
+        </Text>
+        <Text style={styles.dropdownChevron}>{open ? '▲' : '▼'}</Text>
+      </TouchableOpacity>
+      {open && (
+        <View style={styles.dropdownMenu}>
+          {options.map((opt) => (
+            <TouchableOpacity
+              key={opt}
+              style={[styles.dropdownItem, value === opt && styles.dropdownItemSelected]}
+              onPress={() => { onSelect(opt); setOpen(false); }}
+              accessibilityRole="menuitem"
+              accessibilityLabel={opt}
+              accessibilityState={{ selected: value === opt }}
+            >
+              <Text style={[styles.dropdownItemText, value === opt && styles.dropdownItemTextSelected]}>
+                {opt}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+      {error ? <Text style={styles.fieldError} accessibilityRole="alert">{error}</Text> : null}
+    </View>
+  );
+}
+
+function TagSelect({
+  label, selected, options, onToggle, max, error, required,
+}: {
+  label: string; selected: string[]; options: string[];
+  onToggle: (v: string) => void; max: number; error?: string; required?: boolean;
+}) {
+  return (
+    <View style={styles.fieldGroup}>
+      <Text style={styles.label}>{label}{required ? ' *' : ''} <Text style={styles.labelHint}>(max {max})</Text></Text>
+      <View style={styles.tagGrid}>
+        {options.map((opt) => {
+          const active = selected.includes(opt);
+          const disabled = !active && selected.length >= max;
+          return (
+            <TouchableOpacity
+              key={opt}
+              style={[styles.tag, active && styles.tagActive, disabled && styles.tagDisabled]}
+              onPress={() => !disabled && onToggle(opt)}
+              disabled={disabled}
+              accessibilityRole="checkbox"
+              accessibilityLabel={opt}
+              accessibilityState={{ checked: active, disabled }}
+            >
+              <Text style={[styles.tagText, active && styles.tagTextActive]}>{opt}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+      {error ? <Text style={styles.fieldError} accessibilityRole="alert">{error}</Text> : null}
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// ProfileBuilderScreen
+// ---------------------------------------------------------------------------
+export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.Element {
+  const [form, setForm] = useState<ProfileForm>({
+    first_name: '', last_name: '', contact_email: '',
+    role_category: '', years_experience: '',
+    skills: [], what_you_want_next: [], work_preference: '',
+    city: '', category_fields: {},
+    portfolio_url: '', github_url: '', linkedin_url: '',
+  });
+  const [errors, setErrors] = useState<FormErrors>({});
+  const [loading, setLoading] = useState(false);
+
+  // Pre-fill contact email from auth session and load existing profile
+  React.useEffect(() => {
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      if (!session) return;
+
+      // Pre-fill email
+      const email = session.user.email ?? '';
+
+      // Load existing profile if it exists
+      const { data: candidate } = await supabase
+        .from('candidates')
+        .select('first_name,role_category,years_experience,skills,what_you_want_next,work_preference,city,category_fields,portfolio_url,github_url,linkedin_url')
+        .eq('auth_user_id', session.user.id)
+        .single();
+
+      const { data: identity } = await supabase
+        .from('candidate_identity')
+        .select('last_name,contact_email')
+        .eq('candidate_id', (await supabase.from('candidates').select('id').eq('auth_user_id', session.user.id).single()).data?.id ?? '')
+        .single();
+
+      setForm((prev) => ({
+        ...prev,
+        first_name: candidate?.first_name ?? prev.first_name,
+        last_name: identity?.last_name ?? prev.last_name,
+        contact_email: identity?.contact_email ?? email,
+        role_category: (candidate?.role_category as RoleCategory) ?? prev.role_category,
+        years_experience: candidate?.years_experience ?? prev.years_experience,
+        skills: candidate?.skills ?? prev.skills,
+        what_you_want_next: candidate?.what_you_want_next
+          ? candidate.what_you_want_next.split(', ').filter(Boolean)
+          : prev.what_you_want_next,
+        work_preference: candidate?.work_preference ?? prev.work_preference,
+        city: candidate?.city ?? prev.city,
+        category_fields: (candidate?.category_fields as Record<string, string>) ?? prev.category_fields,
+        portfolio_url: candidate?.portfolio_url ?? prev.portfolio_url,
+        github_url: candidate?.github_url ?? prev.github_url,
+        linkedin_url: candidate?.linkedin_url ?? prev.linkedin_url,
+      }));
+    });
+  }, []);
+
+  const setField = useCallback(<K extends keyof ProfileForm>(key: K, value: ProfileForm[K]) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+    setErrors((prev) => ({ ...prev, [key]: undefined, general: undefined }));
+  }, []);
+
+  const toggleTag = useCallback((key: 'skills' | 'what_you_want_next', value: string, max: number) => {
+    setForm((prev) => {
+      const arr = prev[key] as string[];
+      const next = arr.includes(value)
+        ? arr.filter((v) => v !== value)
+        : arr.length < max ? [...arr, value] : arr;
+      return { ...prev, [key]: next };
+    });
+    setErrors((prev) => ({ ...prev, [key]: undefined }));
+  }, []);
+
+  const setCategoryField = useCallback((key: string, value: string) => {
+    setForm((prev) => ({ ...prev, category_fields: { ...prev.category_fields, [key]: value } }));
+  }, []);
+
+  const handleCategoryChange = useCallback((cat: RoleCategory) => {
+    setField('role_category', cat);
+    setForm((prev) => ({ ...prev, category_fields: {} }));
+  }, [setField]);
+
+  function validate(): FormErrors {
+    const e: FormErrors = {};
+    if (!form.first_name.trim()) e.first_name = 'First name is required.';
+    if (!form.last_name.trim()) e.last_name = 'Last name is required.';
+    if (!form.contact_email.trim()) e.contact_email = 'Contact email is required.';
+    if (!form.role_category) e.role_category = 'Role category is required.';
+    if (!form.years_experience) e.years_experience = 'Years of experience is required.';
+    if (form.skills.length === 0) e.skills = 'Select at least 1 skill.';
+    if (form.what_you_want_next.length === 0) e.what_you_want_next = 'Select at least 1 preference.';
+    if (!form.work_preference) e.work_preference = 'Work preference is required.';
+    if (!form.city.trim()) e.city = 'City is required.';
+    return e;
+  }
+
+  const handleSubmit = useCallback(async () => {
+    const errs = validate();
+    if (Object.keys(errs).length > 0) { setErrors(errs); return; }
+
+    setLoading(true);
+    setErrors({});
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { setErrors({ general: 'Not authenticated.' }); return; }
+
+      // Pre-fill contact_email from session if not set
+      const contactEmail = form.contact_email.trim() || session.user.email || '';
+
+      const res = await fetch(edgeFunctionUrl('profile-upsert'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          first_name: form.first_name.trim(),
+          last_name: form.last_name.trim(),
+          contact_email: contactEmail,
+          role_category: form.role_category,
+          years_experience: form.years_experience,
+          skills: form.skills,
+          what_you_want_next: form.what_you_want_next.join(', '),
+          work_preference: form.work_preference,
+          city: form.city.trim(),
+          category_fields: form.category_fields,
+          portfolio_url: form.portfolio_url.trim() || null,
+          github_url: form.github_url.trim() || null,
+          linkedin_url: form.linkedin_url.trim() || null,
+        }),
+      });
+
+      const data = await res.json() as { error?: string; message?: string };
+      if (!res.ok) {
+        const errMsg = data.error ?? data.message ?? `Server error ${res.status}`;
+        console.error('profile-upsert failed:', res.status, errMsg);
+        setErrors({ general: errMsg });
+        return;
+      }
+      onComplete?.();
+    } catch {
+      setErrors({ general: 'Network error. Please try again.' });
+    } finally {
+      setLoading(false);
+    }
+  }, [form, onComplete]);
+
+  const catFields = form.role_category ? CATEGORY_FIELDS[form.role_category as RoleCategory] : [];
+
+  return (
+    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        <Text style={styles.heading} accessibilityRole="header">Build your profile</Text>
+        <Text style={styles.subheading}>Structured fields only — no photos, no CV.</Text>
+
+        {/* Sign out link for users who landed here by mistake */}
+        <TouchableOpacity
+          onPress={async () => { await supabase.auth.signOut(); }}
+          accessibilityRole="button"
+          accessibilityLabel="Sign out"
+          style={{ alignSelf: 'flex-end', marginBottom: 8 }}
+        >
+          <Text style={{ fontSize: 13, color: '#9ca3af' }}>Sign out</Text>
+        </TouchableOpacity>
+
+        {errors.general ? (
+          <View style={styles.errorBanner} accessibilityRole="alert">
+            <Text style={styles.errorBannerText}>{errors.general}</Text>
+          </View>
+        ) : null}
+
+        {/* First name */}
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>First name *</Text>
+          <TextInput
+            style={[styles.input, errors.first_name ? styles.inputError : null]}
+            value={form.first_name}
+            onChangeText={(v) => setField('first_name', v)}
+            placeholder="Your first name"
+            placeholderTextColor="#9ca3af"
+            autoCapitalize="words"
+            accessibilityLabel="First name"
+          />
+          {errors.first_name ? <Text style={styles.fieldError} accessibilityRole="alert">{errors.first_name}</Text> : null}
+        </View>
+
+        {/* Last name — stored in candidate_identity, never shown to hirers until match */}
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Last name *</Text>
+          <Text style={styles.labelHint}>Only revealed to hirers after a mutual match</Text>
+          <TextInput
+            style={[styles.input, errors.last_name ? styles.inputError : null]}
+            value={form.last_name}
+            onChangeText={(v) => setField('last_name', v)}
+            placeholder="Your last name"
+            placeholderTextColor="#9ca3af"
+            autoCapitalize="words"
+            accessibilityLabel="Last name"
+          />
+          {errors.last_name ? <Text style={styles.fieldError} accessibilityRole="alert">{errors.last_name}</Text> : null}
+        </View>
+
+        {/* Contact email — stored in candidate_identity, never shown to hirers until match */}
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Contact email *</Text>
+          <Text style={styles.labelHint}>Only revealed to hirers after a mutual match</Text>
+          <TextInput
+            style={[styles.input, errors.contact_email ? styles.inputError : null]}
+            value={form.contact_email}
+            onChangeText={(v) => setField('contact_email', v)}
+            placeholder="your@email.com"
+            placeholderTextColor="#9ca3af"
+            autoCapitalize="none"
+            keyboardType="email-address"
+            accessibilityLabel="Contact email"
+          />
+          {errors.contact_email ? <Text style={styles.fieldError} accessibilityRole="alert">{errors.contact_email}</Text> : null}
+        </View>
+
+        <DropdownField
+          label="Role category" value={form.role_category}
+          options={ROLE_CATEGORIES} onSelect={handleCategoryChange}
+          error={errors.role_category} required
+        />
+
+        <DropdownField
+          label="Years of experience" value={form.years_experience}
+          options={YEARS_EXPERIENCE} onSelect={(v) => setField('years_experience', v)}
+          error={errors.years_experience} required
+        />
+
+        {/* Category-specific fields */}
+        {catFields.map((cf) => (
+          <DropdownField
+            key={cf.key}
+            label={cf.label}
+            value={form.category_fields[cf.key] ?? ''}
+            options={cf.options}
+            onSelect={(v) => setCategoryField(cf.key, v)}
+          />
+        ))}
+
+        <TagSelect
+          label="Top skills" selected={form.skills}
+          options={ALL_SKILLS} onToggle={(v) => toggleTag('skills', v, 5)}
+          max={5} error={errors.skills} required
+        />
+
+        <TagSelect
+          label="What you want next" selected={form.what_you_want_next}
+          options={WHAT_YOU_WANT_OPTIONS} onToggle={(v) => toggleTag('what_you_want_next', v, 5)}
+          max={5} error={errors.what_you_want_next} required
+        />
+
+        <DropdownField
+          label="Work preference" value={form.work_preference}
+          options={WORK_PREFERENCES} onSelect={(v) => setField('work_preference', v)}
+          error={errors.work_preference} required
+        />
+
+        {/* City */}
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>City *</Text>
+          <TextInput
+            style={[styles.input, errors.city ? styles.inputError : null]}
+            value={form.city}
+            onChangeText={(v) => setField('city', v)}
+            placeholder="e.g. London"
+            placeholderTextColor="#9ca3af"
+            autoCapitalize="words"
+            accessibilityLabel="City"
+          />
+          {errors.city ? <Text style={styles.fieldError} accessibilityRole="alert">{errors.city}</Text> : null}
+        </View>
+
+        {/* Optional links */}
+        <Text style={styles.sectionLabel}>Links (optional)</Text>
+        {[
+          { key: 'portfolio_url' as const, label: 'Portfolio URL', placeholder: 'https://yoursite.com' },
+          { key: 'github_url' as const, label: 'GitHub URL', placeholder: 'https://github.com/you' },
+          { key: 'linkedin_url' as const, label: 'LinkedIn URL', placeholder: 'https://linkedin.com/in/you' },
+        ].map(({ key, label, placeholder }) => (
+          <View key={key} style={styles.fieldGroup}>
+            <Text style={styles.label}>{label}</Text>
+            <TextInput
+              style={styles.input}
+              value={form[key]}
+              onChangeText={(v) => setField(key, v)}
+              placeholder={placeholder}
+              placeholderTextColor="#9ca3af"
+              autoCapitalize="none"
+              keyboardType="url"
+              accessibilityLabel={label}
+            />
+          </View>
+        ))}
+
+        <TouchableOpacity
+          style={[styles.submitButton, loading && styles.buttonDisabled]}
+          onPress={handleSubmit}
+          disabled={loading}
+          accessibilityRole="button"
+          accessibilityLabel="Save profile"
+          accessibilityState={{ disabled: loading, busy: loading }}
+        >
+          {loading
+            ? <ActivityIndicator color="#fff" accessibilityLabel="Saving" />
+            : <Text style={styles.submitButtonText}>Save Profile</Text>}
+        </TouchableOpacity>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Styles
+// ---------------------------------------------------------------------------
+const BRAND = '#111827';
+const ACCENT = '#2563eb';
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, backgroundColor: '#fff' },
+  container: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 56, paddingBottom: 48 },
+  heading: { fontSize: 24, fontWeight: '700', color: BRAND, marginBottom: 4 },
+  subheading: { fontSize: 14, color: '#6b7280', marginBottom: 28 },
+  sectionLabel: { fontSize: 16, fontWeight: '600', color: BRAND, marginTop: 8, marginBottom: 12 },
+  fieldGroup: { marginBottom: 18 },
+  label: { fontSize: 14, fontWeight: '500', color: BRAND, marginBottom: 4 },
+  labelHint: { fontSize: 12, color: '#9ca3af', fontWeight: '400', marginBottom: 6 },
+  input: {
+    borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8,
+    paddingHorizontal: 14, paddingVertical: 12, fontSize: 16, color: BRAND, backgroundColor: '#fff',
+  },
+  inputError: { borderColor: '#dc2626' },
+  fieldError: { color: '#dc2626', fontSize: 13, marginTop: 4 },
+  errorBanner: {
+    backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca',
+    borderRadius: 8, padding: 12, marginBottom: 16,
+  },
+  errorBannerText: { color: '#dc2626', fontSize: 14 },
+  // Dropdown
+  dropdown: {
+    borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8,
+    paddingHorizontal: 14, paddingVertical: 12, flexDirection: 'row',
+    justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#fff',
+  },
+  dropdownValue: { fontSize: 16, color: BRAND },
+  dropdownPlaceholder: { fontSize: 16, color: '#9ca3af' },
+  dropdownChevron: { fontSize: 12, color: '#6b7280' },
+  dropdownMenu: {
+    borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8,
+    marginTop: 4, backgroundColor: '#fff', overflow: 'hidden',
+  },
+  dropdownItem: { paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
+  dropdownItemSelected: { backgroundColor: '#eff6ff' },
+  dropdownItemText: { fontSize: 15, color: BRAND },
+  dropdownItemTextSelected: { color: ACCENT, fontWeight: '600' },
+  // Tags
+  tagGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  tag: {
+    paddingHorizontal: 12, paddingVertical: 7, borderRadius: 20,
+    borderWidth: 1, borderColor: '#d1d5db', backgroundColor: '#fff',
+  },
+  tagActive: { backgroundColor: ACCENT, borderColor: ACCENT },
+  tagDisabled: { opacity: 0.4 },
+  tagText: { fontSize: 13, color: BRAND },
+  tagTextActive: { color: '#fff', fontWeight: '600' },
+  // Submit
+  submitButton: {
+    backgroundColor: BRAND, borderRadius: 8, paddingVertical: 14,
+    alignItems: 'center', marginTop: 24, minHeight: 50, justifyContent: 'center',
+  },
+  submitButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  buttonDisabled: { opacity: 0.6 },
+});

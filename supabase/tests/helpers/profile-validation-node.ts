@@ -1,0 +1,229 @@
+/**
+ * Node.js-compatible re-implementation of validateProfileBody from
+ * supabase/functions/profile-upsert/validation.ts.
+ *
+ * The Deno edge function uses Deno-specific imports (.ts extensions, Deno globals)
+ * which Jest/Node cannot resolve. This file re-implements the same pure validation
+ * logic without any Deno dependencies so Jest can test it directly.
+ *
+ * Requirements: 2.1, 2.2, 2.3, 2.6, 2.8, 16.1
+ */
+
+import {
+  CATEGORY_FIELDS,
+  PROHIBITED_FIELDS,
+  ROLE_CATEGORIES,
+  RoleCategory,
+  WHAT_YOU_WANT_NEXT_VALUES,
+  WORK_PREFERENCE_VALUES,
+  YEARS_EXPERIENCE_VALUES,
+} from "./profile-constants-node";
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export interface ProfileUpsertBody {
+  first_name: string;
+  last_name: string;
+  contact_email: string;
+  role_category: string;
+  years_experience: string;
+  skills: string[];
+  what_you_want_next: string;
+  work_preference: string;
+  city: string;
+  category_fields: Record<string, unknown>;
+  portfolio_url?: string;
+  github_url?: string;
+  linkedin_url?: string;
+  [key: string]: unknown;
+}
+
+export interface ValidationResult {
+  valid: true;
+  body: ProfileUpsertBody;
+}
+
+export interface ValidationError {
+  valid: false;
+  status: number;
+  error: string;
+}
+
+export type ValidationOutcome = ValidationResult | ValidationError;
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+/**
+ * Validate that a URL starts with https:// (simple prefix check).
+ * Full URL parsing is used to catch malformed URLs beyond the prefix.
+ */
+function isValidHttpsUrl(value: string): boolean {
+  if (!value.startsWith("https://")) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main validation function
+// ---------------------------------------------------------------------------
+
+/**
+ * Validate the profile-upsert request body.
+ *
+ * Returns a ValidationResult on success, or a ValidationError with the
+ * appropriate HTTP status code and message on failure.
+ *
+ * Requirements: 2.1, 2.2, 2.3, 2.6, 2.8, 16.1
+ */
+export function validateProfileBody(raw: unknown): ValidationOutcome {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { valid: false, status: 400, error: "Request body must be a JSON object." };
+  }
+
+  const body = raw as Record<string, unknown>;
+
+  // -------------------------------------------------------------------------
+  // 1. Reject prohibited fields — Requirement 16.1
+  // -------------------------------------------------------------------------
+  for (const field of PROHIBITED_FIELDS) {
+    if (field in body) {
+      return {
+        valid: false,
+        status: 400,
+        error: `Field not permitted: ${field}`,
+      };
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 2. Required non-empty string fields
+  // -------------------------------------------------------------------------
+  if (!isNonEmptyString(body.first_name)) {
+    return { valid: false, status: 400, error: "first_name must be a non-empty string." };
+  }
+
+  if (!isNonEmptyString(body.last_name)) {
+    return { valid: false, status: 400, error: "last_name must be a non-empty string." };
+  }
+
+  if (!isNonEmptyString(body.contact_email)) {
+    return { valid: false, status: 400, error: "contact_email must be a non-empty string." };
+  }
+
+  if (!isNonEmptyString(body.city)) {
+    return { valid: false, status: 400, error: "city must be a non-empty string." };
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. Enum fields — Requirements 2.2, 2.3
+  // -------------------------------------------------------------------------
+  if (!ROLE_CATEGORIES.includes(body.role_category as RoleCategory)) {
+    return {
+      valid: false,
+      status: 400,
+      error: `role_category must be one of: ${ROLE_CATEGORIES.join(", ")}.`,
+    };
+  }
+
+  if (!YEARS_EXPERIENCE_VALUES.includes(body.years_experience as typeof YEARS_EXPERIENCE_VALUES[number])) {
+    return {
+      valid: false,
+      status: 400,
+      error: `years_experience must be one of: ${YEARS_EXPERIENCE_VALUES.join(", ")}.`,
+    };
+  }
+
+  if (!WHAT_YOU_WANT_NEXT_VALUES.includes(body.what_you_want_next as typeof WHAT_YOU_WANT_NEXT_VALUES[number])) {
+    return {
+      valid: false,
+      status: 400,
+      error: `what_you_want_next must be one of: ${WHAT_YOU_WANT_NEXT_VALUES.join(", ")}.`,
+    };
+  }
+
+  if (!WORK_PREFERENCE_VALUES.includes(body.work_preference as typeof WORK_PREFERENCE_VALUES[number])) {
+    return {
+      valid: false,
+      status: 400,
+      error: `work_preference must be one of: ${WORK_PREFERENCE_VALUES.join(", ")}.`,
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. skills — array of 1–5 strings — Requirement 2.1
+  // -------------------------------------------------------------------------
+  if (!Array.isArray(body.skills)) {
+    return { valid: false, status: 400, error: "skills must be an array." };
+  }
+
+  if (body.skills.length < 1 || body.skills.length > 5) {
+    return { valid: false, status: 400, error: "skills must contain between 1 and 5 items." };
+  }
+
+  for (const skill of body.skills) {
+    if (typeof skill !== "string" || skill.trim().length === 0) {
+      return { valid: false, status: 400, error: "Each skill must be a non-empty string." };
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 5. category_fields — must be an object; keys must be in the allowed list
+  //    for the selected role_category — Requirement 2.4
+  // -------------------------------------------------------------------------
+  if (
+    !body.category_fields ||
+    typeof body.category_fields !== "object" ||
+    Array.isArray(body.category_fields)
+  ) {
+    return { valid: false, status: 400, error: "category_fields must be a JSON object." };
+  }
+
+  const allowedKeys = CATEGORY_FIELDS[body.role_category as RoleCategory];
+  const categoryFieldKeys = Object.keys(body.category_fields as Record<string, unknown>);
+
+  for (const key of categoryFieldKeys) {
+    if (!allowedKeys.includes(key)) {
+      return {
+        valid: false,
+        status: 400,
+        error: `category_fields contains invalid key "${key}" for role_category "${body.role_category}". Allowed keys: ${allowedKeys.join(", ")}.`,
+      };
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 6. Optional URL fields — if provided, must be valid https:// URLs
+  // -------------------------------------------------------------------------
+  for (const urlField of ["portfolio_url", "github_url", "linkedin_url"] as const) {
+    const value = body[urlField];
+    if (value !== undefined && value !== null && value !== "") {
+      if (typeof value !== "string" || !isValidHttpsUrl(value)) {
+        return {
+          valid: false,
+          status: 400,
+          error: `${urlField} must be a valid URL starting with https://.`,
+        };
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // All checks passed
+  // -------------------------------------------------------------------------
+  return {
+    valid: true,
+    body: body as unknown as ProfileUpsertBody,
+  };
+}

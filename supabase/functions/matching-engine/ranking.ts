@@ -1,0 +1,218 @@
+/**
+ * ranking.ts — Matching Engine ranking formula
+ *
+ * Computes a rank_score for an eligible candidate-role pair using the
+ * weighted formula defined in the design document.
+ *
+ * rank_score = (
+ *   skills_overlap_count * 0.35 +
+ *   mcq_score_normalized * 0.25 +
+ *   voice_score_normalized * 0.20 +
+ *   selectivity_score * 0.10 +
+ *   profile_completeness * 0.05 +
+ *   recency_score * 0.05
+ * )
+ *
+ * Where:
+ *   - skills_overlap_count: overlapping skills / max(required_skills.length, 1), 0-1
+ *   - mcq_score_normalized: mcq_score / 100
+ *   - voice_score_normalized: voice_score / 10
+ *   - selectivity_score: from candidates.selectivity_score (already 0-1)
+ *   - profile_completeness: 1.0 if profile_complete = true, else 0.5
+ *   - recency_score: 1.0 if last_active_at within 7 days,
+ *                    0.5 if within 30 days, 0.0 otherwise
+ *
+ * No demographic inputs. All inputs are logged. Requirements: 13.2, 13.3, 13.4.
+ */
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+/** Weights must sum to 1.0. */
+export const RANKING_WEIGHTS = {
+  skills_overlap: 0.35,
+  mcq_score: 0.25,
+  voice_score: 0.20,
+  selectivity: 0.10,
+  profile_completeness: 0.05,
+  recency: 0.05,
+} as const;
+
+/** Days thresholds for recency scoring. */
+const RECENCY_RECENT_DAYS = 7;
+const RECENCY_MODERATE_DAYS = 30;
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export interface RankingInputs {
+  candidate_id: string;
+  role_id: string;
+  /** Raw count of overlapping skills (not yet normalised). */
+  skills_overlap_count: number;
+  /** Total required skills for the role (used to normalise overlap). */
+  required_skills_count: number;
+  /** MCQ score as a percentage 0-100, or null if not yet scored. */
+  mcq_score: number | null;
+  /** Voice overall score 1-10, or null if not yet scored. */
+  voice_score: number | null;
+  /** Selectivity score 0-1 from candidates table, or null if not computed. */
+  selectivity_score: number | null;
+  /** Whether the candidate's profile is marked complete. */
+  profile_complete: boolean;
+  /** ISO 8601 timestamp of the candidate's last activity. */
+  last_active_at: string;
+}
+
+/**
+ * Detailed breakdown of each score component, used for audit logging
+ * (Requirements 13.4, 16.5) and for storing in review_queue.
+ */
+export interface RankingResult {
+  candidate_id: string;
+  role_id: string;
+  rank_score: number;
+  components: {
+    skills_overlap_normalized: number;
+    mcq_score_normalized: number;
+    voice_score_normalized: number;
+    selectivity_score: number;
+    profile_completeness: number;
+    recency_score: number;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Component calculators
+// ---------------------------------------------------------------------------
+
+/**
+ * Normalise skills overlap count to [0, 1].
+ * skills_overlap_count / max(required_skills_count, 1)
+ * Capped at 1.0 to handle edge cases where overlap exceeds required count.
+ */
+export function normaliseSkillsOverlap(
+  overlapCount: number,
+  requiredSkillsCount: number
+): number {
+  const denominator = Math.max(requiredSkillsCount, 1);
+  return Math.min(overlapCount / denominator, 1.0);
+}
+
+/**
+ * Normalise MCQ score (0-100) to [0, 1].
+ * Defaults to 0.0 if null (assessment not yet scored).
+ */
+export function normaliseMcqScore(mcqScore: number | null): number {
+  if (mcqScore === null || mcqScore === undefined) return 0.0;
+  return Math.min(Math.max(mcqScore / 100, 0.0), 1.0);
+}
+
+/**
+ * Normalise voice score (1-10) to [0, 1].
+ * Defaults to 0.0 if null (assessment not yet scored).
+ */
+export function normaliseVoiceScore(voiceScore: number | null): number {
+  if (voiceScore === null || voiceScore === undefined) return 0.0;
+  return Math.min(Math.max(voiceScore / 10, 0.0), 1.0);
+}
+
+/**
+ * Compute the selectivity score from raw application counts.
+ *
+ * selectivity_score = 1 - (yesCount / totalSeen)
+ *
+ * Higher score = more selective = ranked higher in review queue.
+ *
+ * Edge cases:
+ *   - totalSeen = 0: return 1.0 (maximally selective by default — no data yet)
+ *   - yesCount > totalSeen: clamp yesCount to totalSeen before dividing
+ *
+ * Requirements: 13.2
+ */
+export function computeSelectivityScore(yesCount: number, totalSeen: number): number {
+  if (totalSeen <= 0) return 1.0;
+  const clampedYes = Math.min(yesCount, totalSeen);
+  return 1 - clampedYes / totalSeen;
+}
+
+/**
+ * Return the selectivity score, defaulting to 0.5 if null.
+ * The selectivity score is already in [0, 1] from the candidates table.
+ */
+export function resolveSelectivityScore(selectivityScore: number | null): number {
+  if (selectivityScore === null || selectivityScore === undefined) return 0.5;
+  return Math.min(Math.max(selectivityScore, 0.0), 1.0);
+}
+
+/**
+ * Profile completeness: 1.0 if profile_complete = true, else 0.5.
+ */
+export function computeProfileCompleteness(profileComplete: boolean): number {
+  return profileComplete ? 1.0 : 0.5;
+}
+
+/**
+ * Recency score based on last_active_at:
+ *   1.0 — within 7 days
+ *   0.5 — within 30 days
+ *   0.0 — older than 30 days
+ */
+export function computeRecencyScore(lastActiveAt: string, now: Date = new Date()): number {
+  const lastActive = new Date(lastActiveAt);
+  const diffMs = now.getTime() - lastActive.getTime();
+  const diffDays = diffMs / (1000 * 60 * 60 * 24);
+
+  if (diffDays <= RECENCY_RECENT_DAYS) return 1.0;
+  if (diffDays <= RECENCY_MODERATE_DAYS) return 0.5;
+  return 0.0;
+}
+
+// ---------------------------------------------------------------------------
+// Core ranking formula
+// ---------------------------------------------------------------------------
+
+/**
+ * Compute the rank_score and all component values for a candidate-role pair.
+ *
+ * This function is pure — it does not perform any database operations.
+ * The caller is responsible for fetching the required data and for writing
+ * the result to audit_logs.
+ *
+ * Requirements: 13.2, 13.3
+ */
+export function computeRankScore(inputs: RankingInputs, now: Date = new Date()): RankingResult {
+  const skillsOverlapNormalized = normaliseSkillsOverlap(
+    inputs.skills_overlap_count,
+    inputs.required_skills_count
+  );
+  const mcqScoreNormalized = normaliseMcqScore(inputs.mcq_score);
+  const voiceScoreNormalized = normaliseVoiceScore(inputs.voice_score);
+  const selectivityScore = resolveSelectivityScore(inputs.selectivity_score);
+  const profileCompleteness = computeProfileCompleteness(inputs.profile_complete);
+  const recencyScore = computeRecencyScore(inputs.last_active_at, now);
+
+  const rankScore =
+    skillsOverlapNormalized * RANKING_WEIGHTS.skills_overlap +
+    mcqScoreNormalized * RANKING_WEIGHTS.mcq_score +
+    voiceScoreNormalized * RANKING_WEIGHTS.voice_score +
+    selectivityScore * RANKING_WEIGHTS.selectivity +
+    profileCompleteness * RANKING_WEIGHTS.profile_completeness +
+    recencyScore * RANKING_WEIGHTS.recency;
+
+  return {
+    candidate_id: inputs.candidate_id,
+    role_id: inputs.role_id,
+    rank_score: rankScore,
+    components: {
+      skills_overlap_normalized: skillsOverlapNormalized,
+      mcq_score_normalized: mcqScoreNormalized,
+      voice_score_normalized: voiceScoreNormalized,
+      selectivity_score: selectivityScore,
+      profile_completeness: profileCompleteness,
+      recency_score: recencyScore,
+    },
+  };
+}

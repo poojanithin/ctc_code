@@ -1,0 +1,251 @@
+'use client';
+/**
+ * Candidate Review page — single card, keyboard navigation, no identity shown.
+ * Requirements: 12.1–12.7
+ */
+import { useState, useEffect, useCallback } from 'react';
+import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+
+interface ReviewCandidate {
+  queue_id: string;
+  candidate_id: string;
+  application_id: string;
+  skills_overlap_count: number;
+  skills: string[];
+  years_experience: string;
+  city: string;
+  work_preference: string;
+  mcq_score: number | null;
+  voice_summary: string | null;
+  voice_score: number | null;
+  profile_completeness: number | null;
+}
+
+interface Props {
+  params: { roleId: string };
+}
+
+export default function CandidateReviewPage({ params }: Props) {
+  const { roleId } = params;
+  const [queue, setQueue] = useState<ReviewCandidate[]>([]);
+  const [index, setIndex] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [deciding, setDeciding] = useState(false);
+  const [reviewedToday, setReviewedToday] = useState(0);
+  const supabase = createClient();
+
+  const fetchQueue = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { window.location.href = '/auth'; return; }
+
+      // Fetch review queue for this role (unreviewed candidates)
+      const { data: queueData, error: qErr } = await supabase
+        .from('review_queue')
+        .select('id,candidate_id,skills_overlap_count,mcq_score,voice_score,profile_completeness')
+        .eq('role_id', roleId)
+        .eq('hirer_reviewed', false)
+        .order('rank', { ascending: true })
+        .limit(30);
+
+      if (qErr) { setError('Failed to load candidates.'); return; }
+
+      // Enrich with candidate profile data (no identity fields — Req 12.2)
+      const enriched = await Promise.all((queueData ?? []).map(async (entry) => {
+        const [{ data: candidate }, { data: assessment }, { data: application }] = await Promise.all([
+          supabase.from('candidates').select('skills,years_experience,city,work_preference').eq('id', entry.candidate_id).single(),
+          supabase.from('assessments').select('voice_summary').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
+          supabase.from('applications').select('id').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
+        ]);
+        return {
+          queue_id: entry.id,
+          candidate_id: entry.candidate_id,
+          application_id: application?.id ?? '',
+          skills_overlap_count: entry.skills_overlap_count,
+          skills: (candidate?.skills ?? []) as string[],
+          years_experience: candidate?.years_experience ?? '',
+          city: candidate?.city ?? '',
+          work_preference: candidate?.work_preference ?? '',
+          mcq_score: entry.mcq_score,
+          voice_summary: assessment?.voice_summary ?? null,
+          voice_score: entry.voice_score,
+          profile_completeness: entry.profile_completeness,
+        } as ReviewCandidate;
+      }));
+
+      setQueue(enriched);
+      setIndex(0);
+
+      // Count reviewed today
+      const today = new Date(); today.setHours(0, 0, 0, 0);
+      const { count } = await supabase
+        .from('review_queue')
+        .select('id', { count: 'exact', head: true })
+        .eq('role_id', roleId)
+        .eq('hirer_reviewed', true)
+        .gte('updated_at', today.toISOString());
+      setReviewedToday(count ?? 0);
+    } catch {
+      setError('Network error. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, [roleId, supabase]);
+
+  useEffect(() => { fetchQueue(); }, [fetchQueue]);
+
+  // Keyboard navigation — Req 12.3, 12.4
+  const decide = useCallback(async (decision: 'yes' | 'no') => {
+    const candidate = queue[index];
+    if (!candidate || deciding) return;
+    setDeciding(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      // Mark as reviewed in queue
+      await supabase.from('review_queue').update({ hirer_reviewed: true, updated_at: new Date().toISOString() }).eq('id', candidate.queue_id);
+
+      // Record hirer decision
+      if (candidate.application_id) {
+        await fetch(edgeFunctionUrl('hirer-decision'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+          body: JSON.stringify({ application_id: candidate.application_id, decision }),
+        });
+      }
+
+      setReviewedToday((n) => n + 1);
+      setIndex((i) => i + 1);
+    } catch { /* non-fatal */ } finally {
+      setDeciding(false);
+    }
+  }, [queue, index, deciding, supabase]);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowRight') decide('yes');
+      if (e.key === 'ArrowLeft') decide('no');
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [decide]);
+
+  if (loading) return <div style={styles.center}><p>Loading candidates…</p></div>;
+  if (error) return <div style={styles.center}><p style={{ color: '#dc2626' }} role="alert">{error}</p><button onClick={fetchQueue}>Retry</button></div>;
+
+  const candidate = queue[index];
+
+  return (
+    <main style={styles.page}>
+      {/* Reviewed today counter — Req 12.5 */}
+      <div style={styles.topBar}>
+        <a href={`/dashboard`} style={styles.backLink}>← Dashboard</a>
+        <span style={styles.reviewedCounter} aria-label={`${reviewedToday} reviewed today`}>
+          {reviewedToday} reviewed today
+        </span>
+      </div>
+
+      {/* Req 12.6 — empty state */}
+      {!candidate ? (
+        <div style={styles.center}>
+          <p style={styles.emptyText}>You've reviewed all candidates for this role.</p>
+        </div>
+      ) : (
+        <>
+          <div style={styles.card} role="region" aria-label="Candidate card">
+            {/* Skills match strength */}
+            <div style={styles.matchRow}>
+              <span style={styles.matchLabel}>Skills match</span>
+              <span style={styles.matchValue}>{candidate.skills_overlap_count} overlapping skills</span>
+            </div>
+
+            {/* Top 5 skills — Req 12.1, no name/photo/demographics — Req 12.2 */}
+            <div style={styles.section}>
+              <p style={styles.sectionLabel}>Top skills</p>
+              <div style={styles.skillsRow}>
+                {candidate.skills.slice(0, 5).map((s) => (
+                  <span key={s} style={styles.skillTag}>{s}</span>
+                ))}
+              </div>
+            </div>
+
+            <div style={styles.metaGrid}>
+              <div style={styles.metaItem}><span style={styles.metaLabel}>Experience</span><span style={styles.metaValue}>{candidate.years_experience} yrs</span></div>
+              <div style={styles.metaItem}><span style={styles.metaLabel}>City</span><span style={styles.metaValue}>{candidate.city}</span></div>
+              <div style={styles.metaItem}><span style={styles.metaLabel}>Work pref</span><span style={styles.metaValue}>{candidate.work_preference}</span></div>
+              <div style={styles.metaItem}>
+                <span style={styles.metaLabel}>MCQ score</span>
+                <span style={styles.metaValue}>{candidate.mcq_score != null ? `${candidate.mcq_score}%` : '—'}</span>
+              </div>
+            </div>
+
+            {candidate.voice_summary && (
+              <div style={styles.section}>
+                <p style={styles.sectionLabel}>Voice AI summary</p>
+                <p style={styles.voiceSummary}>{candidate.voice_summary}</p>
+              </div>
+            )}
+          </div>
+
+          {/* Action buttons + keyboard hint */}
+          <div style={styles.actions}>
+            <button
+              style={{ ...styles.actionBtn, ...styles.noBtn }}
+              onClick={() => decide('no')}
+              disabled={deciding}
+              aria-label="Skip candidate (left arrow)"
+            >
+              ✕ Skip
+            </button>
+            <button
+              style={{ ...styles.actionBtn, ...styles.yesBtn }}
+              onClick={() => decide('yes')}
+              disabled={deciding}
+              aria-label="Yes to candidate (right arrow)"
+            >
+              ✓ Yes
+            </button>
+          </div>
+          <p style={styles.keyboardHint}>← / → arrow keys to navigate</p>
+
+          <p style={styles.progress}>{index + 1} of {queue.length} candidates</p>
+        </>
+      )}
+    </main>
+  );
+}
+
+const styles: Record<string, React.CSSProperties> = {
+  page: { maxWidth: '640px', margin: '0 auto', padding: '32px 24px', minHeight: '100vh' },
+  center: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh', gap: '16px' },
+  topBar: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' },
+  backLink: { color: '#6b7280', textDecoration: 'none', fontSize: '14px' },
+  reviewedCounter: { fontSize: '14px', color: '#6b7280', fontWeight: 500 },
+  card: {
+    backgroundColor: '#fff', border: '1px solid #e5e7eb', borderRadius: '16px',
+    padding: '28px', boxShadow: '0 4px 16px rgba(0,0,0,0.06)', marginBottom: '24px',
+  },
+  matchRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', paddingBottom: '16px', borderBottom: '1px solid #f3f4f6' },
+  matchLabel: { fontSize: '13px', fontWeight: 600, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em' },
+  matchValue: { fontSize: '15px', fontWeight: 700, color: '#2563eb' },
+  section: { marginBottom: '20px' },
+  sectionLabel: { fontSize: '12px', fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '8px', margin: '0 0 8px' },
+  skillsRow: { display: 'flex', flexWrap: 'wrap', gap: '6px' },
+  skillTag: { backgroundColor: '#eff6ff', color: '#1d4ed8', borderRadius: '20px', padding: '4px 12px', fontSize: '13px', fontWeight: 500 },
+  metaGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '20px' },
+  metaItem: { display: 'flex', flexDirection: 'column', gap: '2px' },
+  metaLabel: { fontSize: '11px', fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em' },
+  metaValue: { fontSize: '15px', color: '#111827', fontWeight: 500 },
+  voiceSummary: { fontSize: '14px', color: '#374151', lineHeight: '1.6', margin: 0 },
+  actions: { display: 'flex', justifyContent: 'center', gap: '24px', marginBottom: '12px' },
+  actionBtn: { padding: '14px 36px', borderRadius: '50px', fontSize: '16px', fontWeight: 600, cursor: 'pointer', border: 'none', minWidth: '120px' },
+  noBtn: { backgroundColor: '#fef2f2', color: '#dc2626', border: '2px solid #fecaca' },
+  yesBtn: { backgroundColor: '#f0fdf4', color: '#16a34a', border: '2px solid #bbf7d0' },
+  keyboardHint: { textAlign: 'center', fontSize: '12px', color: '#9ca3af', margin: '0 0 16px' },
+  progress: { textAlign: 'center', fontSize: '13px', color: '#6b7280' },
+  emptyText: { fontSize: '18px', fontWeight: 600, color: '#111827', textAlign: 'center' },
+};
