@@ -1,10 +1,22 @@
 /**
- * MatchesScreen — realtime match reveal cards + push token registration.
- * Requirements: 14.2, 15.1
+ * MatchesScreen — realtime match reveal cards.
+ * Requirements: 14.2, 15.1, 28.4–28.7
+ *
+ * On match reveal, candidate sees:
+ *   - Company name + role title
+ *   - Required skills
+ *   - Week one description
+ *   - Match label
+ *   - "The company will reach out to you directly."
+ *
+ * NOT shown to candidate at any point:
+ *   - Hirer contact email or recruiter details
+ *   - Team size
+ *   - Any scoring data
  */
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  View, Text, FlatList, StyleSheet, ActivityIndicator, Linking, TouchableOpacity,
+  View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity,
 } from 'react-native';
 import { supabase } from '../lib/supabase';
 
@@ -13,11 +25,14 @@ interface Match {
   matched_at: string;
   roles: {
     title: string;
+    category: string;
     required_skills: string[];
     week_one: string;
-    team_size: string;
   } | null;
-  hirers: { company_name: string; contact_email: string } | null;
+  hirers: {
+    company_name: string;
+    // contact_email intentionally excluded — never shown to candidates (Req 28.6)
+  } | null;
 }
 
 export default function MatchesScreen(): React.JSX.Element {
@@ -25,9 +40,8 @@ export default function MatchesScreen(): React.JSX.Element {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Push token registration skipped in Expo Go — requires development build
   const registerPushToken = useCallback(async (_candidateId: string) => {
-    // expo-notifications is not supported in Expo Go SDK 53+
+    // expo-notifications not supported in Expo Go SDK 53+
     // Will be enabled in production development build
   }, []);
 
@@ -48,9 +62,11 @@ export default function MatchesScreen(): React.JSX.Element {
 
       await registerPushToken(candidateData.id);
 
+      // Fetch matches — hirers.contact_email intentionally excluded (Req 28.6)
+      // team_size intentionally excluded (Req 28.8)
       const { data, error: dbErr } = await supabase
         .from('matches')
-        .select('id,matched_at,roles(title,required_skills,week_one,team_size),hirers(company_name,contact_email)')
+        .select('id,matched_at,roles(title,category,required_skills,week_one),hirers(company_name)')
         .eq('candidate_id', candidateData.id)
         .is('anonymised_at', null)
         .order('matched_at', { ascending: false });
@@ -61,10 +77,7 @@ export default function MatchesScreen(): React.JSX.Element {
       // Realtime subscription — Requirement 14.2
       const channel = supabase
         .channel(`matches:${candidateData.id}`)
-        .on('broadcast', { event: 'match_created' }, (payload) => {
-          // Refetch to get full match details
-          fetchMatches();
-        })
+        .on('broadcast', { event: 'match_created' }, () => { fetchMatches(); })
         .subscribe();
 
       return () => { supabase.removeChannel(channel); };
@@ -106,12 +119,20 @@ export default function MatchesScreen(): React.JSX.Element {
           contentContainerStyle={styles.list}
           renderItem={({ item }) => (
             <View style={styles.card}>
-              <View style={styles.matchBadge}><Text style={styles.matchBadgeText}>✓ Matched</Text></View>
-              {/* Requirement 14.2 — company name revealed on match */}
+              <View style={styles.matchBadge}>
+                <Text style={styles.matchBadgeText}>✓ Matched</Text>
+              </View>
+
+              {/* Company name — revealed on match — Requirement 14.2 */}
               <Text style={styles.companyName}>{item.hirers?.company_name ?? 'Company'}</Text>
+
+              {/* Role category + title */}
+              {item.roles?.category ? (
+                <Text style={styles.category}>{item.roles.category}</Text>
+              ) : null}
               <Text style={styles.roleTitle}>{item.roles?.title ?? 'Role'}</Text>
 
-              {/* Required skills */}
+              {/* Required skills — revealed on match — Requirement 28.4 */}
               {item.roles?.required_skills && item.roles.required_skills.length > 0 && (
                 <View style={styles.section}>
                   <Text style={styles.sectionLabel}>Required skills</Text>
@@ -123,29 +144,17 @@ export default function MatchesScreen(): React.JSX.Element {
                 </View>
               )}
 
-              {/* Week one */}
+              {/* Week one — Requirement 28.4 */}
               {item.roles?.week_one ? (
                 <View style={styles.section}>
-                  <Text style={styles.sectionLabel}>What you'll do in week one</Text>
+                  <Text style={styles.sectionLabel}>Week one</Text>
                   <Text style={styles.weekOne}>{item.roles.week_one}</Text>
                 </View>
               ) : null}
 
-              {/* Team size */}
-              {item.roles?.team_size ? (
-                <Text style={styles.meta}>Team size: {item.roles.team_size}</Text>
-              ) : null}
+              {/* Message — hirer initiates contact, no email shown — Requirement 28.5, 28.6 */}
+              <Text style={styles.message}>The company will reach out to you directly.</Text>
 
-              <Text style={styles.message}>You matched. Reach out directly.</Text>
-              {item.hirers?.contact_email ? (
-                <TouchableOpacity
-                  onPress={() => Linking.openURL(`mailto:${item.hirers!.contact_email}`)}
-                  accessibilityRole="link"
-                  accessibilityLabel={`Email ${item.hirers.contact_email}`}
-                >
-                  <Text style={styles.email}>{item.hirers.contact_email}</Text>
-                </TouchableOpacity>
-              ) : null}
               <Text style={styles.matchedAt}>
                 {new Date(item.matched_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
               </Text>
@@ -171,16 +180,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10, paddingVertical: 4, marginBottom: 12,
   },
   matchBadgeText: { color: '#fff', fontSize: 12, fontWeight: '700' },
-  companyName: { fontSize: 20, fontWeight: '700', color: '#111827', marginBottom: 4 },
-  roleTitle: { fontSize: 15, color: '#374151', marginBottom: 12 },
-  section: { marginBottom: 12 },
+  companyName: { fontSize: 20, fontWeight: '700', color: '#111827', marginBottom: 2 },
+  category: { fontSize: 12, fontWeight: '600', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 },
+  roleTitle: { fontSize: 16, color: '#374151', fontWeight: '600', marginBottom: 14 },
+  section: { marginBottom: 14 },
   sectionLabel: { fontSize: 11, fontWeight: '600', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
   skillsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   skillTag: { backgroundColor: '#eff6ff', color: '#1d4ed8', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4, fontSize: 12, fontWeight: '500' },
   weekOne: { fontSize: 14, color: '#374151', lineHeight: 20 },
-  meta: { fontSize: 13, color: '#6b7280', marginBottom: 12 },
-  message: { fontSize: 14, fontWeight: '600', color: '#15803d', marginBottom: 8 },
-  email: { fontSize: 15, color: '#2563eb', textDecorationLine: 'underline', marginBottom: 8 },
+  message: { fontSize: 14, fontWeight: '600', color: '#15803d', marginBottom: 8, marginTop: 4 },
   matchedAt: { fontSize: 12, color: '#9ca3af' },
   emptyText: { fontSize: 16, fontWeight: '600', color: '#111827', marginBottom: 8 },
   emptySubtext: { fontSize: 14, color: '#6b7280' },
