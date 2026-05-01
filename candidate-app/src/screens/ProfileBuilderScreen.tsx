@@ -354,6 +354,30 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
     const errs = validate();
     if (Object.keys(errs).length > 0) { setErrors(errs); return; }
 
+    // Check for active applications — show mid-application notice (Requirement 31.7)
+    const { data: { session: checkSession } } = await supabase.auth.getSession();
+    if (checkSession) {
+      const { data: candidateRow } = await supabase
+        .from('candidates').select('id').eq('auth_user_id', checkSession.user.id).single();
+      if (candidateRow) {
+        const { count } = await supabase
+          .from('applications').select('id', { count: 'exact', head: true })
+          .eq('candidate_id', candidateRow.id).eq('status', 'pending');
+        if ((count ?? 0) > 0) {
+          Alert.alert(
+            'Profile update',
+            'Your profile has been updated. This will apply to new applications only. Your existing applications are unaffected.',
+            [{ text: 'OK', onPress: () => doSubmit() }]
+          );
+          return;
+        }
+      }
+    }
+    doSubmit();
+  }, [form, onComplete]);
+
+  const doSubmit = useCallback(async () => {
+
     setLoading(true);
     setErrors({});
     try {

@@ -189,9 +189,61 @@ export default function DashboardPage() {
   const handleRepost = async (roleId: string) => {
     setActionLoading(roleId);
     try {
-      const newExpiry = new Date();
-      newExpiry.setDate(newExpiry.getDate() + 7);
-      await supabase.from('roles').update({ expires_at: newExpiry.toISOString(), is_active: true }).eq('id', roleId);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      // Fetch original role data to copy to new role — Requirement 31.11
+      const { data: originalRole } = await supabase
+        .from('roles')
+        .select('title,category,week_one,required_skills,nice_to_have_skills,experience_needed,work_preference,city,salary_min,salary_max,team_size,private_job_context,repost_count')
+        .eq('id', roleId)
+        .single();
+
+      if (!originalRole) { alert('Failed to fetch role data.'); return; }
+
+      // Fetch original MCQ question IDs
+      const { data: mcqLinks } = await supabase
+        .from('role_questions').select('question_id').eq('role_id', roleId);
+      const mcqQuestionIds = (mcqLinks ?? []).map((r: { question_id: string }) => r.question_id);
+
+      // Fetch original voice question ID
+      const { data: voiceLink } = await supabase
+        .from('role_voice_questions').select('voice_question_id').eq('role_id', roleId).maybeSingle();
+      const voiceQuestionId = voiceLink?.voice_question_id ?? null;
+
+      // Post new role via edge function — creates fresh queue, copies questions
+      const res = await fetch(edgeFunctionUrl('role-post'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({
+          title: originalRole.title,
+          category: originalRole.category,
+          week_one: originalRole.week_one,
+          required_skills: originalRole.required_skills,
+          nice_to_have_skills: originalRole.nice_to_have_skills,
+          experience_needed: originalRole.experience_needed,
+          work_preference: originalRole.work_preference,
+          city: originalRole.city,
+          salary_min: originalRole.salary_min,
+          salary_max: originalRole.salary_max,
+          team_size: originalRole.team_size,
+          private_job_context: originalRole.private_job_context,
+          mcq_question_ids: mcqQuestionIds,
+          voice_question_id: voiceQuestionId,
+          reposted_from: roleId,
+          repost_count: originalRole.repost_count ?? 0,
+        }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json() as { error?: string };
+        alert(data.error ?? 'Failed to repost role.');
+        return;
+      }
+
+      // Archive the original role
+      await supabase.from('roles').update({ is_active: false }).eq('id', roleId);
+
       if (hirerId) await fetchRoles(hirerId);
     } finally { setActionLoading(null); }
   };

@@ -1,9 +1,9 @@
 /**
  * VoiceAssessmentScreen — record a voice note for a role-specific question.
- * Requirements: 4.1, 4.2, 4.3
+ * Requirements: 4.1, 4.2, 4.3, 31.1, 31.2, 31.19
  */
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Alert, TextInput } from 'react-native';
 import { Audio } from 'expo-av';
 import { supabase, edgeFunctionUrl } from '../lib/supabase';
 
@@ -13,15 +13,19 @@ interface Props {
   roleId: string;
   assessmentId: string | null;
   question: string;
+  voiceFailed?: boolean; // true = permanent failure, show re-record — Req 31.1
   onComplete?: () => void;
 }
 
-type ScreenState = 'idle' | 'recording' | 'uploading' | 'queued' | 'error';
+type ScreenState = 'idle' | 'recording' | 'uploading' | 'queued' | 'error' | 'failed' | 'reporting';
 
-export default function VoiceAssessmentScreen({ roleId, assessmentId, question, onComplete }: Props): React.JSX.Element {
-  const [state, setState] = useState<ScreenState>('idle');
+export default function VoiceAssessmentScreen({ roleId, assessmentId, question, voiceFailed, onComplete }: Props): React.JSX.Element {
+  const [state, setState] = useState<ScreenState>(voiceFailed ? 'failed' : 'idle');
   const [timeLeft, setTimeLeft] = useState(MAX_RECORDING_SECONDS);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [reportText, setReportText] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+  const [reportSubmitted, setReportSubmitted] = useState(false);
   const recordingRef = useRef<Audio.Recording | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isStoppingRef = useRef(false);
@@ -125,6 +129,39 @@ export default function VoiceAssessmentScreen({ roleId, assessmentId, question, 
     };
   }, [stopTimer]);
 
+  // Submit technical issue report — Requirement 31.19
+  const handleSubmitReport = useCallback(async () => {
+    if (!reportText.trim() || reportText.trim().length < 10) {
+      Alert.alert('Please describe the issue in more detail.');
+      return;
+    }
+    if (!assessmentId) {
+      Alert.alert('Assessment ID not available. Please try again.');
+      return;
+    }
+    setReportSubmitting(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(edgeFunctionUrl('assessment-report'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ role_id: roleId, assessment_id: assessmentId, issue_description: reportText.trim() }),
+      });
+      if (res.ok) {
+        setReportSubmitted(true);
+        setState('idle');
+      } else {
+        const data = await res.json() as { error?: string };
+        Alert.alert('Error', data.error ?? 'Failed to submit report.');
+      }
+    } catch {
+      Alert.alert('Error', 'Network error. Please try again.');
+    } finally {
+      setReportSubmitting(false);
+    }
+  }, [reportText, roleId, assessmentId]);
+
   const timerColor = timeLeft <= 10 ? '#dc2626' : timeLeft <= 20 ? '#f59e0b' : '#111827';
 
   return (
@@ -204,6 +241,81 @@ export default function VoiceAssessmentScreen({ roleId, assessmentId, question, 
           </TouchableOpacity>
         </View>
       )}
+
+      {/* Permanent voice failure — re-record button — Requirement 31.1 */}
+      {state === 'failed' && (
+        <View style={styles.center}>
+          <Text style={styles.errorText} accessibilityRole="alert">
+            Your voice assessment failed to process. You have one re-record attempt.
+          </Text>
+          <TouchableOpacity
+            style={styles.retryButton}
+            onPress={() => { setState('idle'); setErrorMsg(null); setTimeLeft(MAX_RECORDING_SECONDS); isStoppingRef.current = false; }}
+            accessibilityRole="button"
+            accessibilityLabel="Re-record voice note"
+          >
+            <Text style={styles.retryButtonText}>Re-record</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Technical issue report — Requirement 31.19 */}
+      {state === 'reporting' && (
+        <View style={styles.center}>
+          <Text style={styles.reportHeading}>Report a technical issue</Text>
+          <Text style={styles.reportSubtext}>
+            Only verified technical faults qualify for assessment resets. Scoring decisions cannot be appealed.
+          </Text>
+          <TextInput
+            style={styles.reportInput}
+            value={reportText}
+            onChangeText={setReportText}
+            placeholder="Describe the technical issue (e.g. app crashed, microphone failed, tab flag triggered by system error)"
+            placeholderTextColor="#9ca3af"
+            multiline
+            numberOfLines={4}
+            accessibilityLabel="Issue description"
+          />
+          <TouchableOpacity
+            style={[styles.retryButton, reportSubmitting && { opacity: 0.6 }]}
+            onPress={handleSubmitReport}
+            disabled={reportSubmitting}
+            accessibilityRole="button"
+            accessibilityLabel="Submit report"
+          >
+            <Text style={styles.retryButtonText}>{reportSubmitting ? 'Submitting…' : 'Submit report'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.cancelReportBtn}
+            onPress={() => setState('idle')}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel"
+          >
+            <Text style={styles.cancelReportText}>Cancel</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Report submitted confirmation */}
+      {reportSubmitted && (
+        <View style={styles.reportConfirmBanner} accessibilityRole="alert">
+          <Text style={styles.reportConfirmText}>
+            We have received your report and will review within 48 hours. If a technical issue is confirmed your assessment will be reset.
+          </Text>
+        </View>
+      )}
+
+      {/* Technical issue report button — shown after queued or error — Requirement 31.19 */}
+      {(state === 'queued' || state === 'error') && !reportSubmitted && (
+        <TouchableOpacity
+          style={styles.reportIssueBtn}
+          onPress={() => setState('reporting')}
+          accessibilityRole="button"
+          accessibilityLabel="Report a technical issue"
+        >
+          <Text style={styles.reportIssueBtnText}>Report a technical issue</Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 }
@@ -242,4 +354,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#111827', borderRadius: 8, paddingVertical: 12, paddingHorizontal: 28,
   },
   retryButtonText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+  reportHeading: { fontSize: 18, fontWeight: '700', color: '#111827', marginBottom: 8, textAlign: 'center' },
+  reportSubtext: { fontSize: 13, color: '#6b7280', textAlign: 'center', marginBottom: 16, lineHeight: 18 },
+  reportInput: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, padding: 12, fontSize: 14, color: '#111827', width: '100%', minHeight: 100, textAlignVertical: 'top', marginBottom: 16 },
+  cancelReportBtn: { marginTop: 12, paddingVertical: 8 },
+  cancelReportText: { fontSize: 14, color: '#6b7280' },
+  reportConfirmBanner: { backgroundColor: '#f0fdf4', borderWidth: 1, borderColor: '#bbf7d0', borderRadius: 8, padding: 14, marginTop: 16 },
+  reportConfirmText: { fontSize: 13, color: '#15803d', lineHeight: 18 },
+  reportIssueBtn: { marginTop: 24, paddingVertical: 8, alignItems: 'center' },
+  reportIssueBtnText: { fontSize: 13, color: '#9ca3af', textDecorationLine: 'underline' },
 });

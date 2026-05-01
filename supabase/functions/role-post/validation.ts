@@ -36,6 +36,9 @@ export interface RolePostBody {
   voice_question_id?: string;
   /** Optional private context for matching — never exposed to candidates. Requirement 27. */
   private_job_context?: string;
+  /** Repost tracking — Requirement 31.11 */
+  reposted_from?: string;
+  repost_count?: number;
 }
 
 export interface ValidationResult {

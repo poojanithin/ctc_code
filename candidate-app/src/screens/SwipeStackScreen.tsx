@@ -95,7 +95,7 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
         return;
       }
 
-      // Compute match percentage from skills overlap — used for label only
+      // Compute match percentage from skills overlap — filter <40% (Requirement 31.5)
       const rolesWithMatch = ((data ?? []) as RoleCard[]).map((role) => {
         const requiredLower = role.required_skills.map(s => s.toLowerCase());
         const candidateLower = candidateSkills.map(s => s.toLowerCase());
@@ -104,7 +104,7 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
           ? Math.round((overlap / requiredLower.length) * 100)
           : 0;
         return { ...role, match_pct };
-      });
+      }).filter(role => role.match_pct >= 40); // invisible exclusion — no rejection notification
 
       setRoles(rolesWithMatch);
     } catch {
@@ -201,8 +201,16 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
   if (roles.length === 0) {
     return (
       <View style={styles.center}>
-        <Text style={styles.emptyText}>No more roles right now.</Text>
-        <Text style={styles.emptySubtext}>Check back later for new matches.</Text>
+        <Text style={styles.emptyText}>No roles matching your profile right now.</Text>
+        <Text style={styles.emptySubtext}>We will notify you when something fits.</Text>
+        <TouchableOpacity
+          style={styles.updateProfileBtn}
+          onPress={() => {/* navigate to settings/profile — handled by parent tab */}}
+          accessibilityRole="button"
+          accessibilityLabel="Update my profile"
+        >
+          <Text style={styles.updateProfileBtnText}>Update my profile</Text>
+        </TouchableOpacity>
       </View>
     );
   }
@@ -334,8 +342,10 @@ const styles = StyleSheet.create({
   },
   slotBannerText: { flex: 1, fontSize: 13, color: '#92400e', lineHeight: 18 },
   slotBannerDismiss: { fontSize: 16, color: '#92400e', marginLeft: 8 },
-  emptyText: { fontSize: 18, fontWeight: '600', color: '#111827', marginBottom: 8 },
-  emptySubtext: { fontSize: 14, color: '#6b7280' },
+  emptyText: { fontSize: 18, fontWeight: '600', color: '#111827', marginBottom: 8, textAlign: 'center' },
+  emptySubtext: { fontSize: 14, color: '#6b7280', textAlign: 'center', marginBottom: 24 },
+  updateProfileBtn: { backgroundColor: '#111827', borderRadius: 8, paddingVertical: 12, paddingHorizontal: 24 },
+  updateProfileBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
   errorText: { fontSize: 15, color: '#dc2626', textAlign: 'center', marginBottom: 16 },
   retryBtn: { backgroundColor: '#111827', borderRadius: 8, paddingVertical: 12, paddingHorizontal: 24 },
   retryBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },

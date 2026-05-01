@@ -78,7 +78,10 @@ type NotificationEvent =
   | ApplicationExpiryWarningEvent
   | NewRoleMatchEvent
   | ProfileDeactivatedEvent
-  | RoleExpiredEvent;
+  | RoleExpiredEvent
+  | VoiceFailedEvent
+  | QueueEmptyEvent
+  | RoleExpiredLowMatchesEvent;
 
 interface MatchCreatedEvent {
   event: "match_created";
@@ -109,6 +112,25 @@ interface ProfileDeactivatedEvent {
 interface RoleExpiredEvent {
   event: "role_expired";
   role_id: string;
+}
+
+interface VoiceFailedEvent {
+  event: "voice_failed";
+  candidate_id: string;
+  role_id: string;
+}
+
+interface QueueEmptyEvent {
+  event: "queue_empty";
+  hirer_id: string;
+  role_id: string;
+}
+
+interface RoleExpiredLowMatchesEvent {
+  event: "role_expired_low_matches";
+  hirer_id: string;
+  role_id: string;
+  match_count: number;
 }
 
 /** Expo push message payload. */
@@ -262,19 +284,30 @@ function validateEventBody(
 
     case "role_expired": {
       if (typeof body.role_id !== "string") {
-        return {
-          valid: false,
-          error: "role_expired requires: role_id.",
-          status: 400,
-        };
+        return { valid: false, error: "role_expired requires: role_id.", status: 400 };
       }
-      return {
-        valid: true,
-        event: {
-          event: "role_expired",
-          role_id: body.role_id,
-        },
-      };
+      return { valid: true, event: { event: "role_expired", role_id: body.role_id } };
+    }
+
+    case "voice_failed": {
+      if (typeof body.candidate_id !== "string" || typeof body.role_id !== "string") {
+        return { valid: false, error: "voice_failed requires: candidate_id, role_id.", status: 400 };
+      }
+      return { valid: true, event: { event: "voice_failed", candidate_id: body.candidate_id, role_id: body.role_id } };
+    }
+
+    case "queue_empty": {
+      if (typeof body.hirer_id !== "string" || typeof body.role_id !== "string") {
+        return { valid: false, error: "queue_empty requires: hirer_id, role_id.", status: 400 };
+      }
+      return { valid: true, event: { event: "queue_empty", hirer_id: body.hirer_id, role_id: body.role_id } };
+    }
+
+    case "role_expired_low_matches": {
+      if (typeof body.hirer_id !== "string" || typeof body.role_id !== "string") {
+        return { valid: false, error: "role_expired_low_matches requires: hirer_id, role_id, match_count.", status: 400 };
+      }
+      return { valid: true, event: { event: "role_expired_low_matches", hirer_id: body.hirer_id, role_id: body.role_id, match_count: typeof body.match_count === "number" ? body.match_count : 0 } };
     }
 
     default:
@@ -692,7 +725,69 @@ async function handleProfileDeactivated(
 }
 
 /**
- * Handle 'role_expired' event.
+ * Handle 'voice_failed' — push to candidate: "Your voice assessment failed."
+ * Requirement 31.1
+ */
+async function handleVoiceFailed(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: VoiceFailedEvent
+): Promise<void> {
+  await pushToCandidate(
+    serviceClient,
+    ev.candidate_id,
+    "Your voice assessment failed to process for this role. Please re-record.",
+    { event: "voice_failed", role_id: ev.role_id }
+  );
+}
+
+/**
+ * Handle 'queue_empty' — email hirer: "You've reviewed all candidates."
+ * Requirement 31.9
+ */
+async function handleQueueEmpty(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: QueueEmptyEvent
+): Promise<void> {
+  const { data: hirerData } = await serviceClient
+    .from("hirers").select("contact_email, company_name").eq("id", ev.hirer_id).single();
+  if (!hirerData?.contact_email) return;
+
+  const { data: roleData } = await serviceClient
+    .from("roles").select("title").eq("id", ev.role_id).single();
+  const roleTitle = roleData?.title ?? "your role";
+
+  await sendEmail(
+    hirerData.contact_email,
+    `You've reviewed all candidates for ${roleTitle}`,
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>You have reviewed all current candidates for <strong>${roleTitle}</strong>. New candidates may still be matching — check back soon.</p><p>— The CutTheCrap Team</p>`,
+    `Hi ${hirerData.company_name},\n\nYou have reviewed all current candidates for ${roleTitle}. New candidates may still be matching — check back soon.\n\n— The CutTheCrap Team`
+  );
+}
+
+/**
+ * Handle 'role_expired_low_matches' — email hirer with match count.
+ * Requirement 31.10
+ */
+async function handleRoleExpiredLowMatches(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: RoleExpiredLowMatchesEvent
+): Promise<void> {
+  const { data: hirerData } = await serviceClient
+    .from("hirers").select("contact_email, company_name").eq("id", ev.hirer_id).single();
+  if (!hirerData?.contact_email) return;
+
+  const { data: roleData } = await serviceClient
+    .from("roles").select("title").eq("id", ev.role_id).single();
+  const roleTitle = roleData?.title ?? "your role";
+  const matchCount = ev.match_count;
+
+  await sendEmail(
+    hirerData.contact_email,
+    `Your role has expired — ${matchCount} match${matchCount !== 1 ? 'es' : ''}`,
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>Your role <strong>${roleTitle}</strong> has expired with <strong>${matchCount}</strong> match${matchCount !== 1 ? 'es' : ''}. Repost to continue receiving candidates.</p><p>— The CutTheCrap Team</p>`,
+    `Hi ${hirerData.company_name},\n\nYour role "${roleTitle}" has expired with ${matchCount} match${matchCount !== 1 ? 'es' : ''}. Repost to continue receiving candidates.\n\n— The CutTheCrap Team`
+  );
+}
  *
  * Find all candidates with pending applications on the expired role and
  * send each a push: "This role has closed. Your slot is now free."
@@ -784,6 +879,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
       case "role_expired":
         await handleRoleExpired(serviceClient, ev);
+        break;
+
+      case "voice_failed":
+        await handleVoiceFailed(serviceClient, ev);
+        break;
+
+      case "queue_empty":
+        await handleQueueEmpty(serviceClient, ev);
+        break;
+
+      case "role_expired_low_matches":
+        await handleRoleExpiredLowMatches(serviceClient, ev);
         break;
     }
   } catch (err) {

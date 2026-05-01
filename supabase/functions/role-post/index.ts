@@ -227,6 +227,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     ...(body.private_job_context?.trim()
       ? { private_job_context: body.private_job_context.trim() }
       : {}),
+    // Repost tracking — Requirement 31.11
+    ...(body.reposted_from
+      ? { reposted_from: body.reposted_from, repost_count: (body.repost_count ?? 0) + 1 }
+      : {}),
   };
 
   const { data: roleData, error: roleInsertError } = await hirerClient
