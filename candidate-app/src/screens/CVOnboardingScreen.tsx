@@ -444,12 +444,33 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
           <View style={styles.fieldGroup}>
             <Text style={styles.label}>Projects</Text>
             {profile.extracted_projects.map((p, i) => (
-              <View key={i} style={styles.projectCard}>
-                <Text style={styles.projectDesc}>{p.description}</Text>
-                {p.scale ? <Text style={styles.projectScale}>{p.scale}</Text> : null}
+              <View key={i} style={styles.projectEditCard}>
+                <TextInput
+                  style={[styles.input, { marginBottom: 6 }]}
+                  value={p.description}
+                  onChangeText={(v) => {
+                    const updated = [...profile.extracted_projects];
+                    updated[i] = { ...updated[i], description: v };
+                    setField('extracted_projects', updated);
+                  }}
+                  placeholder="Project description"
+                  placeholderTextColor="#9ca3af"
+                  accessibilityLabel={`Project ${i + 1} description`}
+                />
+                <TextInput
+                  style={styles.input}
+                  value={p.scale ?? ''}
+                  onChangeText={(v) => {
+                    const updated = [...profile.extracted_projects];
+                    updated[i] = { ...updated[i], scale: v || null };
+                    setField('extracted_projects', updated);
+                  }}
+                  placeholder="Scale (e.g. 50k users) — optional"
+                  placeholderTextColor="#9ca3af"
+                  accessibilityLabel={`Project ${i + 1} scale`}
+                />
               </View>
             ))}
-            <Text style={styles.hint}>Edit projects by re-uploading your CV or filling manually.</Text>
           </View>
         )}
 
@@ -482,14 +503,16 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.submitBtn, !canSubmit && styles.submitBtnDisabled]}
+          style={[styles.submitBtn, canSubmit && styles.submitBtnActive, !canSubmit && styles.submitBtnDisabled]}
           onPress={handleSubmit}
           disabled={!canSubmit}
           accessibilityRole="button"
           accessibilityLabel="Save profile"
           accessibilityState={{ disabled: !canSubmit }}
         >
-          <Text style={styles.submitBtnText}>Save profile</Text>
+          <Text style={styles.submitBtnText}>
+            {!confirmed ? 'Tick the checkbox to save' : 'Save profile'}
+          </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -559,6 +582,7 @@ const styles = StyleSheet.create({
   addSkillBtn: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, paddingVertical: 10, alignItems: 'center', borderStyle: 'dashed' },
   addSkillBtnText: { fontSize: 14, color: '#6b7280' },
   // Projects
+  projectEditCard: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 12, marginBottom: 8, backgroundColor: '#f9fafb' },
   projectCard: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 12, marginBottom: 8, backgroundColor: '#f9fafb' },
   projectDesc: { fontSize: 14, color: BRAND, marginBottom: 4 },
   projectScale: { fontSize: 12, color: ACCENT, fontWeight: '600' },
@@ -573,8 +597,9 @@ const styles = StyleSheet.create({
   checkboxTick: { color: '#fff', fontSize: 13, fontWeight: '700' },
   confirmText: { flex: 1, fontSize: 14, color: BRAND, lineHeight: 20 },
   // Submit
-  submitBtn: { backgroundColor: BRAND, borderRadius: 8, paddingVertical: 14, alignItems: 'center', marginBottom: 12 },
-  submitBtnDisabled: { opacity: 0.4 },
+  submitBtn: { backgroundColor: '#d1d5db', borderRadius: 8, paddingVertical: 14, alignItems: 'center', marginBottom: 12 },
+  submitBtnActive: { backgroundColor: ACCENT },
+  submitBtnDisabled: { backgroundColor: '#d1d5db' },
   submitBtnText: { color: '#fff', fontSize: 16, fontWeight: '600' },
   reuploadBtn: { alignItems: 'center', paddingVertical: 12 },
   reuploadBtnText: { fontSize: 14, color: '#6b7280' },
