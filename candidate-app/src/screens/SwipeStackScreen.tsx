@@ -24,11 +24,14 @@ interface RoleCard {
   category: string;
   work_preference: string;
   city: string;
+  country: string;
   salary_min: number;
   salary_max: number;
-  required_skills: string[]; // fetched for match % calculation only — never displayed
+  required_skills: string[];
   week_one: string;
   experience_needed: string;
+  visa_sponsorship_available: boolean;
+  relocation_support_available: boolean;
   match_pct: number;
 }
 
@@ -37,7 +40,7 @@ interface Props {
 }
 
 export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.JSX.Element {
-  const [roles, setRoles] = useState<RoleCard[]>([]);
+  const [roles, setRoles] = useState<(RoleCard & { candidateCity: string })[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [slotLimitMsg, setSlotLimitMsg] = useState<string | null>(null);
@@ -56,14 +59,15 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { setError('Not authenticated.'); setLoading(false); return; }
 
-      // Get candidate ID and skills (skills used for match % only — not displayed)
+      // Get candidate ID, skills, and city for relocation check
       const { data: candidateData } = await supabase
         .from('candidates')
-        .select('id, skills')
+        .select('id, skills, city')
         .eq('auth_user_id', session.user.id)
         .single();
 
       const candidateSkills: string[] = (candidateData?.skills ?? []) as string[];
+      const candidateCity: string = (candidateData?.city ?? '') as string;
 
       // Get roles already applied to (exclude from swipe stack)
       const { data: appliedData } = candidateData
@@ -75,11 +79,9 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
 
       const appliedRoleIds = (appliedData ?? []).map((a: { role_id: string }) => a.role_id);
 
-      // Fetch roles — required_skills included for match % calculation only
-      // team_size, company name, private_job_context intentionally excluded
       let query = supabase
         .from('roles')
-        .select('id,title,category,work_preference,city,salary_min,salary_max,required_skills,week_one,experience_needed')
+        .select('id,title,category,work_preference,city,country,salary_min,salary_max,required_skills,week_one,experience_needed,visa_sponsorship_available,relocation_support_available')
         .eq('is_active', true)
         .limit(20);
 
@@ -95,7 +97,7 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
         return;
       }
 
-      // Compute match percentage from skills overlap — filter <40% (Requirement 31.5)
+      // Compute match percentage — filter out roles below 40% (Requirement 31.5)
       const rolesWithMatch = ((data ?? []) as RoleCard[]).map((role) => {
         const requiredLower = role.required_skills.map(s => s.toLowerCase());
         const candidateLower = candidateSkills.map(s => s.toLowerCase());
@@ -103,8 +105,8 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
         const match_pct = requiredLower.length > 0
           ? Math.round((overlap / requiredLower.length) * 100)
           : 0;
-        return { ...role, match_pct };
-      }).filter(role => role.match_pct >= 40); // invisible exclusion — no rejection notification
+        return { ...role, match_pct, candidateCity };
+      }).filter(role => role.match_pct >= 40);
 
       setRoles(rolesWithMatch);
     } catch {
@@ -262,11 +264,28 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
           {/* Role title */}
           <Text style={styles.roleTitle}>{role.title}</Text>
 
-          {/* Experience · Work preference · City */}
+          {/* Experience · Work preference · City, Country */}
           <View style={styles.tagRow}>
             <Text style={styles.tag}>{role.experience_needed} yrs</Text>
             <Text style={styles.tag}>{role.work_preference}</Text>
-            <Text style={styles.tag}>{role.city}</Text>
+            <Text style={styles.tag}>{role.city}, {role.country}</Text>
+          </View>
+
+          {/* Relocation required — Requirement 32.6 */}
+          {role.work_preference !== 'Remote' && role.candidateCity.toLowerCase() !== role.city.toLowerCase() && (
+            <View style={styles.relocationTag}>
+              <Text style={styles.relocationTagText}>📦 Relocation required</Text>
+            </View>
+          )}
+
+          {/* Visa & relocation info — Requirement 32.7 */}
+          <View style={styles.tagRow}>
+            {role.visa_sponsorship_available && (
+              <Text style={[styles.tag, styles.tagGreen]}>✓ Visa sponsorship</Text>
+            )}
+            {role.relocation_support_available && (
+              <Text style={[styles.tag, styles.tagGreen]}>✓ Relocation support</Text>
+            )}
           </View>
 
           {/* Salary range — always visible — Requirement 28.2 */}
@@ -326,6 +345,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#f3f4f6', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4,
     fontSize: 13, color: '#374151',
   },
+  tagGreen: { backgroundColor: '#dcfce7', color: '#16a34a' },
+  relocationTag: { backgroundColor: '#fef3c7', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4, marginBottom: 10, alignSelf: 'flex-start' },
+  relocationTagText: { fontSize: 12, color: '#92400e', fontWeight: '600' },
   salary: { fontSize: 17, fontWeight: '700', color: '#111827', marginBottom: 18 },
   weekOneLabel: { fontSize: 11, fontWeight: '600', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
   weekOne: { fontSize: 14, color: '#374151', lineHeight: 21 },

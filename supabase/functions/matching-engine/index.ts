@@ -138,7 +138,7 @@ async function fetchRole(
 ): Promise<RoleEligibilityData | null> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, work_preference, city, experience_needed, private_job_context, week_one")
+    .select("id, category, required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one")
     .eq("id", roleId)
     .eq("is_active", true)
     .single();
@@ -153,7 +153,7 @@ async function fetchActiveRoles(
 ): Promise<RoleEligibilityData[]> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, work_preference, city, experience_needed, private_job_context, week_one")
+    .select("id, category, required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one")
     .eq("is_active", true);
 
   if (error || !data) return [];
@@ -168,7 +168,7 @@ async function fetchCandidate(
   const { data, error } = await serviceClient
     .from("candidates")
     .select(
-      "id, role_category, skills, work_preference, city, years_experience, profile_complete, last_active_at, selectivity_score, cv_cooldown_until, extracted_projects, extracted_scale, extracted_experience_timeline"
+      "id, role_category, skills, work_preference, city, country, region, location_flexibility, requires_visa_sponsorship, years_experience, profile_complete, last_active_at, selectivity_score, cv_cooldown_until, extracted_projects, extracted_scale, extracted_experience_timeline"
     )
     .eq("id", candidateId)
     .eq("is_active", true)
@@ -194,7 +194,7 @@ async function fetchActiveCandidates(
   const { data, error } = await serviceClient
     .from("candidates")
     .select(
-      "id, role_category, skills, work_preference, city, years_experience, profile_complete, last_active_at, selectivity_score"
+      "id, role_category, skills, work_preference, city, country, region, location_flexibility, requires_visa_sponsorship, years_experience, profile_complete, last_active_at, selectivity_score"
     )
     .eq("is_active", true)
     // Exclude candidates in CV cooldown (Req 23.6)
@@ -559,6 +559,14 @@ async function processPair(
   // Category match score
   const categoryMatchScore = candidate.role_category.toLowerCase() === role.category.toLowerCase() ? 1.0 : 0.0;
 
+  // Relocation boost — Requirement 32.5
+  // +0.05 when candidate is open to relocation AND role offers relocation support
+  const relocationBoost =
+    (candidate.location_flexibility === "anywhere" || candidate.location_flexibility === "same_region" || candidate.location_flexibility === "same_country") &&
+    (role as RoleEligibilityData & { relocation_support_available?: boolean }).relocation_support_available === true
+      ? 0.05
+      : 0.0;
+
   // Build ranking inputs
   const rankingInputs: RankingInputs = {
     candidate_id: candidate.id,
@@ -573,6 +581,7 @@ async function processPair(
     cv_relevance_score: cvRelevanceScore,
     experience_match_score: experienceMatchScore,
     category_match_score: categoryMatchScore,
+    relocation_boost: relocationBoost,
   };
 
   let ranking: RankingResult | null = null;

@@ -29,14 +29,16 @@ export interface RolePostBody {
   experience_needed: string;
   work_preference: string;
   city: string;
+  country: string;
+  who_can_apply: string;
+  visa_sponsorship_available: boolean;
+  relocation_support_available: boolean;
   salary_min: number;
   salary_max: number;
   team_size: string;
   mcq_question_ids: string[];
   voice_question_id?: string;
-  /** Optional private context for matching — never exposed to candidates. Requirement 27. */
   private_job_context?: string;
-  /** Repost tracking — Requirement 31.11 */
   reposted_from?: string;
   repost_count?: number;
 }
@@ -200,6 +202,39 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
   // -------------------------------------------------------------------------
   if (!isNonEmptyString(body.city)) {
     return { valid: false, status: 400, error: "city must be a non-empty string." };
+  }
+
+  // -------------------------------------------------------------------------
+  // country — required — Requirement 32.3
+  // -------------------------------------------------------------------------
+  if (!isNonEmptyString(body.country)) {
+    return { valid: false, status: 400, error: "country must be a non-empty string." };
+  }
+
+  // -------------------------------------------------------------------------
+  // who_can_apply — required enum — Requirement 32.3
+  // -------------------------------------------------------------------------
+  const WHO_CAN_APPLY_VALUES = ["local_only", "same_country", "same_region", "anyone"] as const;
+  if (!WHO_CAN_APPLY_VALUES.includes(body.who_can_apply as typeof WHO_CAN_APPLY_VALUES[number])) {
+    return {
+      valid: false,
+      status: 400,
+      error: `who_can_apply must be one of: ${WHO_CAN_APPLY_VALUES.join(", ")}.`,
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // visa_sponsorship_available — required boolean — Requirement 32.3
+  // -------------------------------------------------------------------------
+  if (typeof body.visa_sponsorship_available !== "boolean") {
+    return { valid: false, status: 400, error: "visa_sponsorship_available must be a boolean." };
+  }
+
+  // -------------------------------------------------------------------------
+  // relocation_support_available — required boolean — Requirement 32.3
+  // -------------------------------------------------------------------------
+  if (typeof body.relocation_support_available !== "boolean") {
+    return { valid: false, status: 400, error: "relocation_support_available must be a boolean." };
   }
 
   // -------------------------------------------------------------------------

@@ -68,6 +68,8 @@ export interface RankingInputs {
   experience_match_score?: number;
   /** Category match score 0 or 1. */
   category_match_score?: number;
+  /** Relocation boost +0.05 when candidate open to relocation and role offers support. Req 32.5 */
+  relocation_boost?: number;
 }
 
 /**
@@ -225,7 +227,8 @@ export function computeRankScore(inputs: RankingInputs, now: Date = new Date()):
     skillsOverlapNormalized * RANKING_WEIGHTS.skills_overlap +
     experienceMatchScore * RANKING_WEIGHTS.experience_match +
     categoryMatchScore * RANKING_WEIGHTS.category_match +
-    cvRelevanceScore * RANKING_WEIGHTS.cv_relevance;
+    cvRelevanceScore * RANKING_WEIGHTS.cv_relevance +
+    (inputs.relocation_boost ?? 0); // Relocation boost — Requirement 32.5
 
   return {
     candidate_id: inputs.candidate_id,

@@ -34,6 +34,15 @@ export const WHAT_YOU_WANT_NEXT_VALUES = [
 
 export type WhatYouWantNext = (typeof WHAT_YOU_WANT_NEXT_VALUES)[number];
 
+export const LOCATION_FLEXIBILITY_VALUES = [
+  "city_only",
+  "same_country",
+  "same_region",
+  "anywhere",
+] as const;
+
+export type LocationFlexibility = (typeof LOCATION_FLEXIBILITY_VALUES)[number];
+
 export const WORK_PREFERENCE_VALUES = [
   "Remote",
   "Hybrid",

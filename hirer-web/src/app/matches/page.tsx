@@ -11,12 +11,14 @@ interface MatchRecord {
   matched_at: string;
   candidate_id: string;
   role_id: string;
-  // Joined fields
   candidate_first_name?: string;
-  relay_email?: string; // masked relay — never candidate's real email (Req 29.2)
+  relay_email?: string;
   skills?: string[];
   years_experience?: string;
   city?: string;
+  country?: string;
+  location_flexibility?: string;
+  requires_visa_sponsorship?: boolean;
   work_preference?: string;
   portfolio_url?: string;
   github_url?: string;
@@ -55,7 +57,7 @@ export default function MatchesPage() {
       // Enrich each match with candidate profile + relay address
       const enriched = await Promise.all((matchData ?? []).map(async (m) => {
         const [{ data: candidate }, { data: assessment }, { data: role }, { data: relay }] = await Promise.all([
-          supabase.from('candidates').select('first_name,skills,years_experience,city,work_preference,portfolio_url,github_url,linkedin_url').eq('id', m.candidate_id).single(),
+          supabase.from('candidates').select('first_name,skills,years_experience,city,country,location_flexibility,requires_visa_sponsorship,work_preference,portfolio_url,github_url,linkedin_url').eq('id', m.candidate_id).single(),
           supabase.from('assessments').select('mcq_score,voice_summary').eq('candidate_id', m.candidate_id).eq('role_id', m.role_id).single(),
           supabase.from('roles').select('title').eq('id', m.role_id).single(),
           supabase.from('match_relays').select('relay_address').eq('match_id', m.id).eq('is_active', true).maybeSingle(),
@@ -67,6 +69,9 @@ export default function MatchesPage() {
           skills: (candidate?.skills ?? []) as string[],
           years_experience: candidate?.years_experience ?? '',
           city: candidate?.city ?? '',
+          country: candidate?.country ?? '',
+          location_flexibility: candidate?.location_flexibility ?? '',
+          requires_visa_sponsorship: candidate?.requires_visa_sponsorship ?? false,
           work_preference: candidate?.work_preference ?? '',
           portfolio_url: candidate?.portfolio_url ?? null,
           github_url: candidate?.github_url ?? null,
@@ -160,9 +165,11 @@ export default function MatchesPage() {
 
               <div style={styles.metaGrid}>
                 <MetaItem label="Experience" value={`${m.years_experience} yrs`} />
-                <MetaItem label="City" value={m.city ?? ''} />
+                <MetaItem label="Location" value={m.city && m.country ? `${m.city}, ${m.country}` : (m.city ?? '')} />
                 <MetaItem label="Work pref" value={m.work_preference ?? ''} />
                 <MetaItem label="MCQ score" value={m.mcq_score != null ? `${m.mcq_score}%` : '—'} />
+                <MetaItem label="Visa required" value={m.requires_visa_sponsorship ? 'Yes' : 'No'} />
+                <MetaItem label="Open to relocation" value={m.location_flexibility === 'anywhere' || m.location_flexibility === 'same_region' || m.location_flexibility === 'same_country' ? 'Yes' : 'City only'} />
               </div>
 
               {m.skills && m.skills.length > 0 && (

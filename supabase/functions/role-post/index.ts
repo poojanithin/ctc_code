@@ -209,6 +209,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // -------------------------------------------------------------------------
   const expiresAt = computeExpiresAt();
 
+  // Auto-assign region from country — Requirement 32.8
+  const { data: regionData } = await serviceClient
+    .from("regions")
+    .select("region")
+    .eq("country", body.country.trim())
+    .single();
+  const roleRegion = regionData?.region ?? "Other";
+
   const rolePayload = {
     hirer_id: hirerId,
     title: body.title.trim(),
@@ -219,15 +227,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
     experience_needed: body.experience_needed,
     work_preference: body.work_preference,
     city: body.city.trim(),
+    country: body.country.trim(),
+    region: roleRegion,
+    who_can_apply: body.who_can_apply,
+    visa_sponsorship_available: body.visa_sponsorship_available,
+    relocation_support_available: body.relocation_support_available,
     salary_min: body.salary_min,
     salary_max: body.salary_max,
     team_size: body.team_size.trim(),
     expires_at: expiresAt,
-    // private_job_context stored only if provided — never exposed to candidates (Req 27.4)
     ...(body.private_job_context?.trim()
       ? { private_job_context: body.private_job_context.trim() }
       : {}),
-    // Repost tracking — Requirement 31.11
     ...(body.reposted_from
       ? { reposted_from: body.reposted_from, repost_count: (body.repost_count ?? 0) + 1 }
       : {}),

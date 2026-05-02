@@ -160,6 +160,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // -------------------------------------------------------------------------
   const profileComplete = isProfileComplete(body);
 
+  // Auto-assign region from country via regions lookup — Requirement 32.8
+  const { data: regionData } = await serviceClientForSkills
+    .from("regions")
+    .select("region")
+    .eq("country", body.country.trim())
+    .single();
+  const region = regionData?.region ?? "Other";
+
   const candidatePayload = {
     auth_user_id: authUserId,
     first_name: body.first_name.trim(),
@@ -169,11 +177,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
     what_you_want_next: body.what_you_want_next,
     work_preference: body.work_preference,
     city: body.city.trim(),
+    country: body.country.trim(),
+    region,
+    location_flexibility: body.location_flexibility,
+    requires_visa_sponsorship: body.requires_visa_sponsorship,
     category_fields: body.category_fields,
     profile_complete: profileComplete,
     last_active_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
-    // Optional URL fields — only include if provided and non-empty
     ...(body.portfolio_url ? { portfolio_url: body.portfolio_url } : {}),
     ...(body.github_url ? { github_url: body.github_url } : {}),
     ...(body.linkedin_url ? { linkedin_url: body.linkedin_url } : {}),

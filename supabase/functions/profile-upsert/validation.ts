@@ -6,6 +6,7 @@
 
 import {
   CATEGORY_FIELDS,
+  LOCATION_FLEXIBILITY_VALUES,
   PROHIBITED_FIELDS,
   ROLE_CATEGORIES,
   RoleCategory,
@@ -28,11 +29,13 @@ export interface ProfileUpsertBody {
   what_you_want_next: string;
   work_preference: string;
   city: string;
+  country: string;
+  location_flexibility: string;
+  requires_visa_sponsorship: boolean;
   category_fields: Record<string, unknown>;
   portfolio_url?: string;
   github_url?: string;
   linkedin_url?: string;
-  // Any additional keys are checked for prohibited fields
   [key: string]: unknown;
 }
 
@@ -120,6 +123,25 @@ export function validateProfileBody(raw: unknown): ValidationOutcome {
 
   if (!isNonEmptyString(body.city)) {
     return { valid: false, status: 400, error: "city must be a non-empty string." };
+  }
+
+  // country — required — Requirement 32.2
+  if (!isNonEmptyString(body.country)) {
+    return { valid: false, status: 400, error: "country must be a non-empty string." };
+  }
+
+  // location_flexibility — required enum — Requirement 32.2
+  if (!LOCATION_FLEXIBILITY_VALUES.includes(body.location_flexibility as typeof LOCATION_FLEXIBILITY_VALUES[number])) {
+    return {
+      valid: false,
+      status: 400,
+      error: `location_flexibility must be one of: ${LOCATION_FLEXIBILITY_VALUES.join(", ")}.`,
+    };
+  }
+
+  // requires_visa_sponsorship — required boolean — Requirement 32.2
+  if (typeof body.requires_visa_sponsorship !== "boolean") {
+    return { valid: false, status: 400, error: "requires_visa_sponsorship must be a boolean." };
   }
 
   // -------------------------------------------------------------------------
@@ -241,6 +263,8 @@ export function isProfileComplete(body: ProfileUpsertBody): boolean {
     body.skills.length >= 1 &&
     isNonEmptyString(body.what_you_want_next) &&
     isNonEmptyString(body.work_preference) &&
-    isNonEmptyString(body.city)
+    isNonEmptyString(body.city) &&
+    isNonEmptyString(body.country) &&
+    isNonEmptyString(body.location_flexibility)
   );
 }
