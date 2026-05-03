@@ -336,10 +336,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
           candidate_id: candidateId,
           role_id,
           candidate_yes: false,
-          // No status change needed for a no-swipe; keep default 'pending' or
-          // use a dedicated status. The schema default is 'pending' but a no-swipe
-          // is effectively a rejection — we record it without occupying a slot.
-          status: "pending",
+          // 'dismissed' status — does not occupy an application slot.
+          // Used to permanently exclude this role from the candidate's swipe stack.
+          status: "dismissed",
           expires_at: computeApplicationExpiresAt(),
         };
 

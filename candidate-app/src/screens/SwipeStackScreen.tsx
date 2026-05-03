@@ -2,6 +2,11 @@
  * SwipeStackScreen — Tinder-style role card swipe stack.
  * Requirements: 6.1–6.7, 6.9, 6.10, 28.1–28.3, 34.10
  *
+ * Three actions:
+ *   Apply (swipe right / ♥)       — creates application, triggers assessment
+ *   Not interested (swipe left / ✕) — records permanent dismissal, never shown again
+ *   Skip for now (swipe down / ↓)  — no DB record, card moves to end of local queue
+ *
  * Uses react-native-deck-swiper for proper Tinder-like physics.
  * Single face card only — no flip, no back face, no tap to reveal.
  */
@@ -14,7 +19,6 @@ import { supabase, edgeFunctionUrl } from '../lib/supabase';
 import AssessmentFlowScreen from './AssessmentFlowScreen';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.35;
 
 interface RoleCard {
   id: string;
@@ -33,19 +37,24 @@ interface RoleCard {
   match_pct: number;
 }
 
+type CardWithCity = RoleCard & { candidateCity: string };
+
 interface Props {
   onSlotLimitReached?: () => void;
 }
 
 export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.JSX.Element {
-  const [roles, setRoles] = useState<(RoleCard & { candidateCity: string })[]>([]);
+  const [roles, setRoles] = useState<CardWithCity[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [slotLimitMsg, setSlotLimitMsg] = useState<string | null>(null);
-  const [swiping, setSwiping] = useState(false);
   const [assessmentRole, setAssessmentRole] = useState<{ id: string; title: string } | null>(null);
   const [cardIndex, setCardIndex] = useState(0);
-  const swiperRef = useRef<Swiper<RoleCard & { candidateCity: string }> | null>(null);
+  const swiperRef = useRef<Swiper<CardWithCity> | null>(null);
+
+  // Track which role IDs have been permanently dismissed (not interested)
+  // so we can exclude them on re-fetch
+  const dismissedIds = useRef<Set<string>>(new Set());
 
   const fetchRoles = useCallback(async () => {
     setLoading(true);
@@ -54,7 +63,6 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { setError('Not authenticated.'); setLoading(false); return; }
 
-      // Get candidate ID, skills, and city for relocation check
       const { data: candidateData } = await supabase
         .from('candidates')
         .select('id, skills, city')
@@ -64,7 +72,7 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
       const candidateSkills: string[] = (candidateData?.skills ?? []) as string[];
       const candidateCity: string = (candidateData?.city ?? '') as string;
 
-      // Get roles already applied to (exclude from swipe stack)
+      // Exclude roles already applied to (any direction recorded in DB)
       const { data: appliedData } = candidateData
         ? await supabase
             .from('applications')
@@ -72,38 +80,37 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
             .eq('candidate_id', candidateData.id)
         : { data: [] };
 
-      const appliedRoleIds = (appliedData ?? []).map((a: { role_id: string }) => a.role_id);
+      const appliedRoleIds = new Set((appliedData ?? []).map((a: { role_id: string }) => a.role_id));
 
       let query = supabase
         .from('roles')
         .select('id,title,category,work_preference,city,country,salary_min,salary_max,required_skills,week_one,experience_needed,visa_sponsorship_available,relocation_support_available')
         .eq('is_active', true)
-        .limit(20);
-
-      if (appliedRoleIds.length > 0) {
-        query = query.not('id', 'in', `(${appliedRoleIds.join(',')})`);
-      }
+        .limit(30);
 
       const { data, error: dbErr } = await query;
       if (dbErr) {
-        console.error('roles fetch error:', dbErr.message);
         setError(`Failed to load roles: ${dbErr.message}`);
         setLoading(false);
         return;
       }
 
-      // Compute match percentage — filter out roles below 40% (Requirement 31.5)
-      const rolesWithMatch = ((data ?? []) as RoleCard[]).map((role) => {
-        const requiredLower = role.required_skills.map(s => s.toLowerCase());
-        const candidateLower = candidateSkills.map(s => s.toLowerCase());
-        const overlap = requiredLower.filter(s => candidateLower.includes(s)).length;
-        const match_pct = requiredLower.length > 0
-          ? Math.round((overlap / requiredLower.length) * 100)
-          : 0;
-        return { ...role, match_pct, candidateCity };
-      }).filter(role => role.match_pct >= 40);
+      const rolesWithMatch = ((data ?? []) as RoleCard[])
+        // Exclude already applied and locally dismissed
+        .filter(role => !appliedRoleIds.has(role.id) && !dismissedIds.current.has(role.id))
+        .map((role) => {
+          const requiredLower = role.required_skills.map(s => s.toLowerCase());
+          const candidateLower = candidateSkills.map(s => s.toLowerCase());
+          const overlap = requiredLower.filter(s => candidateLower.includes(s)).length;
+          const match_pct = requiredLower.length > 0
+            ? Math.round((overlap / requiredLower.length) * 100)
+            : 0;
+          return { ...role, match_pct, candidateCity };
+        })
+        .filter(role => role.match_pct >= 40);
 
       setRoles(rolesWithMatch);
+      setCardIndex(0);
     } catch {
       setError('Network error. Please try again.');
     } finally {
@@ -113,45 +120,100 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
 
   useEffect(() => { fetchRoles(); }, [fetchRoles]);
 
-  // Swipe right = yes — Requirement 6.3
+  // ---------------------------------------------------------------------------
+  // Apply — swipe right
+  // Records application, triggers assessment flow
+  // ---------------------------------------------------------------------------
   const onSwipedRight = useCallback(async (index: number) => {
     const role = roles[index];
     if (!role) return;
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (session) {
-        const res = await fetch(edgeFunctionUrl('swipe-candidate'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-          body: JSON.stringify({ role_id: role.id, direction: 'yes' }),
-        });
-        console.log('swipe-candidate response:', res.status);
-        if (res.status === 429) {
-          setSlotLimitMsg('Application limit reached. Withdraw an application to apply to new roles.');
-          onSlotLimitReached?.();
-          return;
-        }
+      if (!session) return;
+
+      const res = await fetch(edgeFunctionUrl('swipe-candidate'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ role_id: role.id, direction: 'yes' }),
+      });
+
+      if (res.status === 429) {
+        setSlotLimitMsg('You have reached your 10 application limit. Withdraw one to apply here.');
+        onSlotLimitReached?.();
+        return;
       }
     } catch (err) {
-      console.error('swipe-candidate error:', err);
+      console.error('swipe-candidate (apply) error:', err);
     }
+
     setAssessmentRole({ id: role.id, title: role.title });
   }, [roles, onSlotLimitReached]);
 
-  // Swipe left = no — silent removal, no rejection language — Requirement 34.10
-  const onSwipedLeft = useCallback((_index: number) => {
-    // Silent removal — no language of rejection
-  }, []);
+  // ---------------------------------------------------------------------------
+  // Not interested — swipe left
+  // Records permanent dismissal in DB. Role never appears again.
+  // No rejection language shown to candidate — Requirement 34.10
+  // ---------------------------------------------------------------------------
+  const onSwipedLeft = useCallback(async (index: number) => {
+    const role = roles[index];
+    if (!role) return;
 
-  // All cards swiped
+    // Track locally so it's excluded on next fetch
+    dismissedIds.current.add(role.id);
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      await fetch(edgeFunctionUrl('swipe-candidate'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ role_id: role.id, direction: 'no' }),
+      });
+    } catch (err) {
+      console.error('swipe-candidate (not interested) error:', err);
+    }
+  }, [roles]);
+
+  // ---------------------------------------------------------------------------
+  // Skip for now — swipe down
+  // No DB record. Card moves to the end of the local queue.
+  // ---------------------------------------------------------------------------
+  const onSwipedBottom = useCallback((index: number) => {
+    const role = roles[index];
+    if (!role) return;
+
+    // Move this card to the end of the roles array so it comes back
+    setRoles(prev => {
+      const next = [...prev];
+      const [skipped] = next.splice(index, 1);
+      next.push(skipped);
+      return next;
+    });
+    // Keep cardIndex pointing at the same position (next card slides in)
+    // The swiper has already advanced its internal index — we just need to
+    // keep our array in sync. Since we moved the card to the end, the
+    // current index now points to what was the next card.
+  }, [roles]);
+
+  // All cards swiped — show empty state
   const onSwipedAll = useCallback(() => {
     setCardIndex(roles.length);
   }, [roles.length]);
 
+  // ---------------------------------------------------------------------------
+  // Render
+  // ---------------------------------------------------------------------------
+
   if (loading) {
-    return <View style={styles.center}><ActivityIndicator size="large" color="#111827" accessibilityLabel="Loading roles" /></View>;
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator size="large" color="#111827" accessibilityLabel="Loading roles" />
+      </View>
+    );
   }
+
   if (error) {
     return (
       <View style={styles.center}>
@@ -178,19 +240,18 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
         <Text style={styles.emptyText}>You have seen everything available right now.</Text>
         <Text style={styles.emptySubtext}>New roles are coming. We will let you know.</Text>
         <TouchableOpacity
-          style={styles.updateProfileBtn}
-          onPress={() => {}}
+          style={styles.refreshBtn}
+          onPress={fetchRoles}
           accessibilityRole="button"
-          accessibilityLabel="Update my profile"
+          accessibilityLabel="Refresh roles"
         >
-          <Text style={styles.updateProfileBtnText}>Update my profile</Text>
+          <Text style={styles.refreshBtnText}>Refresh</Text>
         </TouchableOpacity>
       </View>
     );
   }
 
-  // Render a single card
-  const renderCard = (role: RoleCard & { candidateCity: string }) => {
+  const renderCard = (role: CardWithCity) => {
     if (!role) return <View />;
 
     const matchLabel = role.match_pct >= 70 ? '⚡ Strong Match'
@@ -223,6 +284,13 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
         <Text style={styles.salary}>£{role.salary_min.toLocaleString()} – £{role.salary_max.toLocaleString()}</Text>
         <Text style={styles.weekOneLabel}>Week one</Text>
         <Text style={styles.weekOne} numberOfLines={4}>{role.week_one}</Text>
+
+        {/* Swipe hint */}
+        <View style={styles.hintRow}>
+          <Text style={styles.hint}>← Not interested</Text>
+          <Text style={styles.hint}>↓ Later</Text>
+          <Text style={styles.hint}>Apply →</Text>
+        </View>
       </View>
     );
   };
@@ -247,6 +315,7 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
         renderCard={renderCard}
         onSwipedRight={onSwipedRight}
         onSwipedLeft={onSwipedLeft}
+        onSwipedBottom={onSwipedBottom}
         onSwipedAll={onSwipedAll}
         stackSize={3}
         stackSeparation={12}
@@ -254,12 +323,25 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
         animateOverlayLabelsOpacity
         overlayLabels={{
           left: {
-            title: 'SKIP',
-            style: { label: { color: '#dc2626', fontSize: 24, fontWeight: '800', borderWidth: 3, borderColor: '#dc2626', borderRadius: 8, padding: 8 }, wrapper: { flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'flex-start', marginTop: 30, marginLeft: -30 } },
+            title: 'NOT INTERESTED',
+            style: {
+              label: { color: '#dc2626', fontSize: 18, fontWeight: '800', borderWidth: 3, borderColor: '#dc2626', borderRadius: 8, padding: 8 },
+              wrapper: { flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'flex-start', marginTop: 30, marginLeft: -30 },
+            },
           },
           right: {
-            title: 'YES',
-            style: { label: { color: '#16a34a', fontSize: 24, fontWeight: '800', borderWidth: 3, borderColor: '#16a34a', borderRadius: 8, padding: 8 }, wrapper: { flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'flex-start', marginTop: 30, marginLeft: 30 } },
+            title: 'APPLY',
+            style: {
+              label: { color: '#16a34a', fontSize: 18, fontWeight: '800', borderWidth: 3, borderColor: '#16a34a', borderRadius: 8, padding: 8 },
+              wrapper: { flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'flex-start', marginTop: 30, marginLeft: 30 },
+            },
+          },
+          bottom: {
+            title: 'LATER',
+            style: {
+              label: { color: '#6b7280', fontSize: 18, fontWeight: '800', borderWidth: 3, borderColor: '#6b7280', borderRadius: 8, padding: 8 },
+              wrapper: { flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', marginBottom: 30 },
+            },
           },
         }}
         backgroundColor="transparent"
@@ -268,18 +350,34 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
         cardVerticalMargin={0}
         cardHorizontalMargin={16}
         useViewOverflow={false}
+        swipeBackCard={false}
       />
 
-      {/* Action buttons */}
+      {/* Three action buttons */}
       <View style={styles.actionRow}>
+        {/* Not interested */}
         <TouchableOpacity
           style={[styles.actionBtn, styles.noBtn]}
           onPress={() => swiperRef.current?.swipeLeft()}
           accessibilityRole="button"
-          accessibilityLabel="Skip this role"
+          accessibilityLabel="Not interested in this role"
         >
           <Text style={styles.noBtnText}>✕</Text>
+          <Text style={styles.btnLabel}>No</Text>
         </TouchableOpacity>
+
+        {/* Skip for now */}
+        <TouchableOpacity
+          style={[styles.actionBtn, styles.skipBtn]}
+          onPress={() => swiperRef.current?.swipeBottom()}
+          accessibilityRole="button"
+          accessibilityLabel="Skip this role for now"
+        >
+          <Text style={styles.skipBtnText}>↓</Text>
+          <Text style={styles.btnLabel}>Later</Text>
+        </TouchableOpacity>
+
+        {/* Apply */}
         <TouchableOpacity
           style={[styles.actionBtn, styles.yesBtn]}
           onPress={() => swiperRef.current?.swipeRight()}
@@ -287,6 +385,7 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
           accessibilityLabel="Apply to this role"
         >
           <Text style={styles.yesBtnText}>♥</Text>
+          <Text style={styles.btnLabel}>Apply</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -306,7 +405,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.12,
     shadowRadius: 12,
     elevation: 6,
-    height: SCREEN_WIDTH * 1.3,
+    height: SCREEN_WIDTH * 1.35,
   },
   cardInner: { flex: 1, padding: 24 },
   matchBadge: { alignSelf: 'flex-start', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5, marginBottom: 12 },
@@ -321,19 +420,32 @@ const styles = StyleSheet.create({
   salary: { fontSize: 17, fontWeight: '700', color: '#111827', marginBottom: 18 },
   weekOneLabel: { fontSize: 11, fontWeight: '600', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
   weekOne: { fontSize: 14, color: '#374151', lineHeight: 21 },
-  actionRow: { flexDirection: 'row', gap: 32, justifyContent: 'center', paddingBottom: 24 },
-  actionBtn: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4, elevation: 3 },
+  hintRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 'auto', paddingTop: 12 },
+  hint: { fontSize: 11, color: '#d1d5db' },
+  // Action buttons
+  actionRow: { flexDirection: 'row', gap: 20, justifyContent: 'center', paddingBottom: 24, paddingHorizontal: 16 },
+  actionBtn: {
+    width: 68, height: 68, borderRadius: 34,
+    alignItems: 'center', justifyContent: 'center',
+    shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1, shadowRadius: 4, elevation: 3,
+  },
   noBtn: { backgroundColor: '#fff', borderWidth: 2, borderColor: '#fecaca' },
+  skipBtn: { backgroundColor: '#fff', borderWidth: 2, borderColor: '#e5e7eb' },
   yesBtn: { backgroundColor: '#fff', borderWidth: 2, borderColor: '#bbf7d0' },
-  noBtnText: { fontSize: 24, color: '#dc2626' },
-  yesBtnText: { fontSize: 24, color: '#16a34a' },
+  noBtnText: { fontSize: 22, color: '#dc2626' },
+  skipBtnText: { fontSize: 22, color: '#6b7280' },
+  yesBtnText: { fontSize: 22, color: '#16a34a' },
+  btnLabel: { fontSize: 10, color: '#9ca3af', marginTop: 1 },
+  // Banners
   slotBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#fef3c7', borderRadius: 8, paddingHorizontal: 14, paddingVertical: 10, marginHorizontal: 16, marginBottom: 8 },
   slotBannerText: { flex: 1, fontSize: 13, color: '#92400e', lineHeight: 18 },
   slotBannerDismiss: { fontSize: 16, color: '#92400e', marginLeft: 8 },
+  // Empty state
   emptyText: { fontSize: 18, fontWeight: '600', color: '#111827', marginBottom: 8, textAlign: 'center' },
   emptySubtext: { fontSize: 14, color: '#6b7280', textAlign: 'center', marginBottom: 24 },
-  updateProfileBtn: { backgroundColor: '#111827', borderRadius: 8, paddingVertical: 12, paddingHorizontal: 24 },
-  updateProfileBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+  refreshBtn: { backgroundColor: '#111827', borderRadius: 8, paddingVertical: 12, paddingHorizontal: 24 },
+  refreshBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
   errorText: { fontSize: 15, color: '#dc2626', textAlign: 'center', marginBottom: 16 },
   retryBtn: { backgroundColor: '#111827', borderRadius: 8, paddingVertical: 12, paddingHorizontal: 24 },
   retryBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
