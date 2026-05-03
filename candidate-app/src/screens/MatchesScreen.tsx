@@ -120,7 +120,7 @@ export default function MatchesScreen(): React.JSX.Element {
           renderItem={({ item }) => (
             <View style={styles.card}>
               <View style={styles.matchBadge}>
-                <Text style={styles.matchBadgeText}>✓ Matched</Text>
+                <Text style={styles.matchBadgeText}>You both said yes.</Text>
               </View>
 
               {/* Company name — revealed on match — Requirement 14.2 */}
@@ -152,8 +152,8 @@ export default function MatchesScreen(): React.JSX.Element {
                 </View>
               ) : null}
 
-              {/* Message — hirer initiates contact, no email shown — Requirement 28.5, 28.6 */}
-              <Text style={styles.message}>The company will reach out to you directly.</Text>
+              {/* Message — mutual choice framing — Requirement 34.11 */}
+              <Text style={styles.message}>That means something. Reach out when you are ready. No pressure.</Text>
 
               <Text style={styles.matchedAt}>
                 {new Date(item.matched_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}

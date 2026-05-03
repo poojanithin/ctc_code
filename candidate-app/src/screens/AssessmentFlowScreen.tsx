@@ -1,21 +1,23 @@
 /**
- * AssessmentFlowScreen — orchestrates MCQ → Voice assessment sequence.
+ * AssessmentFlowScreen — orchestrates Calm → MCQ → Voice → Send-off sequence.
  *
  * Flow:
- *   1. MCQ assessment (timed, 90s per question)
- *   2. Voice assessment (60s recording)
- *   3. Trigger matching engine
- *   4. Call onComplete
+ *   1. Calm moment (breathing + grounding + disclaimer) — Requirement 34.3, 34.4, 34.5
+ *   2. MCQ assessment
+ *   3. Voice assessment
+ *   4. Send-off screen — Requirement 34.9
+ *   5. Call onComplete
  *
- * Requirements: 3.1–3.8, 4.1–4.3, 5.1
+ * Requirements: 3.1–3.8, 4.1–4.3, 5.1, 34
  */
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { supabase, edgeFunctionUrl } from '../lib/supabase';
 import MCQAssessmentScreen from './MCQAssessmentScreen';
 import VoiceAssessmentScreen from './VoiceAssessmentScreen';
+import CalmMomentScreen from './CalmMomentScreen';
 
-type Stage = 'loading' | 'mcq' | 'voice' | 'done' | 'error';
+type Stage = 'loading' | 'calm' | 'mcq' | 'voice' | 'sendoff' | 'error';
 
 interface Props {
   roleId: string;
@@ -85,8 +87,8 @@ export default function AssessmentFlowScreen({ roleId, onComplete }: Props): Rea
       } catch (err) {
         console.warn('[AssessmentFlow] Setup fetch failed (using defaults):', err);
       }
-      console.log('[AssessmentFlow] Advancing to MCQ stage');
-      setStage('mcq');
+      console.log('[AssessmentFlow] Advancing to calm moment stage');
+      setStage('calm');
     })();
   }, [roleId]);
 
@@ -97,8 +99,8 @@ export default function AssessmentFlowScreen({ roleId, onComplete }: Props): Rea
   }, [assessmentId]);
 
   const handleVoiceComplete = useCallback(async () => {
-    console.log('[AssessmentFlow] Voice complete — advancing to done stage');
-    setStage('done');
+    console.log('[AssessmentFlow] Voice complete — advancing to send-off stage');
+    setStage('sendoff');
 
     // Trigger matching engine after both assessments complete
     try {
@@ -147,6 +149,13 @@ export default function AssessmentFlowScreen({ roleId, onComplete }: Props): Rea
     );
   }
 
+  // Calm moment — breathing + grounding + disclaimer — Requirement 34.3, 34.4, 34.5
+  if (stage === 'calm') {
+    return (
+      <CalmMomentScreen onComplete={() => setStage('mcq')} />
+    );
+  }
+
   if (stage === 'mcq') {
     return (
       <MCQAssessmentScreen
@@ -162,7 +171,7 @@ export default function AssessmentFlowScreen({ roleId, onComplete }: Props): Rea
         {/* Transition banner */}
         <View style={styles.progressBar}>
           <View style={[styles.progressStep, styles.progressStepDone]}>
-            <Text style={styles.progressStepText}>✓ MCQ</Text>
+            <Text style={styles.progressStepText}>✓ Quick check</Text>
           </View>
           <View style={styles.progressDivider} />
           <View style={[styles.progressStep, styles.progressStepActive]}>
@@ -179,14 +188,36 @@ export default function AssessmentFlowScreen({ roleId, onComplete }: Props): Rea
     );
   }
 
-  // done
+  // Send-off screen — Requirement 34.9
+  if (stage === 'sendoff') {
+    return (
+      <View style={styles.sendoffContainer}>
+        <Text style={styles.sendoffIcon}>✓</Text>
+        <Text style={styles.sendoffTitle}>Done. That took courage.</Text>
+        <Text style={styles.sendoffBody}>
+          Whatever happens next, you just showed up as yourself. That is the only thing that ever actually works.
+        </Text>
+        <Text style={styles.sendoffBody}>
+          Now let the matches come to you.
+        </Text>
+        <TouchableOpacity
+          style={styles.sendoffBtn}
+          onPress={() => onComplete?.()}
+          accessibilityRole="button"
+          accessibilityLabel="Back to roles"
+        >
+          <Text style={styles.sendoffBtnText}>Back to roles</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  // Fallback done state
   return (
     <View style={styles.center}>
       <Text style={styles.doneIcon}>✓</Text>
-      <Text style={styles.doneTitle}>Assessment complete!</Text>
-      <Text style={styles.doneSubtext}>
-        Your profile is being matched to this role. You'll be notified if the hirer is interested.
-      </Text>
+      <Text style={styles.doneTitle}>Done. That took courage.</Text>
+      <Text style={styles.doneSubtext}>Now let the matches come to you.</Text>
     </View>
   );
 }
@@ -213,4 +244,17 @@ const styles = StyleSheet.create({
   doneIcon: { fontSize: 56, color: '#16a34a', marginBottom: 16 },
   doneTitle: { fontSize: 22, fontWeight: '700', color: '#111827', marginBottom: 12 },
   doneSubtext: { fontSize: 15, color: '#6b7280', textAlign: 'center', lineHeight: 22 },
+  // Send-off screen
+  sendoffContainer: {
+    flex: 1, backgroundColor: '#111827', paddingHorizontal: 32, paddingVertical: 64,
+    justifyContent: 'center', alignItems: 'center',
+  },
+  sendoffIcon: { fontSize: 56, color: '#16a34a', marginBottom: 24 },
+  sendoffTitle: { fontSize: 26, fontWeight: '700', color: '#fff', textAlign: 'center', marginBottom: 20 },
+  sendoffBody: { fontSize: 17, color: '#d1d5db', textAlign: 'center', lineHeight: 26, marginBottom: 16 },
+  sendoffBtn: {
+    marginTop: 32, backgroundColor: '#fff', borderRadius: 10,
+    paddingVertical: 16, paddingHorizontal: 40,
+  },
+  sendoffBtnText: { fontSize: 16, fontWeight: '700', color: '#111827' },
 });

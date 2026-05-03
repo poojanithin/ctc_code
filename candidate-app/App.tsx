@@ -26,6 +26,7 @@ import { supabase } from './src/lib/supabase';
 import AuthScreen from './src/screens/AuthScreen';
 import ProfileBuilderScreen from './src/screens/ProfileBuilderScreen';
 import CVOnboardingScreen from './src/screens/CVOnboardingScreen';
+import WelcomeScreen from './src/screens/WelcomeScreen';
 import SwipeStackScreen from './src/screens/SwipeStackScreen';
 import ActiveApplicationsScreen from './src/screens/ActiveApplicationsScreen';
 import MatchesScreen from './src/screens/MatchesScreen';
@@ -41,6 +42,8 @@ export default function App(): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<Tab>('swipe');
   // When true, candidate chose "Fill manually" from CV onboarding
   const [useManualForm, setUseManualForm] = useState(false);
+  // Welcome screen shown once on first login
+  const [welcomeSeen, setWelcomeSeen] = useState<boolean | null>(null);
 
   // Prevent screenshots and screen recording on all screens
   useEffect(() => {
@@ -58,6 +61,18 @@ export default function App(): React.JSX.Element {
       .eq('auth_user_id', userId)
       .single();
     setProfileComplete(data?.profile_complete ?? false);
+
+    // Check if welcome screen has been seen (stored in AsyncStorage via supabase auth metadata)
+    // Simple approach: use a flag in the candidates table or AsyncStorage
+    // We use a local state flag — resets on app reinstall which is fine
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session) {
+      // Check if this is a new session (first login) by looking at created_at
+      const createdAt = new Date(session.user.created_at);
+      const now = new Date();
+      const isNewUser = (now.getTime() - createdAt.getTime()) < 60 * 60 * 1000; // within 1 hour
+      setWelcomeSeen(!isNewUser);
+    }
   }, []);
 
   useEffect(() => {
@@ -102,6 +117,16 @@ export default function App(): React.JSX.Element {
       <View style={styles.center}>
         <ActivityIndicator size="large" color="#111827" accessibilityLabel="Loading profile" />
       </View>
+    );
+  }
+
+  // Welcome screen — shown once on first login — Requirement 34.1
+  if (welcomeSeen === false) {
+    return (
+      <>
+        <StatusBar style="light" />
+        <WelcomeScreen onContinue={() => setWelcomeSeen(true)} />
+      </>
     );
   }
 

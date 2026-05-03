@@ -130,14 +130,16 @@ function DropdownField({
 }
 
 function TagSelect({
-  label, selected, options, onToggle, max, error, required,
+  label, selected, options, onToggle, max, error, required, helperNote,
 }: {
   label: string; selected: string[]; options: string[];
   onToggle: (v: string) => void; max: number; error?: string; required?: boolean;
+  helperNote?: string;
 }) {
   return (
     <View style={styles.fieldGroup}>
       <Text style={styles.label}>{label}{required ? ' *' : ''} <Text style={styles.labelHint}>(max {max})</Text></Text>
+      {helperNote ? <Text style={styles.labelHint}>{helperNote}</Text> : null}
       <View style={styles.tagGrid}>
         {options.map((opt) => {
           const active = selected.includes(opt);
@@ -430,8 +432,8 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
   return (
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        <Text style={styles.heading} accessibilityRole="header">Build your profile</Text>
-        <Text style={styles.subheading}>Structured fields only — no photos, no CV.</Text>
+        <Text style={styles.heading} accessibilityRole="header">Tell us who you actually are.</Text>
+        <Text style={styles.subheading}>Not who you think they want to see.</Text>
 
         {/* Sign out link for users who landed here by mistake */}
         <TouchableOpacity
@@ -524,6 +526,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           label="Top skills" selected={form.skills}
           options={allSkills} onToggle={(v) => toggleTag('skills', v, 5)}
           max={5} error={errors.skills} required
+          helperNote="Pick what you are genuinely good at. Not what sounds impressive."
         />
 
         <TagSelect

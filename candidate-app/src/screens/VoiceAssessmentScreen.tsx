@@ -178,17 +178,29 @@ export default function VoiceAssessmentScreen({ roleId, assessmentId, question, 
 
       {state === 'idle' && (
         <>
-          <Text style={styles.instructions}>
-            Record a voice note answering the question above. Max 60 seconds.
+          <Text style={styles.voiceFraming}>
+            One question. Speak naturally. No scripts, no perfect answers.
           </Text>
+          <Text style={styles.voiceFraming}>
+            If you freeze, take a breath and start again. You have 60 seconds and you only need to be yourself.
+          </Text>
+          <Text style={styles.voiceFramingEmphasis}>
+            The best answer you can give is an honest one.
+          </Text>
+
+          {/* "I don't know" helper — Requirement 34.8 */}
+          <Text style={styles.dontKnowHelper}>
+            Do not know the answer? That is fine. Tell us how you would approach finding out.
+          </Text>
+
+          {/* Timer starts only when candidate taps "I'm ready" — Requirement 34.7 */}
           <TouchableOpacity
-            style={styles.recordButton}
+            style={styles.readyButton}
             onPress={startRecording}
             accessibilityRole="button"
-            accessibilityLabel="Start recording"
+            accessibilityLabel="I'm ready"
           >
-            <View style={styles.recordDot} />
-            <Text style={styles.recordButtonText}>Start recording</Text>
+            <Text style={styles.readyButtonText}>I'm ready</Text>
           </TouchableOpacity>
         </>
       )}
@@ -336,6 +348,14 @@ const styles = StyleSheet.create({
   questionLabel: { fontSize: 12, fontWeight: '600', color: '#6b7280', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8 },
   questionText: { fontSize: 17, color: '#111827', lineHeight: 24, fontWeight: '500' },
   instructions: { fontSize: 14, color: '#6b7280', marginBottom: 32, lineHeight: 20 },
+  voiceFraming: { fontSize: 15, color: '#374151', lineHeight: 22, marginBottom: 12 },
+  voiceFramingEmphasis: { fontSize: 15, fontWeight: '600', color: '#111827', marginBottom: 20 },
+  dontKnowHelper: { fontSize: 13, color: '#6b7280', lineHeight: 18, marginBottom: 28, fontStyle: 'italic' },
+  readyButton: {
+    backgroundColor: '#111827', borderRadius: 50, paddingVertical: 18, paddingHorizontal: 40,
+    alignItems: 'center',
+  },
+  readyButtonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
   recordButton: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     backgroundColor: '#111827', borderRadius: 50, paddingVertical: 18, paddingHorizontal: 32,

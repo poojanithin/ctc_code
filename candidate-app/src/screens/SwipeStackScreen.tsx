@@ -203,8 +203,8 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
   if (roles.length === 0) {
     return (
       <View style={styles.center}>
-        <Text style={styles.emptyText}>No roles matching your profile right now.</Text>
-        <Text style={styles.emptySubtext}>We will notify you when something fits.</Text>
+        <Text style={styles.emptyText}>You have seen everything available right now.</Text>
+        <Text style={styles.emptySubtext}>New roles are coming. We will let you know.</Text>
         <TouchableOpacity
           style={styles.updateProfileBtn}
           onPress={() => {/* navigate to settings/profile — handled by parent tab */}}
@@ -228,6 +228,9 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
 
   return (
     <View style={styles.container}>
+      {/* "You are choosing too" — Requirement 34.10 */}
+      <Text style={styles.choosingLine}>You are choosing too.</Text>
+
       {slotLimitMsg ? (
         <View style={styles.slotBanner} accessibilityRole="alert">
           <Text style={styles.slotBannerText}>{slotLimitMsg}</Text>
@@ -322,6 +325,7 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f9fafb', alignItems: 'center', paddingTop: 24 },
+  choosingLine: { fontSize: 12, color: '#9ca3af', letterSpacing: 0.5, marginBottom: 8, textAlign: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   card: {
     width: SCREEN_WIDTH - 32, height: 500, borderRadius: 16,
