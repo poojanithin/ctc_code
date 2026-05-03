@@ -21,6 +21,7 @@ interface ReviewCandidate {
   profile_completeness: number | null;
   extracted_projects: Array<{ description: string; scale: string | null }>;
   extracted_scale: string | null;
+  integrity_score: string | null; // Requirement 33.13
 }
 
 /**
@@ -103,7 +104,7 @@ export default function CandidateReviewPage({ params }: Props) {
       const enriched = await Promise.all((queueData ?? []).map(async (entry) => {
         const [{ data: candidate }, { data: assessment }, { data: application }] = await Promise.all([
           supabase.from('candidates').select('skills,years_experience,city,work_preference,extracted_projects,extracted_scale').eq('id', entry.candidate_id).single(),
-          supabase.from('assessments').select('voice_summary').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
+          supabase.from('assessments').select('voice_summary,integrity_score').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
           supabase.from('applications').select('id').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
         ]);
         return {
@@ -121,6 +122,7 @@ export default function CandidateReviewPage({ params }: Props) {
           profile_completeness: entry.profile_completeness,
           extracted_projects: (candidate?.extracted_projects ?? []) as Array<{ description: string; scale: string | null }>,
           extracted_scale: candidate?.extracted_scale ?? null,
+          integrity_score: (assessment as { integrity_score?: string | null } | null)?.integrity_score ?? null,
         } as ReviewCandidate;
       }));
 
@@ -275,6 +277,33 @@ export default function CandidateReviewPage({ params }: Props) {
                     {p.scale && <span style={styles.projectScale}>{p.scale}</span>}
                   </div>
                 ))}
+              </div>
+            )}
+
+            {/* Integrity score — Requirement 33.13 */}
+            {candidate.integrity_score && (
+              <div style={styles.section}>
+                <p style={styles.sectionLabel}>Assessment integrity</p>
+                <span style={{
+                  display: 'inline-block',
+                  borderRadius: '20px',
+                  padding: '4px 12px',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  backgroundColor: candidate.integrity_score === 'high_integrity' ? '#dcfce7'
+                    : candidate.integrity_score === 'medium_integrity' ? '#fef3c7'
+                    : '#fef2f2',
+                  color: candidate.integrity_score === 'high_integrity' ? '#16a34a'
+                    : candidate.integrity_score === 'medium_integrity' ? '#92400e'
+                    : '#dc2626',
+                }}>
+                  {candidate.integrity_score === 'high_integrity' ? '✓ High Integrity'
+                    : candidate.integrity_score === 'medium_integrity' ? '~ Medium Integrity'
+                    : '⚠ Review Recommended'}
+                </span>
+                <p style={{ fontSize: '11px', color: '#9ca3af', margin: '6px 0 0' }}>
+                  Integrity is informational only. Never auto-disqualifies. The hirer decides.
+                </p>
               </div>
             )}
           </div>

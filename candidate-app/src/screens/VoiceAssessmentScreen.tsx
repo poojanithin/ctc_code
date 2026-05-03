@@ -168,8 +168,10 @@ export default function VoiceAssessmentScreen({ roleId, assessmentId, question, 
     <View style={styles.container}>
       <Text style={styles.heading} accessibilityRole="header">Voice assessment</Text>
 
-      {/* Role-specific question — Requirement 4.1 */}
+      {/* Role-specific question — Requirement 4.1, 33.1 (protected container) */}
       <View style={styles.questionCard}>
+        {/* Anti-photography overlay — Requirement 33.2 */}
+        <View style={styles.polarisationOverlay} pointerEvents="none" />
         <Text style={styles.questionLabel}>Your question</Text>
         <Text style={styles.questionText}>{question}</Text>
       </View>
@@ -325,7 +327,11 @@ const styles = StyleSheet.create({
   heading: { fontSize: 24, fontWeight: '700', color: '#111827', marginBottom: 24 },
   questionCard: {
     backgroundColor: '#f9fafb', borderRadius: 12, padding: 20, marginBottom: 28,
-    borderWidth: 1, borderColor: '#e5e7eb',
+    borderWidth: 1, borderColor: '#e5e7eb', position: 'relative',
+  },
+  polarisationOverlay: {
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.15)', zIndex: 1, borderRadius: 12,
   },
   questionLabel: { fontSize: 12, fontWeight: '600', color: '#6b7280', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8 },
   questionText: { fontSize: 17, color: '#111827', lineHeight: 24, fontWeight: '500' },

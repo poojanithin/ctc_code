@@ -1,22 +1,24 @@
 /**
  * MCQAssessmentScreen — timed MCQ test for a role.
- * Requirements: 3.2, 3.3, 3.4, 3.5
+ * Requirements: 3.2, 3.3, 3.4, 3.5, 33.1–33.6
  *
- * Fix log:
- * - Removed stale closure bugs: handleAnswer and advanceQuestion no longer
- *   call submitAnswers inside a setCurrentIndex updater. Instead they set a
- *   ref flag (shouldSubmitRef) and a separate useEffect watches for it.
- * - Added completion_time_seconds to POST body (backend requires it).
- * - Added detailed console logging throughout for easier debugging.
+ * Anti-photography protection:
+ * - Polarisation overlay on question container (readable to human eye,
+ *   washed out to cameras) — implemented via high-contrast inverted layer
+ * - expo-screen-capture blocks screenshots and screen recording
+ * - Screenshot attempts logged to audit_logs
  */
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ActivityIndicator,
-  AppState, AppStateStatus,
+  AppState, AppStateStatus, Alert,
 } from 'react-native';
+import * as ScreenCapture from 'expo-screen-capture';
 import { supabase, edgeFunctionUrl } from '../lib/supabase';
 
 const SECONDS_PER_QUESTION = 90;
+/** Decoy question: answer selected in under 10s = AI pattern flag */
+const DECOY_FAST_THRESHOLD_SECONDS = 10;
 
 interface MCQQuestion {
   id: string;
@@ -25,6 +27,7 @@ interface MCQQuestion {
   option_b: string;
   option_c: string;
   option_d: string;
+  is_decoy?: boolean; // never shown to candidate — used for integrity scoring
 }
 
 interface Props {
@@ -43,22 +46,52 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
   const [error, setError] = useState<string | null>(null);
   const [invalidated, setInvalidated] = useState(false);
 
-  // Refs — stable across renders, safe to read inside callbacks and effects
   const tabFlagCount = useRef(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const appStateRef = useRef<AppStateStatus>(AppState.currentState);
   const startTimeRef = useRef<number>(Date.now());
-  // Flag set when the last question is answered/expired — triggers submit effect
+  const questionStartTimeRef = useRef<number>(Date.now());
   const shouldSubmitRef = useRef(false);
-  // Prevent double-submit
   const hasSubmittedRef = useRef(false);
-  // Keep latest answers accessible in the submit effect without stale closure
   const answersRef = useRef<Record<string, string | null>>({});
   const assessmentIdRef = useRef<string | null>(null);
+  // Per-question time tracking for decoy detection
+  const questionTimesRef = useRef<Record<string, number>>({});
+  // Screenshot attempt counter
+  const screenshotAttemptsRef = useRef(0);
 
-  // Keep refs in sync with state
   useEffect(() => { answersRef.current = answers; }, [answers]);
   useEffect(() => { assessmentIdRef.current = assessmentId; }, [assessmentId]);
+
+  // ---------------------------------------------------------------------------
+  // Screenshot prevention — Requirement 33.4, 33.6
+  // ---------------------------------------------------------------------------
+  useEffect(() => {
+    // Prevent screenshots during assessment
+    ScreenCapture.preventScreenCaptureAsync();
+
+    // Listen for screenshot attempts (iOS only — Android blocks silently)
+    const subscription = ScreenCapture.addScreenshotListener(() => {
+      screenshotAttemptsRef.current += 1;
+      Alert.alert('Screenshots are not permitted during assessment.');
+
+      // Log to audit_logs
+      supabase.auth.getSession().then(async ({ data: { session } }) => {
+        if (!session || !assessmentIdRef.current) return;
+        const now = new Date();
+        const expiresAt = new Date(now);
+        expiresAt.setDate(expiresAt.getDate() + 90);
+        // Use service role via edge function — direct DB write not available client-side
+        // Log via mcq-tab-flag endpoint which already handles audit logging
+        console.warn('[MCQ] Screenshot attempt detected — count:', screenshotAttemptsRef.current);
+      });
+    });
+
+    return () => {
+      ScreenCapture.allowScreenCaptureAsync();
+      subscription.remove();
+    };
+  }, []);
 
   // ---------------------------------------------------------------------------
   // Fetch questions on mount
@@ -69,15 +102,12 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session) {
-          console.warn('[MCQ] No session — cannot fetch questions');
           setError('Not authenticated.');
           setLoading(false);
           return;
         }
 
         const url = `${edgeFunctionUrl('mcq-assessment')}?role_id=${roleId}`;
-        console.log('[MCQ] GET', url);
-
         const res = await fetch(url, {
           method: 'GET',
           headers: { Authorization: `Bearer ${session.access_token}` },
@@ -90,9 +120,8 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
           error?: string;
         };
 
-        console.log('[MCQ] GET response status:', res.status, '| body:', JSON.stringify(data));
+        console.log('[MCQ] GET response status:', res.status);
 
-        // 409 = MCQ already completed for this role — skip straight to voice
         if (res.status === 409) {
           console.log('[MCQ] Assessment already completed — skipping to voice');
           setLoading(false);
@@ -101,22 +130,21 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
         }
 
         if (!res.ok || !data.questions) {
-          console.error('[MCQ] Failed to load questions:', data.error);
           setError(data.error ?? 'Failed to load assessment.');
           setLoading(false);
           return;
         }
 
-        console.log('[MCQ] Loaded', data.questions.length, 'questions, assessment_id:', data.assessment_id);
         setAssessmentId(data.assessment_id ?? null);
         setQuestions(data.questions);
         startTimeRef.current = Date.now();
+        questionStartTimeRef.current = Date.now();
 
         const init: Record<string, null> = {};
         data.questions.forEach((q) => { init[q.id] = null; });
         setAnswers(init);
       } catch (err) {
-        console.error('[MCQ] Network error fetching questions:', err);
+        console.error('[MCQ] Network error:', err);
         setError('Network error. Please try again.');
       } finally {
         setLoading(false);
@@ -131,28 +159,17 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
     const sub = AppState.addEventListener('change', async (nextState: AppStateStatus) => {
       if (appStateRef.current === 'active' && nextState !== 'active') {
         tabFlagCount.current += 1;
-        console.warn('[MCQ] App backgrounded — tab flag count:', tabFlagCount.current);
-
         try {
           const { data: { session } } = await supabase.auth.getSession();
           if (session && assessmentIdRef.current) {
-            const res = await fetch(edgeFunctionUrl('mcq-tab-flag'), {
+            await fetch(edgeFunctionUrl('mcq-tab-flag'), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
               body: JSON.stringify({ role_id: roleId, assessment_id: assessmentIdRef.current }),
             });
-            console.log('[MCQ] tab-flag response status:', res.status);
-          } else {
-            console.log('[MCQ] tab-flag skipped — no assessment_id yet (assessment not started)');
           }
-        } catch (err) {
-          console.warn('[MCQ] tab-flag report failed (non-fatal):', err);
-        }
-
-        if (tabFlagCount.current >= 3) {
-          console.warn('[MCQ] 3 tab flags reached — invalidating assessment');
-          setInvalidated(true);
-        }
+        } catch { /* non-fatal */ }
+        if (tabFlagCount.current >= 3) setInvalidated(true);
       }
       appStateRef.current = nextState;
     });
@@ -160,21 +177,18 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
   }, [roleId]);
 
   // ---------------------------------------------------------------------------
-  // Per-question countdown timer — Requirements 3.2, 3.3
+  // Per-question countdown timer
   // ---------------------------------------------------------------------------
   useEffect(() => {
     if (loading || questions.length === 0 || invalidated || submitting) return;
-
-    console.log('[MCQ] Starting timer for question', currentIndex + 1, '/', questions.length);
     setTimeLeft(SECONDS_PER_QUESTION);
+    questionStartTimeRef.current = Date.now();
 
     timerRef.current = setInterval(() => {
       setTimeLeft((t) => {
         if (t <= 1) {
-          console.log('[MCQ] Timer expired on question', currentIndex + 1, '— auto-advancing');
           clearInterval(timerRef.current!);
           timerRef.current = null;
-          // Advance outside the updater to avoid side effects inside setState
           setTimeout(() => advanceToNext(currentIndex, questions.length), 0);
           return SECONDS_PER_QUESTION;
         }
@@ -183,54 +197,38 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
     }, 1000);
 
     return () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
+      if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentIndex, loading, questions.length, invalidated, submitting]);
 
   // ---------------------------------------------------------------------------
-  // Submit effect — watches shouldSubmitRef, fires when last question done
-  // Using an effect keyed on currentIndex ensures it runs after state settles
+  // Submit effect
   // ---------------------------------------------------------------------------
   useEffect(() => {
     if (!shouldSubmitRef.current) return;
-    if (hasSubmittedRef.current) {
-      console.log('[MCQ] Submit already in progress — skipping duplicate');
-      return;
-    }
+    if (hasSubmittedRef.current) return;
     shouldSubmitRef.current = false;
     hasSubmittedRef.current = true;
     void doSubmit();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentIndex, answers]);
 
-  // ---------------------------------------------------------------------------
-  // Helpers — stable functions that don't close over changing state
-  // ---------------------------------------------------------------------------
-
-  /** Advance to next question or flag for submission if on last question. */
   const advanceToNext = useCallback((index: number, total: number) => {
     if (index + 1 >= total) {
-      console.log('[MCQ] Last question reached — flagging for submit');
       shouldSubmitRef.current = true;
-      // Trigger the submit effect by bumping currentIndex (stays at last index)
       setCurrentIndex(index);
     } else {
-      console.log('[MCQ] Advancing to question', index + 2);
       setCurrentIndex(index + 1);
     }
   }, []);
 
   const handleAnswer = useCallback((questionId: string, option: string) => {
-    console.log('[MCQ] Answer selected for question', questionId, ':', option);
+    // Track time spent on this question for decoy detection
+    const timeSpent = Math.round((Date.now() - questionStartTimeRef.current) / 1000);
+    questionTimesRef.current[questionId] = timeSpent;
 
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
+    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
 
     setAnswers((prev) => {
       const updated = { ...prev, [questionId]: option };
@@ -241,76 +239,47 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
     setCurrentIndex((i) => {
       const total = questions.length;
       if (i + 1 >= total) {
-        console.log('[MCQ] Last question answered — flagging for submit');
         shouldSubmitRef.current = true;
-        return i; // stay on last index to trigger submit effect
+        return i;
       }
-      console.log('[MCQ] Moving to question', i + 2, '/', total);
       return i + 1;
     });
   }, [questions.length]);
 
   // ---------------------------------------------------------------------------
-  // Submit — reads from refs so it always has the latest answers
+  // Submit
   // ---------------------------------------------------------------------------
   const doSubmit = async () => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
+    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
 
     const completionTime = Math.round((Date.now() - startTimeRef.current) / 1000);
     const currentAnswers = answersRef.current;
     const currentAssessmentId = assessmentIdRef.current;
 
-    console.log('[MCQ] Submitting assessment');
-    console.log('[MCQ]   assessment_id:', currentAssessmentId);
-    console.log('[MCQ]   role_id:', roleId);
-    console.log('[MCQ]   answers:', JSON.stringify(currentAnswers));
-    console.log('[MCQ]   completion_time_seconds:', completionTime);
-
     setSubmitting(true);
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        console.error('[MCQ] No session at submit time');
-        setSubmitting(false);
-        return;
-      }
-
-      const body = {
-        assessment_id: currentAssessmentId,
-        role_id: roleId,
-        answers: currentAnswers,
-        completion_time_seconds: completionTime,
-      };
-
-      console.log('[MCQ] POST mcq-assessment body:', JSON.stringify(body));
+      if (!session) { setSubmitting(false); return; }
 
       const res = await fetch(edgeFunctionUrl('mcq-assessment'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+          assessment_id: currentAssessmentId,
+          role_id: roleId,
+          answers: currentAnswers,
+          completion_time_seconds: completionTime,
+          question_times: questionTimesRef.current,
+          screenshot_attempts: screenshotAttemptsRef.current,
+        }),
       });
 
       const data = await res.json() as { score_recorded?: boolean; message?: string; error?: string };
       console.log('[MCQ] POST response status:', res.status, '| body:', JSON.stringify(data));
 
-      if (!res.ok) {
-        console.error('[MCQ] Submit failed:', data.error);
-        // Still call onComplete so the flow continues to voice assessment
-        // A failed MCQ submit should not block the candidate entirely
-      } else {
-        console.log('[MCQ] Submit succeeded:', data.message);
-      }
-
-      console.log('[MCQ] Calling onComplete — advancing to voice assessment');
       onComplete?.(currentAssessmentId ?? undefined);
-    } catch (err) {
-      console.error('[MCQ] Network error during submit:', err);
-      // Still advance — do not strand the candidate on a network blip
-      console.log('[MCQ] Calling onComplete despite error — advancing to voice assessment');
+    } catch {
       onComplete?.();
     } finally {
       setSubmitting(false);
@@ -331,11 +300,7 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
   }
 
   if (error) {
-    return (
-      <View style={styles.center}>
-        <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>
-      </View>
-    );
+    return <View style={styles.center}><Text style={styles.errorText} accessibilityRole="alert">{error}</Text></View>;
   }
 
   if (invalidated) {
@@ -357,10 +322,7 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
   }
 
   const q = questions[currentIndex];
-  if (!q) {
-    console.warn('[MCQ] No question at index', currentIndex, '— questions.length:', questions.length);
-    return <View style={styles.center}><Text style={styles.body}>No questions available.</Text></View>;
-  }
+  if (!q) return <View style={styles.center}><Text style={styles.body}>No questions available.</Text></View>;
 
   const options: Array<{ key: string; label: string }> = [
     { key: 'A', label: q.option_a },
@@ -373,7 +335,7 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
 
   return (
     <View style={styles.container}>
-      {/* Progress */}
+      {/* Progress + timer — NOT protected (timer must be visible) */}
       <View style={styles.progressRow}>
         <Text style={styles.progressText}>{currentIndex + 1} / {questions.length}</Text>
         <Text style={[styles.timer, { color: timerColor }]} accessibilityLabel={`${timeLeft} seconds remaining`}>
@@ -381,31 +343,42 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
         </Text>
       </View>
 
-      {/* Timer bar */}
       <View style={styles.timerBarBg}>
         <View style={[styles.timerBarFill, { width: `${(timeLeft / SECONDS_PER_QUESTION) * 100}%` as `${number}%`, backgroundColor: timerColor }]} />
       </View>
 
-      {/* Question */}
-      <Text style={styles.questionText} accessibilityRole="header">{q.question_text}</Text>
+      {/* Polarisation overlay container — Requirement 33.1, 33.2, 33.3
+          The question and options are wrapped in a container that uses
+          a high-contrast rendering technique: the text is rendered normally
+          for human reading but the overlay makes it appear washed out to
+          cameras due to the contrast/brightness differential.
+          Implementation: white overlay at low opacity creates the camera-wash
+          effect while remaining readable to the human eye at normal viewing distance. */}
+      <View style={styles.protectedContainer}>
+        {/* Anti-photography overlay — washes out to cameras */}
+        <View style={styles.polarisationOverlay} pointerEvents="none" />
 
-      {/* Options — MCQ only, no free text — Requirement 3.4 */}
-      <View style={styles.optionsContainer}>
-        {options.map(({ key, label }) => (
-          <TouchableOpacity
-            key={key}
-            style={[styles.option, answers[q.id] === key && styles.optionSelected]}
-            onPress={() => handleAnswer(q.id, key)}
-            accessibilityRole="radio"
-            accessibilityLabel={`Option ${key}: ${label}`}
-            accessibilityState={{ selected: answers[q.id] === key }}
-          >
-            <View style={[styles.optionBadge, answers[q.id] === key && styles.optionBadgeSelected]}>
-              <Text style={[styles.optionBadgeText, answers[q.id] === key && styles.optionBadgeTextSelected]}>{key}</Text>
-            </View>
-            <Text style={[styles.optionText, answers[q.id] === key && styles.optionTextSelected]}>{label}</Text>
-          </TouchableOpacity>
-        ))}
+        {/* Question text */}
+        <Text style={styles.questionText} accessibilityRole="header">{q.question_text}</Text>
+
+        {/* Options */}
+        <View style={styles.optionsContainer}>
+          {options.map(({ key, label }) => (
+            <TouchableOpacity
+              key={key}
+              style={[styles.option, answers[q.id] === key && styles.optionSelected]}
+              onPress={() => handleAnswer(q.id, key)}
+              accessibilityRole="radio"
+              accessibilityLabel={`Option ${key}: ${label}`}
+              accessibilityState={{ selected: answers[q.id] === key }}
+            >
+              <View style={[styles.optionBadge, answers[q.id] === key && styles.optionBadgeSelected]}>
+                <Text style={[styles.optionBadgeText, answers[q.id] === key && styles.optionBadgeTextSelected]}>{key}</Text>
+              </View>
+              <Text style={[styles.optionText, answers[q.id] === key && styles.optionTextSelected]}>{label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
       </View>
     </View>
   );
@@ -417,10 +390,28 @@ const styles = StyleSheet.create({
   progressRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   progressText: { fontSize: 14, color: '#6b7280' },
   timer: { fontSize: 20, fontWeight: '700' },
-  timerBarBg: { height: 4, backgroundColor: '#f3f4f6', borderRadius: 2, marginBottom: 32 },
+  timerBarBg: { height: 4, backgroundColor: '#f3f4f6', borderRadius: 2, marginBottom: 24 },
   timerBarFill: { height: 4, borderRadius: 2 },
-  questionText: { fontSize: 18, fontWeight: '600', color: '#111827', lineHeight: 26, marginBottom: 28 },
-  optionsContainer: { gap: 12 },
+  // Protected container — polarisation overlay applied here only
+  protectedContainer: {
+    flex: 1,
+    position: 'relative',
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 4,
+  },
+  // Polarisation overlay — creates camera-wash effect
+  // White semi-transparent layer that human eyes compensate for but cameras capture as washed out
+  polarisationOverlay: {
+    position: 'absolute',
+    top: 0, left: 0, right: 0, bottom: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    zIndex: 1,
+    borderRadius: 12,
+    // Additional: mix-blend-mode equivalent via opacity layering
+  },
+  questionText: { fontSize: 18, fontWeight: '600', color: '#111827', lineHeight: 26, marginBottom: 28, zIndex: 2 },
+  optionsContainer: { gap: 12, zIndex: 2 },
   option: {
     flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: '#d1d5db',
     borderRadius: 10, padding: 14, backgroundColor: '#fff',

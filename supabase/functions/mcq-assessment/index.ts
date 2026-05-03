@@ -243,7 +243,7 @@ async function handleGetAssessment(
   const { data: questionRows, error: questionsError } = await serviceClient
     .from("role_questions")
     .select(
-      "question_bank!inner(id, question_text, option_a, option_b, option_c, option_d)"
+      "question_bank!inner(id, question_text, option_a, option_b, option_c, option_d, is_decoy)"
     )
     .eq("role_id", roleId)
     .limit(MAX_QUESTIONS);
@@ -298,6 +298,10 @@ interface SubmitBody {
   role_id: string;
   answers: Record<string, "A" | "B" | "C" | "D">;
   completion_time_seconds: number;
+  /** Per-question time in seconds — used for decoy detection. Requirement 33. */
+  question_times?: Record<string, number>;
+  /** Screenshot attempts during assessment. Requirement 33. */
+  screenshot_attempts?: number;
 }
 
 /**
@@ -351,8 +355,30 @@ function validateSubmitBody(
   return { valid: true, body: body as unknown as SubmitBody };
 }
 
-/**
- * Submit MCQ answers, calculate score, and store results.
+// ---------------------------------------------------------------------------
+// Integrity score computation — Requirement 33.12
+// ---------------------------------------------------------------------------
+
+function computeIntegrityScore(params: {
+  tabFlagCount: number;
+  screenshotAttempts: number;
+  speedFlagged: boolean;
+  decoyFlag: boolean;
+  gazeFlagCount: number;
+  audioFlagCount: number;
+}): "high_integrity" | "medium_integrity" | "review_recommended" {
+  let riskScore = 0;
+  if (params.tabFlagCount >= 2) riskScore += 2;
+  else if (params.tabFlagCount === 1) riskScore += 1;
+  if (params.screenshotAttempts >= 1) riskScore += 2;
+  if (params.speedFlagged) riskScore += 1;
+  if (params.decoyFlag) riskScore += 2;
+  if (params.gazeFlagCount >= 3) riskScore += 1;
+  if (params.audioFlagCount >= 2) riskScore += 1;
+  if (riskScore === 0) return "high_integrity";
+  if (riskScore <= 2) return "medium_integrity";
+  return "review_recommended";
+}
  *
  * Requirements: 3.7, 3.8, 18.1, 18.5
  */
@@ -492,7 +518,47 @@ async function handlePostSubmission(
   const isValid = isComplete && !assessmentData.mcq_invalidated;
 
   // -------------------------------------------------------------------------
-  // 7. Store results in assessments table.
+  // 7. Decoy question detection — Requirement 33.8, 33.9
+  //    Find if any question in this assessment is a decoy.
+  //    Flag if answered in < 10 seconds (AI pattern).
+  // -------------------------------------------------------------------------
+  const decoyQuestion = (questionRows as Array<{
+    question_bank: { id: string; correct_answer: string; is_decoy?: boolean };
+  }>).find(row => row.question_bank.is_decoy === true);
+
+  let decoyResponse: string | null = null;
+  let decoyFlag = false;
+
+  if (decoyQuestion) {
+    const decoyId = decoyQuestion.question_bank.id;
+    decoyResponse = body.answers[decoyId] ?? null;
+    const decoyTimeSpent = body.question_times?.[decoyId] ?? 999;
+    // Flag if answered very fast (< 10s) — AI pattern
+    if (decoyResponse && decoyTimeSpent < 10) {
+      decoyFlag = true;
+      console.info(`[mcq-assessment] Decoy flag: question ${decoyId} answered in ${decoyTimeSpent}s`);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 8. Compute integrity score — Requirement 33.12
+  // -------------------------------------------------------------------------
+  const screenshotAttempts = typeof body.screenshot_attempts === "number" ? body.screenshot_attempts : 0;
+
+  // Fetch current tab_flag_count from assessment
+  const tabFlagCount = (assessmentData as Record<string, unknown>).tab_flag_count as number ?? 0;
+
+  const integrityScore = computeIntegrityScore({
+    tabFlagCount,
+    screenshotAttempts,
+    speedFlagged,
+    decoyFlag,
+    gazeFlagCount: 0, // populated by gaze detection if permission granted
+    audioFlagCount: 0,
+  });
+
+  // -------------------------------------------------------------------------
+  // 9. Store results in assessments table.
   //    mcq_answers stored as JSONB for audit trail.
   //    Score is NOT returned to the candidate. Requirement 3.8
   // -------------------------------------------------------------------------
@@ -503,8 +569,15 @@ async function handlePostSubmission(
     mcq_answers: body.answers,
     mcq_completed_at: now,
     speed_flagged: speedFlagged,
+    screenshot_attempts: screenshotAttempts,
+    integrity_score: integrityScore,
     updated_at: now,
   };
+
+  if (decoyResponse !== null) {
+    updatePayload.decoy_response = decoyResponse;
+    updatePayload.decoy_flag = decoyFlag;
+  }
 
   if (isComplete) {
     updatePayload.is_complete = true;
@@ -522,7 +595,7 @@ async function handlePostSubmission(
   }
 
   // -------------------------------------------------------------------------
-  // 8. Return success — do NOT return the score to the candidate.
+  // 10. Return success — do NOT return the score to the candidate.
   //    Requirement 3.8
   // -------------------------------------------------------------------------
   return jsonResponse(
