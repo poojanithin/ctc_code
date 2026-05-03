@@ -379,6 +379,9 @@ function computeIntegrityScore(params: {
   if (riskScore <= 2) return "medium_integrity";
   return "review_recommended";
 }
+
+/**
+ * Submit MCQ answers, calculate score, and store results.
  *
  * Requirements: 3.7, 3.8, 18.1, 18.5
  */
