@@ -788,10 +788,7 @@ async function handleRoleExpiredLowMatches(
     `Hi ${hirerData.company_name},\n\nYour role "${roleTitle}" has expired with ${matchCount} match${matchCount !== 1 ? 'es' : ''}. Repost to continue receiving candidates.\n\n— The CutTheCrap Team`
   );
 }
- *
- * Find all candidates with pending applications on the expired role and
- * send each a push: "This role has closed. Your slot is now free."
- */
+
 async function handleRoleExpired(
   serviceClient: ReturnType<typeof getServiceClient>,
   ev: RoleExpiredEvent
