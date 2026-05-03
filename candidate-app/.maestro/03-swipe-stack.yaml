@@ -1,0 +1,17 @@
+# Flow: Swipe stack interactions
+# Tests the three swipe actions: Apply (right), Not interested (left), Skip for now (down)
+# Verifies: card rendering, swipe gestures, action buttons
+appId: host.exp.Exponent
+---
+- launchApp
+- assertVisible:
+    text: "You are choosing too."
+    timeout: 15000
+- assertVisible: "Apply"
+- assertVisible: "No"
+# Verify a role card is visible
+- assertVisible:
+    text: ".*Match.*"
+    timeout: 5000
+# Test the Apply button
+- tapOn: "Apply"

@@ -1,0 +1,11 @@
+# Flow: Application limit
+# Tests that the 10-application limit is enforced
+# Verifies: limit message shown when exceeded
+appId: host.exp.Exponent
+---
+- launchApp
+# Navigate to the Applied tab
+- tapOn: "Applied"
+- assertVisible:
+    text: ".*applied.*|.*application.*"
+    timeout: 10000

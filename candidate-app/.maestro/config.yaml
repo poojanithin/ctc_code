@@ -1,0 +1,4 @@
+# Maestro configuration for CutTheCrap candidate app
+# Run: maestro test .maestro/
+# Requires: Maestro CLI installed, iOS Simulator or Android Emulator running
+appId: host.exp.Exponent

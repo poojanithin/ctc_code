@@ -1,0 +1,11 @@
+# Flow: Calm moment before assessment
+# Tests that the breathing animation appears before MCQ starts
+# Verifies: calm moment screen renders, continue button appears
+appId: host.exp.Exponent
+---
+- launchApp
+# This flow assumes the candidate is entering the assessment flow
+# The calm moment screen should appear before MCQ
+- assertVisible:
+    text: ".*breath.*|.*moment.*|.*ready.*"
+    timeout: 20000

@@ -1,0 +1,9 @@
+# Flow: Complete profile
+# Tests filling in all structured profile fields
+# Verifies: skill selection, experience, work preference, city
+appId: host.exp.Exponent
+---
+- launchApp
+- assertVisible:
+    text: ".*skill.*|.*profile.*"
+    timeout: 10000

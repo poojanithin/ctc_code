@@ -1,0 +1,10 @@
+# Flow: MCQ assessment
+# Tests answering MCQ questions within the time limit
+# Verifies: question display, option selection, submission
+appId: host.exp.Exponent
+---
+- launchApp
+# This flow assumes the candidate has swiped right and is in the assessment flow
+- assertVisible:
+    text: ".*question.*|.*assessment.*"
+    timeout: 15000

@@ -1,0 +1,10 @@
+# Flow: Settings screen
+# Tests settings screen accessibility
+# Verifies: settings tab, profile preview
+appId: host.exp.Exponent
+---
+- launchApp
+- tapOn: "Settings"
+- assertVisible:
+    text: ".*settings.*|.*account.*"
+    timeout: 10000

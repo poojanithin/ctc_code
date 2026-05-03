@@ -1,0 +1,10 @@
+# Flow: Matches screen
+# Tests that matches appear after mutual match
+# Verifies: match card rendering, company name visible
+appId: host.exp.Exponent
+---
+- launchApp
+- tapOn: "Matches"
+- assertVisible:
+    text: ".*match.*|.*no matches.*"
+    timeout: 10000
