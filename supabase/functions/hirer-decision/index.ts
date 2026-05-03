@@ -679,6 +679,49 @@ Deno.serve(async (req: Request): Promise<Response> => {
   });
 
   // -------------------------------------------------------------------------
+  // 7b. Ghost Job Prevention: track review activity
+  //     - Update roles.last_hirer_review_at = now()
+  //     - Update review_queue.hirer_reviewed = true for this candidate/role
+  //     - Increment hirers.total_candidates_reviewed by 1
+  //     Requirements: 38.4
+  // -------------------------------------------------------------------------
+  const nowIso = new Date().toISOString();
+
+  // Update last_hirer_review_at on the role
+  const { error: roleReviewErr } = await serviceClient
+    .from("roles")
+    .update({ last_hirer_review_at: nowIso })
+    .eq("id", roleId);
+  if (roleReviewErr) {
+    console.error("hirer-decision: failed to update last_hirer_review_at:", roleReviewErr.message);
+  }
+
+  // Mark the review_queue entry as reviewed
+  const { error: queueReviewErr } = await serviceClient
+    .from("review_queue")
+    .update({ hirer_reviewed: true })
+    .eq("role_id", roleId)
+    .eq("candidate_id", candidateId);
+  if (queueReviewErr) {
+    console.error("hirer-decision: failed to update review_queue.hirer_reviewed:", queueReviewErr.message);
+  }
+
+  // Increment total_candidates_reviewed on the hirer
+  const { data: currentHirer } = await serviceClient
+    .from("hirers")
+    .select("total_candidates_reviewed")
+    .eq("id", hirerId)
+    .single();
+  const currentCount = (currentHirer?.total_candidates_reviewed ?? 0) as number;
+  const { error: hirerCountErr } = await serviceClient
+    .from("hirers")
+    .update({ total_candidates_reviewed: currentCount + 1 })
+    .eq("id", hirerId);
+  if (hirerCountErr) {
+    console.error("hirer-decision: failed to increment total_candidates_reviewed:", hirerCountErr.message);
+  }
+
+  // -------------------------------------------------------------------------
   // 8. Return 200 on success
   // -------------------------------------------------------------------------
   if (isMutualMatch && matchReveal) {

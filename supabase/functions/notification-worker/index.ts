@@ -81,7 +81,14 @@ type NotificationEvent =
   | RoleExpiredEvent
   | VoiceFailedEvent
   | QueueEmptyEvent
-  | RoleExpiredLowMatchesEvent;
+  | RoleExpiredLowMatchesEvent
+  | GhostJobNudgeEvent
+  | RepostWarningEvent
+  | NoMatchAdviceEvent
+  | InactivityWarning1Event
+  | InactivityWarning2Event
+  | AutoArchiveNotificationEvent
+  | RoleRepostedCandidateEvent;
 
 interface MatchCreatedEvent {
   event: "match_created";
@@ -131,6 +138,48 @@ interface RoleExpiredLowMatchesEvent {
   hirer_id: string;
   role_id: string;
   match_count: number;
+}
+
+// Ghost Job Prevention event types
+
+interface GhostJobNudgeEvent {
+  event: "ghost_job_nudge";
+  hirer_id: string;
+  role_id: string;
+}
+
+interface RepostWarningEvent {
+  event: "repost_warning";
+  hirer_id: string;
+  role_id?: string;
+}
+
+interface NoMatchAdviceEvent {
+  event: "no_match_advice";
+  hirer_id: string;
+  role_id: string;
+}
+
+interface InactivityWarning1Event {
+  event: "inactivity_warning_1";
+  hirer_id: string;
+}
+
+interface InactivityWarning2Event {
+  event: "inactivity_warning_2";
+  hirer_id: string;
+}
+
+interface AutoArchiveNotificationEvent {
+  event: "auto_archive_notification";
+  hirer_id: string;
+}
+
+interface RoleRepostedCandidateEvent {
+  event: "role_reposted_candidate";
+  candidate_id: string;
+  role_id: string;
+  original_role_id: string;
 }
 
 /** Expo push message payload. */
@@ -308,6 +357,57 @@ function validateEventBody(
         return { valid: false, error: "role_expired_low_matches requires: hirer_id, role_id, match_count.", status: 400 };
       }
       return { valid: true, event: { event: "role_expired_low_matches", hirer_id: body.hirer_id, role_id: body.role_id, match_count: typeof body.match_count === "number" ? body.match_count : 0 } };
+    }
+
+    // Ghost Job Prevention event types
+
+    case "ghost_job_nudge": {
+      if (typeof body.hirer_id !== "string" || typeof body.role_id !== "string") {
+        return { valid: false, error: "ghost_job_nudge requires: hirer_id, role_id.", status: 400 };
+      }
+      return { valid: true, event: { event: "ghost_job_nudge", hirer_id: body.hirer_id, role_id: body.role_id } };
+    }
+
+    case "repost_warning": {
+      if (typeof body.hirer_id !== "string") {
+        return { valid: false, error: "repost_warning requires: hirer_id.", status: 400 };
+      }
+      return { valid: true, event: { event: "repost_warning", hirer_id: body.hirer_id, role_id: typeof body.role_id === "string" ? body.role_id : undefined } };
+    }
+
+    case "no_match_advice": {
+      if (typeof body.hirer_id !== "string" || typeof body.role_id !== "string") {
+        return { valid: false, error: "no_match_advice requires: hirer_id, role_id.", status: 400 };
+      }
+      return { valid: true, event: { event: "no_match_advice", hirer_id: body.hirer_id, role_id: body.role_id } };
+    }
+
+    case "inactivity_warning_1": {
+      if (typeof body.hirer_id !== "string") {
+        return { valid: false, error: "inactivity_warning_1 requires: hirer_id.", status: 400 };
+      }
+      return { valid: true, event: { event: "inactivity_warning_1", hirer_id: body.hirer_id } };
+    }
+
+    case "inactivity_warning_2": {
+      if (typeof body.hirer_id !== "string") {
+        return { valid: false, error: "inactivity_warning_2 requires: hirer_id.", status: 400 };
+      }
+      return { valid: true, event: { event: "inactivity_warning_2", hirer_id: body.hirer_id } };
+    }
+
+    case "auto_archive_notification": {
+      if (typeof body.hirer_id !== "string") {
+        return { valid: false, error: "auto_archive_notification requires: hirer_id.", status: 400 };
+      }
+      return { valid: true, event: { event: "auto_archive_notification", hirer_id: body.hirer_id } };
+    }
+
+    case "role_reposted_candidate": {
+      if (typeof body.candidate_id !== "string" || typeof body.role_id !== "string" || typeof body.original_role_id !== "string") {
+        return { valid: false, error: "role_reposted_candidate requires: candidate_id, role_id, original_role_id.", status: 400 };
+      }
+      return { valid: true, event: { event: "role_reposted_candidate", candidate_id: body.candidate_id, role_id: body.role_id, original_role_id: body.original_role_id } };
     }
 
     default:
@@ -819,6 +919,126 @@ async function handleRoleExpired(
 }
 
 // ---------------------------------------------------------------------------
+// Ghost Job Prevention handlers
+// ---------------------------------------------------------------------------
+
+async function handleGhostJobNudge(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: GhostJobNudgeEvent
+): Promise<void> {
+  const { data: hirerData } = await serviceClient
+    .from("hirers").select("contact_email, company_name").eq("id", ev.hirer_id).single();
+  if (!hirerData?.contact_email) return;
+
+  const { data: roleData } = await serviceClient
+    .from("roles").select("title").eq("id", ev.role_id).single();
+  const roleTitle = roleData?.title ?? "your role";
+
+  await sendEmail(
+    hirerData.contact_email,
+    `Candidates are waiting for your review on ${roleTitle}`,
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>You have candidates waiting for review on <strong>${roleTitle}</strong>. Taking a few minutes to review them helps you find the right match faster.</p><p><a href="https://app.cutthecrap.io/roles/${ev.role_id}/review">Review candidates now</a></p><p>-- The CutTheCrap Team</p>`,
+    `Hi ${hirerData.company_name},\n\nYou have candidates waiting for review on ${roleTitle}. Taking a few minutes to review them helps you find the right match faster.\n\nReview candidates: https://app.cutthecrap.io/roles/${ev.role_id}/review\n\n-- The CutTheCrap Team`
+  );
+}
+
+async function handleRepostWarning(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: RepostWarningEvent
+): Promise<void> {
+  const { data: hirerData } = await serviceClient
+    .from("hirers").select("contact_email, company_name").eq("id", ev.hirer_id).single();
+  if (!hirerData?.contact_email) return;
+
+  await sendEmail(
+    hirerData.contact_email,
+    "Your engagement score needs attention",
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>Your engagement score on CutTheCrap has dropped below our threshold. Reviewing candidates promptly and engaging with your matches helps maintain a healthy hiring presence.</p><p><a href="https://app.cutthecrap.io/dashboard">Go to your dashboard</a></p><p>-- The CutTheCrap Team</p>`,
+    `Hi ${hirerData.company_name},\n\nYour engagement score on CutTheCrap has dropped below our threshold. Reviewing candidates promptly and engaging with your matches helps maintain a healthy hiring presence.\n\nGo to your dashboard: https://app.cutthecrap.io/dashboard\n\n-- The CutTheCrap Team`
+  );
+}
+
+async function handleNoMatchAdvice(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: NoMatchAdviceEvent
+): Promise<void> {
+  const { data: hirerData } = await serviceClient
+    .from("hirers").select("contact_email, company_name").eq("id", ev.hirer_id).single();
+  if (!hirerData?.contact_email) return;
+
+  const { data: roleData } = await serviceClient
+    .from("roles").select("title, required_skills").eq("id", ev.role_id).single();
+  const roleTitle = roleData?.title ?? "your role";
+
+  await sendEmail(
+    hirerData.contact_email,
+    `Tips to improve matches for ${roleTitle}`,
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>Your role <strong>${roleTitle}</strong> has been reposted multiple times without matches. Here are some suggestions:</p><ul><li>Review and broaden the required skills list</li><li>Consider adjusting the experience level</li><li>Update the week-one description to be more specific</li><li>Check that the salary range is competitive</li></ul><p><a href="https://app.cutthecrap.io/dashboard">Update your role</a></p><p>-- The CutTheCrap Team</p>`,
+    `Hi ${hirerData.company_name},\n\nYour role "${roleTitle}" has been reposted multiple times without matches. Here are some suggestions:\n\n- Review and broaden the required skills list\n- Consider adjusting the experience level\n- Update the week-one description to be more specific\n- Check that the salary range is competitive\n\nUpdate your role: https://app.cutthecrap.io/dashboard\n\n-- The CutTheCrap Team`
+  );
+}
+
+async function handleInactivityWarning1(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: InactivityWarning1Event
+): Promise<void> {
+  const { data: hirerData } = await serviceClient
+    .from("hirers").select("contact_email, company_name").eq("id", ev.hirer_id).single();
+  if (!hirerData?.contact_email) return;
+
+  await sendEmail(
+    hirerData.contact_email,
+    "We noticed you have been away",
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>It has been a while since you last checked in on CutTheCrap. You may have candidates waiting for your review.</p><p><a href="https://app.cutthecrap.io/dashboard">Check your dashboard</a></p><p>-- The CutTheCrap Team</p>`,
+    `Hi ${hirerData.company_name},\n\nIt has been a while since you last checked in on CutTheCrap. You may have candidates waiting for your review.\n\nCheck your dashboard: https://app.cutthecrap.io/dashboard\n\n-- The CutTheCrap Team`
+  );
+}
+
+async function handleInactivityWarning2(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: InactivityWarning2Event
+): Promise<void> {
+  const { data: hirerData } = await serviceClient
+    .from("hirers").select("contact_email, company_name").eq("id", ev.hirer_id).single();
+  if (!hirerData?.contact_email) return;
+
+  await sendEmail(
+    hirerData.contact_email,
+    "Your roles may be archived soon",
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>You have not logged in for over 21 days. To keep your roles visible to candidates, please log in and review your dashboard. Roles from inactive accounts may be automatically archived.</p><p><a href="https://app.cutthecrap.io/dashboard">Log in now</a></p><p>-- The CutTheCrap Team</p>`,
+    `Hi ${hirerData.company_name},\n\nYou have not logged in for over 21 days. To keep your roles visible to candidates, please log in and review your dashboard. Roles from inactive accounts may be automatically archived.\n\nLog in now: https://app.cutthecrap.io/dashboard\n\n-- The CutTheCrap Team`
+  );
+}
+
+async function handleAutoArchiveNotification(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: AutoArchiveNotificationEvent
+): Promise<void> {
+  const { data: hirerData } = await serviceClient
+    .from("hirers").select("contact_email, company_name").eq("id", ev.hirer_id).single();
+  if (!hirerData?.contact_email) return;
+
+  await sendEmail(
+    hirerData.contact_email,
+    "Your roles have been archived",
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>Due to extended inactivity, your active roles have been archived. This helps ensure candidates only see roles from actively hiring companies.</p><p>You can repost your roles at any time from your dashboard.</p><p><a href="https://app.cutthecrap.io/dashboard">Go to your dashboard</a></p><p>-- The CutTheCrap Team</p>`,
+    `Hi ${hirerData.company_name},\n\nDue to extended inactivity, your active roles have been archived. This helps ensure candidates only see roles from actively hiring companies.\n\nYou can repost your roles at any time from your dashboard.\n\nGo to your dashboard: https://app.cutthecrap.io/dashboard\n\n-- The CutTheCrap Team`
+  );
+}
+
+async function handleRoleRepostedCandidate(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: RoleRepostedCandidateEvent
+): Promise<void> {
+  await pushToCandidate(
+    serviceClient,
+    ev.candidate_id,
+    "A role you applied to has been refreshed. Your application is still active.",
+    { event: "role_reposted_candidate", role_id: ev.role_id, original_role_id: ev.original_role_id }
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Main handler
 // ---------------------------------------------------------------------------
 
@@ -888,6 +1108,34 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
       case "role_expired_low_matches":
         await handleRoleExpiredLowMatches(serviceClient, ev);
+        break;
+
+      case "ghost_job_nudge":
+        await handleGhostJobNudge(serviceClient, ev);
+        break;
+
+      case "repost_warning":
+        await handleRepostWarning(serviceClient, ev);
+        break;
+
+      case "no_match_advice":
+        await handleNoMatchAdvice(serviceClient, ev);
+        break;
+
+      case "inactivity_warning_1":
+        await handleInactivityWarning1(serviceClient, ev);
+        break;
+
+      case "inactivity_warning_2":
+        await handleInactivityWarning2(serviceClient, ev);
+        break;
+
+      case "auto_archive_notification":
+        await handleAutoArchiveNotification(serviceClient, ev);
+        break;
+
+      case "role_reposted_candidate":
+        await handleRoleRepostedCandidate(serviceClient, ev);
         break;
     }
   } catch (err) {

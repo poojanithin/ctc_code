@@ -23,6 +23,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { ROLE_EXPIRY_DAYS } from "./constants.ts";
 import { validateRolePostBody } from "./validation.ts";
+import { isRepostAllowed, filterCarryForwardCandidates } from "../_shared/ghost-job-logic.ts";
+import { appendAuditLog, createAuditEntry } from "../_shared/audit-logger.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -154,6 +156,42 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   const body = validation.body;
+
+  // -------------------------------------------------------------------------
+  // 2b. Repost validation — Ghost Job Prevention
+  //     When reposted_from is provided, validate cooldown and repost limit
+  // -------------------------------------------------------------------------
+  if (body.reposted_from) {
+    const { data: originalRole, error: origErr } = await serviceClient
+      .from("roles")
+      .select("repost_count, repost_cooldown_until, ghost_job_suspected")
+      .eq("id", body.reposted_from)
+      .single();
+
+    if (origErr || !originalRole) {
+      return jsonResponse({ error: "Original role not found for repost." }, 404);
+    }
+
+    const repostCheck = isRepostAllowed(
+      originalRole.repost_count ?? 0,
+      originalRole.repost_cooldown_until ? new Date(originalRole.repost_cooldown_until) : null,
+      new Date()
+    );
+
+    if (!repostCheck.allowed) {
+      return jsonResponse({ error: repostCheck.reason }, 403);
+    }
+
+    // Log override when hirer confirms repost despite zero reviews
+    if (body.gate_override === true) {
+      await appendAuditLog(serviceClient, createAuditEntry(
+        hirerId,
+        "ghost_job_repost_override",
+        body.reposted_from,
+        { hirer_id: hirerId, original_role_id: body.reposted_from, ghost_job_suspected: originalRole.ghost_job_suspected }
+      ));
+    }
+  }
 
   // -------------------------------------------------------------------------
   // 3. Verify all mcq_question_ids exist in question_bank and belong to this hirer
@@ -311,7 +349,118 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   // -------------------------------------------------------------------------
-  // 8. Return 201 with role_id, message, and expires_at
+  // 8. Repost: carry forward unreviewed candidates and archive original role
+  //    Ghost Job Prevention — Requirements 38.3
+  // -------------------------------------------------------------------------
+  if (body.reposted_from) {
+    // Fetch unreviewed candidates from original role's review_queue
+    const { data: queueEntries } = await serviceClient
+      .from("review_queue")
+      .select("candidate_id, hirer_reviewed, rank_score")
+      .eq("role_id", body.reposted_from);
+
+    // Fetch assessment completion status for each candidate
+    const { data: assessments } = await serviceClient
+      .from("assessments")
+      .select("candidate_id, is_complete, is_valid")
+      .eq("role_id", body.reposted_from);
+
+    const assessmentMap = new Map<string, { is_complete: boolean; is_valid: boolean }>();
+    for (const a of (assessments ?? []) as Array<{ candidate_id: string; is_complete: boolean; is_valid: boolean }>) {
+      assessmentMap.set(a.candidate_id, { is_complete: a.is_complete, is_valid: a.is_valid });
+    }
+
+    // Build enriched queue for filtering
+    const enrichedQueue = ((queueEntries ?? []) as Array<{ candidate_id: string; hirer_reviewed: boolean; rank_score: number }>).map((q) => {
+      const assessment = assessmentMap.get(q.candidate_id);
+      return {
+        candidate_id: q.candidate_id,
+        hirer_reviewed: q.hirer_reviewed,
+        is_complete: assessment?.is_complete ?? false,
+        is_valid: assessment?.is_valid ?? false,
+      };
+    });
+
+    // Fetch withdrawn candidates
+    const { data: withdrawnApps } = await serviceClient
+      .from("applications")
+      .select("candidate_id")
+      .eq("role_id", body.reposted_from)
+      .eq("status", "withdrawn");
+
+    const withdrawnIds = new Set(
+      ((withdrawnApps ?? []) as Array<{ candidate_id: string }>).map((a) => a.candidate_id)
+    );
+
+    const carryForward = filterCarryForwardCandidates(enrichedQueue, withdrawnIds);
+
+    if (carryForward.length > 0) {
+      // Insert carried-forward candidates into new review_queue with fresh timestamps
+      const newQueueRows = carryForward.map((c) => ({
+        role_id: roleId,
+        candidate_id: c.candidate_id,
+        hirer_reviewed: false,
+        rank_score: 0, // Will be recalculated below
+        created_at: new Date().toISOString(),
+      }));
+
+      const { error: queueInsertErr } = await serviceClient
+        .from("review_queue")
+        .insert(newQueueRows);
+
+      if (queueInsertErr) {
+        console.error("role-post: failed to carry forward candidates:", queueInsertErr.message);
+      }
+
+      // Notify carried-forward candidates
+      const NOTIFICATION_WORKER_URL = `${SUPABASE_URL}/functions/v1/notification-worker`;
+      for (const c of carryForward) {
+        fetch(NOTIFICATION_WORKER_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+          body: JSON.stringify({
+            event: "role_reposted_candidate",
+            candidate_id: c.candidate_id,
+            role_id: roleId,
+            original_role_id: body.reposted_from,
+          }),
+        }).catch((err: Error) =>
+          console.error(`role-post: notification failed for candidate ${c.candidate_id}:`, err.message)
+        );
+      }
+    }
+
+    // Archive the original role
+    const { error: archiveErr } = await serviceClient
+      .from("roles")
+      .update({ is_active: false })
+      .eq("id", body.reposted_from);
+
+    if (archiveErr) {
+      console.error("role-post: failed to archive original role:", archiveErr.message);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 9. Increment hirers.total_roles_posted by 1
+  //    Ghost Job Prevention — Requirement 38
+  // -------------------------------------------------------------------------
+  const { data: currentHirerData } = await serviceClient
+    .from("hirers")
+    .select("total_roles_posted")
+    .eq("id", hirerId)
+    .single();
+  const currentRolesPosted = ((currentHirerData?.total_roles_posted as number) ?? 0);
+  await serviceClient
+    .from("hirers")
+    .update({ total_roles_posted: currentRolesPosted + 1 })
+    .eq("id", hirerId);
+
+  // -------------------------------------------------------------------------
+  // 10. Return 201 with role_id, message, and expires_at
   // -------------------------------------------------------------------------
   return jsonResponse(
     {

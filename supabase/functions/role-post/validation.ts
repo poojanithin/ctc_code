@@ -41,6 +41,8 @@ export interface RolePostBody {
   private_job_context?: string;
   reposted_from?: string;
   repost_count?: number;
+  gate_confirmed?: boolean;
+  gate_override?: boolean;
   // Matching weight configuration — Requirement 36
   weight_domain_relevance?: number;
   weight_scale_match?: number;
@@ -392,6 +394,24 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
   if (body.matching_formula_confirmed !== undefined && body.matching_formula_confirmed !== null) {
     if (typeof body.matching_formula_confirmed !== "boolean") {
       return { valid: false, status: 400, error: "matching_formula_confirmed must be a boolean." };
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // gate_confirmed — optional boolean (Ghost Job Prevention repost gate)
+  // -------------------------------------------------------------------------
+  if (body.gate_confirmed !== undefined && body.gate_confirmed !== null) {
+    if (typeof body.gate_confirmed !== "boolean") {
+      return { valid: false, status: 400, error: "gate_confirmed must be a boolean." };
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // gate_override — optional boolean (Ghost Job Prevention repost override)
+  // -------------------------------------------------------------------------
+  if (body.gate_override !== undefined && body.gate_override !== null) {
+    if (typeof body.gate_override !== "boolean") {
+      return { valid: false, status: 400, error: "gate_override must be a boolean." };
     }
   }
 

@@ -35,6 +35,8 @@ interface RoleCard {
   visa_sponsorship_available: boolean;
   relocation_support_available: boolean;
   match_pct: number;
+  posted_at?: string;
+  expires_at?: string;
 }
 
 type CardWithCity = RoleCard & { candidateCity: string };
@@ -86,7 +88,7 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
 
       let query = supabase
         .from('roles')
-        .select('id,title,category,work_preference,city,country,salary_min,salary_max,required_skills,week_one,experience_needed,visa_sponsorship_available,relocation_support_available')
+        .select('id,title,category,work_preference,city,country,salary_min,salary_max,required_skills,week_one,experience_needed,visa_sponsorship_available,relocation_support_available,posted_at,expires_at')
         .eq('is_active', true)
         .limit(30);
 
@@ -267,6 +269,28 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
         </View>
         <Text style={styles.category}>{role.category}</Text>
         <Text style={styles.roleTitle}>{role.title}</Text>
+        {role.posted_at && role.expires_at && (() => {
+          const now = Date.now();
+          const postedAt = new Date(role.posted_at!).getTime();
+          const expiresAt = new Date(role.expires_at!).getTime();
+          const hoursUntilExpiry = (expiresAt - now) / (60 * 60 * 1000);
+          const daysSincePosted = (now - postedAt) / (24 * 60 * 60 * 1000);
+
+          let label = '';
+          if (hoursUntilExpiry > 0 && hoursUntilExpiry < 24) {
+            label = 'Expires today';
+          } else if (daysSincePosted < 1) {
+            label = 'Posted today';
+          } else {
+            const days = Math.floor(daysSincePosted);
+            label = `Posted ${days} day${days !== 1 ? 's' : ''} ago`;
+          }
+
+          const isExpiring = hoursUntilExpiry > 0 && hoursUntilExpiry < 24;
+          return (
+            <Text style={[styles.postingAge, isExpiring && styles.postingAgeExpiring]}>{label}</Text>
+          );
+        })()}
         <View style={styles.tagRow}>
           <Text style={styles.tag}>{role.experience_needed} yrs</Text>
           <Text style={styles.tag}>{role.work_preference}</Text>
@@ -416,6 +440,8 @@ const styles = StyleSheet.create({
   matchBadge: { alignSelf: 'flex-start', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5, marginBottom: 12 },
   matchBadgeText: { fontSize: 13, fontWeight: '700' },
   category: { fontSize: 12, fontWeight: '600', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 },
+  postingAge: { fontSize: 11, color: '#6b7280', marginBottom: 4 },
+  postingAgeExpiring: { color: '#dc2626', fontWeight: '600' },
   roleTitle: { fontSize: 22, fontWeight: '700', color: '#111827', marginBottom: 14 },
   tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 14 },
   tag: { backgroundColor: '#f3f4f6', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4, fontSize: 13, color: '#374151' },

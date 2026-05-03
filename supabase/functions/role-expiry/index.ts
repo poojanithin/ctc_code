@@ -15,6 +15,8 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { computeRepostCooldownUntil } from "../_shared/ghost-job-logic.ts";
+import { appendAuditLog, createAuditEntry } from "../_shared/audit-logger.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -61,7 +63,7 @@ Deno.serve(async (_req: Request): Promise<Response> => {
   // -------------------------------------------------------------------------
   const { data: expiredRoles, error: fetchError } = await serviceClient
     .from("roles")
-    .select("id, title, hirer_id")
+    .select("id, title, hirer_id, expires_at")
     .lt("expires_at", new Date().toISOString())
     .eq("is_active", true);
 
@@ -70,7 +72,7 @@ Deno.serve(async (_req: Request): Promise<Response> => {
     return jsonResponse({ error: "Failed to fetch expired roles." }, 500);
   }
 
-  const expiredRoleIds = (expiredRoles ?? []).map((r: { id: string; title: string; hirer_id: string }) => r.id);
+  const expiredRoleIds = (expiredRoles ?? []).map((r: { id: string; title: string; hirer_id: string; expires_at: string }) => r.id);
   const expiredCount = expiredRoleIds.length;
 
   if (expiredCount === 0) {
@@ -91,6 +93,30 @@ Deno.serve(async (_req: Request): Promise<Response> => {
   if (deactivateError) {
     console.error("role-expiry: failed to deactivate expired roles:", deactivateError.message);
     return jsonResponse({ error: "Failed to deactivate expired roles." }, 500);
+  }
+
+  // -------------------------------------------------------------------------
+  // 2b. Set repost_cooldown_until = expires_at + 24 hours on each expired role
+  //     Ghost Job Prevention — Requirement 38.5
+  // -------------------------------------------------------------------------
+  for (const role of (expiredRoles ?? []) as Array<{ id: string; title: string; hirer_id: string; expires_at: string }>) {
+    const cooldownUntil = computeRepostCooldownUntil(new Date(role.expires_at));
+    const { error: cooldownError } = await serviceClient
+      .from("roles")
+      .update({ repost_cooldown_until: cooldownUntil.toISOString() })
+      .eq("id", role.id);
+
+    if (cooldownError) {
+      console.error(`role-expiry: failed to set repost_cooldown_until for role ${role.id}:`, cooldownError.message);
+    } else {
+      // Log repost_cooldown_set to audit_logs
+      await appendAuditLog(serviceClient, createAuditEntry(
+        "system",
+        "repost_cooldown_set",
+        role.id,
+        { role_id: role.id, hirer_id: role.hirer_id, cooldown_until: cooldownUntil.toISOString() }
+      ));
+    }
   }
 
   // -------------------------------------------------------------------------

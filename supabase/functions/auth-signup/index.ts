@@ -184,6 +184,7 @@ async function handleOAuthComplete(body: OAuthCompleteBody): Promise<Response> {
     company_size,
     industry,
     contact_email: contactEmail,
+    last_login_at: new Date().toISOString(),
   });
 
   if (insertError) {
