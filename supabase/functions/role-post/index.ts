@@ -242,6 +242,17 @@ Deno.serve(async (req: Request): Promise<Response> => {
     ...(body.reposted_from
       ? { reposted_from: body.reposted_from, repost_count: (body.repost_count ?? 0) + 1 }
       : {}),
+    // Matching weight configuration — Requirement 36
+    ...(body.weight_domain_relevance !== undefined ? {
+      weight_domain_relevance: body.weight_domain_relevance,
+      weight_scale_match: body.weight_scale_match,
+      weight_skills_depth: body.weight_skills_depth,
+      weight_seniority_signals: body.weight_seniority_signals,
+      weight_trajectory: body.weight_trajectory,
+    } : {}),
+    // Formula confirmation — always false on repost, otherwise from body
+    matching_formula_confirmed: body.reposted_from ? false : (body.matching_formula_confirmed ?? false),
+    matching_formula_confirmed_at: body.reposted_from ? null : (body.matching_formula_confirmed ? new Date().toISOString() : null),
   };
 
   const { data: roleData, error: roleInsertError } = await hirerClient

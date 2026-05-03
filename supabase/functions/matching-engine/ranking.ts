@@ -29,12 +29,15 @@
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Weights must sum to 1.0. */
+/** Weights must sum to 1.0. Requirement 36.8 */
 export const RANKING_WEIGHTS = {
   skills_overlap: 0.35,
-  experience_match: 0.20,
-  category_match: 0.15,
-  cv_relevance: 0.30,
+  mcq_score: 0.25,
+  voice_score: 0.20,
+  cv_relevance: 0.10,
+  selectivity: 0.05,
+  profile_completeness: 0.03,
+  recency: 0.02,
 } as const;
 
 /** Days thresholds for recency scoring. */
@@ -186,19 +189,22 @@ export function computeRecencyScore(lastActiveAt: string, now: Date = new Date()
 /**
  * Compute the rank_score and all component values for a candidate-role pair.
  *
- * Formula (Requirement 27.7):
- *   match_percentage = (
+ * Formula (Requirement 36.8):
+ *   rank_score = (
  *     skills_overlap_score * 0.35 +
- *     experience_match_score * 0.20 +
- *     category_match_score * 0.15 +
- *     cv_relevance_score * 0.30
+ *     mcq_score_normalized * 0.25 +
+ *     voice_score_normalized * 0.20 +
+ *     cv_relevance_score * 0.10 +
+ *     selectivity_score * 0.05 +
+ *     profile_completeness * 0.03 +
+ *     recency_score * 0.02
  *   )
  *
  * cv_relevance_score defaults to 0.5 (neutral) when private_job_context
  * or candidate CV data is absent — no penalty for missing data.
  *
  * This function is pure — it does not perform any database operations.
- * Requirements: 13.2, 13.3, 27.7
+ * Requirements: 13.2, 13.3, 36.8
  */
 export function computeRankScore(inputs: RankingInputs, now: Date = new Date()): RankingResult {
   const skillsOverlapNormalized = normaliseSkillsOverlap(
@@ -211,7 +217,7 @@ export function computeRankScore(inputs: RankingInputs, now: Date = new Date()):
   const profileCompleteness = computeProfileCompleteness(inputs.profile_complete);
   const recencyScore = computeRecencyScore(inputs.last_active_at, now);
 
-  // cv_relevance_score defaults to 0.5 (neutral) — Requirement 27.7
+  // cv_relevance_score defaults to 0.5 (neutral) — Requirement 36.10
   const cvRelevanceScore = (inputs.cv_relevance_score != null && inputs.cv_relevance_score !== undefined)
     ? Math.min(Math.max(inputs.cv_relevance_score, 0.0), 1.0)
     : 0.5;
@@ -222,12 +228,15 @@ export function computeRankScore(inputs: RankingInputs, now: Date = new Date()):
   // category_match_score: 1.0 if category matches, 0.0 otherwise
   const categoryMatchScore = inputs.category_match_score ?? 0.0;
 
-  // New formula — Requirement 27.7
+  // New formula — Requirement 36.8
   const rankScore =
     skillsOverlapNormalized * RANKING_WEIGHTS.skills_overlap +
-    experienceMatchScore * RANKING_WEIGHTS.experience_match +
-    categoryMatchScore * RANKING_WEIGHTS.category_match +
+    mcqScoreNormalized * RANKING_WEIGHTS.mcq_score +
+    voiceScoreNormalized * RANKING_WEIGHTS.voice_score +
     cvRelevanceScore * RANKING_WEIGHTS.cv_relevance +
+    selectivityScore * RANKING_WEIGHTS.selectivity +
+    profileCompleteness * RANKING_WEIGHTS.profile_completeness +
+    recencyScore * RANKING_WEIGHTS.recency +
     (inputs.relocation_boost ?? 0); // Relocation boost — Requirement 32.5
 
   return {

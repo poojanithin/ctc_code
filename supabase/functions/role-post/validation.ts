@@ -41,6 +41,13 @@ export interface RolePostBody {
   private_job_context?: string;
   reposted_from?: string;
   repost_count?: number;
+  // Matching weight configuration — Requirement 36
+  weight_domain_relevance?: number;
+  weight_scale_match?: number;
+  weight_skills_depth?: number;
+  weight_seniority_signals?: number;
+  weight_trajectory?: number;
+  matching_formula_confirmed?: boolean;
 }
 
 export interface ValidationResult {
@@ -325,6 +332,66 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
         status: 400,
         error: "private_job_context must not exceed 1000 characters.",
       };
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Matching weight configuration — optional — Requirement 36
+  // If any weight field is present, all five must be present, each must be
+  // an integer in [0, 100], and they must sum to exactly 100.
+  // -------------------------------------------------------------------------
+  const WEIGHT_FIELDS = [
+    "weight_domain_relevance",
+    "weight_scale_match",
+    "weight_skills_depth",
+    "weight_seniority_signals",
+    "weight_trajectory",
+  ] as const;
+
+  const hasAnyWeight = WEIGHT_FIELDS.some(
+    (f) => body[f] !== undefined && body[f] !== null
+  );
+
+  if (hasAnyWeight) {
+    // All five must be present
+    const missingWeights = WEIGHT_FIELDS.filter(
+      (f) => body[f] === undefined || body[f] === null
+    );
+    if (missingWeights.length > 0) {
+      return {
+        valid: false,
+        status: 400,
+        error: `When providing weight configuration, all five weight fields are required. Missing: ${missingWeights.join(", ")}.`,
+      };
+    }
+
+    // Each must be an integer in [0, 100]
+    for (const field of WEIGHT_FIELDS) {
+      const val = body[field];
+      if (typeof val !== "number" || !Number.isInteger(val) || val < 0 || val > 100) {
+        return {
+          valid: false,
+          status: 400,
+          error: `${field} must be an integer between 0 and 100.`,
+        };
+      }
+    }
+
+    // Must sum to exactly 100
+    const weightSum = WEIGHT_FIELDS.reduce((sum, f) => sum + (body[f] as number), 0);
+    if (weightSum !== 100) {
+      return {
+        valid: false,
+        status: 400,
+        error: `Matching weights must sum to exactly 100. Current sum: ${weightSum}.`,
+      };
+    }
+  }
+
+  // matching_formula_confirmed — optional boolean
+  if (body.matching_formula_confirmed !== undefined && body.matching_formula_confirmed !== null) {
+    if (typeof body.matching_formula_confirmed !== "boolean") {
+      return { valid: false, status: 400, error: "matching_formula_confirmed must be a boolean." };
     }
   }
 

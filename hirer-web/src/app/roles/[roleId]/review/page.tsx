@@ -22,6 +22,13 @@ interface ReviewCandidate {
   extracted_projects: Array<{ description: string; scale: string | null }>;
   extracted_scale: string | null;
   integrity_score: string | null; // Requirement 33.13
+  // CV relevance criterion scores — Requirement 36.12
+  cv_relevance_score: number | null;
+  score_domain_relevance: number | null;
+  score_scale_match: number | null;
+  score_skills_depth: number | null;
+  score_seniority_signals: number | null;
+  score_trajectory: number | null;
 }
 
 /**
@@ -51,6 +58,40 @@ function matchScoreColor(score: number): string {
   if (score >= 70) return '#16a34a';
   if (score >= 45) return '#f59e0b';
   return '#dc2626';
+}
+
+// Background match label — Requirement 36.12
+function getBackgroundMatchLabel(cvRelevanceScore: number | null): { label: string; color: string; bg: string } {
+  const score = cvRelevanceScore ?? 0.5;
+  if (score >= 0.7) return { label: 'Strong background match', color: '#16a34a', bg: '#dcfce7' };
+  if (score >= 0.4) return { label: 'Relevant background', color: '#92400e', bg: '#fef3c7' };
+  return { label: 'Limited background match', color: '#dc2626', bg: '#fef2f2' };
+}
+
+// Top two contributing criteria — Requirement 36.12
+const CRITERION_LABELS: Record<string, string> = {
+  domain_relevance: 'Domain Relevance',
+  scale_match: 'Scale Match',
+  skills_depth: 'Skills Depth',
+  seniority_signals: 'Seniority Signals',
+  trajectory: 'Trajectory',
+};
+
+function getTopTwoCriteria(candidate: ReviewCandidate): Array<{ label: string; dots: string }> {
+  const scores = [
+    { key: 'domain_relevance', score: candidate.score_domain_relevance ?? 0 },
+    { key: 'scale_match', score: candidate.score_scale_match ?? 0 },
+    { key: 'skills_depth', score: candidate.score_skills_depth ?? 0 },
+    { key: 'seniority_signals', score: candidate.score_seniority_signals ?? 0 },
+    { key: 'trajectory', score: candidate.score_trajectory ?? 0 },
+  ];
+  // Sort by score descending
+  scores.sort((a, b) => b.score - a.score);
+  return scores.slice(0, 2).filter(s => s.score > 0).map(s => ({
+    label: CRITERION_LABELS[s.key] ?? s.key,
+    // 0 = no dots, 1 = ●●, 2 = ●●● (trajectory max is 1, so 1 = ●●)
+    dots: s.key === 'trajectory' ? (s.score >= 1 ? '●●' : '') : (s.score >= 2 ? '●●●' : s.score >= 1 ? '●●' : ''),
+  }));
 }
 
 interface Props {
@@ -92,7 +133,7 @@ export default function CandidateReviewPage({ params }: Props) {
       // Fetch review queue for this role (unreviewed candidates)
       const { data: queueData, error: qErr } = await supabase
         .from('review_queue')
-        .select('id,candidate_id,skills_overlap_count,mcq_score,voice_score,profile_completeness')
+        .select('id,candidate_id,skills_overlap_count,mcq_score,voice_score,profile_completeness,cv_relevance_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory')
         .eq('role_id', roleId)
         .eq('hirer_reviewed', false)
         .order('rank', { ascending: true })
@@ -123,6 +164,12 @@ export default function CandidateReviewPage({ params }: Props) {
           extracted_projects: (candidate?.extracted_projects ?? []) as Array<{ description: string; scale: string | null }>,
           extracted_scale: candidate?.extracted_scale ?? null,
           integrity_score: (assessment as { integrity_score?: string | null } | null)?.integrity_score ?? null,
+          cv_relevance_score: (entry as { cv_relevance_score?: number | null }).cv_relevance_score ?? null,
+          score_domain_relevance: (entry as { score_domain_relevance?: number | null }).score_domain_relevance ?? null,
+          score_scale_match: (entry as { score_scale_match?: number | null }).score_scale_match ?? null,
+          score_skills_depth: (entry as { score_skills_depth?: number | null }).score_skills_depth ?? null,
+          score_seniority_signals: (entry as { score_seniority_signals?: number | null }).score_seniority_signals ?? null,
+          score_trajectory: (entry as { score_trajectory?: number | null }).score_trajectory ?? null,
         } as ReviewCandidate;
       }));
 
@@ -242,6 +289,25 @@ export default function CandidateReviewPage({ params }: Props) {
                 ))}
               </div>
             </div>
+
+            {/* Background match label and top criteria — Requirement 36.12 */}
+            {candidate.cv_relevance_score !== null && (
+              <div style={{ marginBottom: '16px' }}>
+                <span style={{
+                  display: 'inline-block', borderRadius: '20px', padding: '4px 12px',
+                  fontSize: '13px', fontWeight: 600,
+                  backgroundColor: getBackgroundMatchLabel(candidate.cv_relevance_score).bg,
+                  color: getBackgroundMatchLabel(candidate.cv_relevance_score).color,
+                }}>
+                  {getBackgroundMatchLabel(candidate.cv_relevance_score).label}
+                </span>
+                {getTopTwoCriteria(candidate).length > 0 && (
+                  <p style={{ fontSize: '12px', color: '#6b7280', marginTop: '6px' }}>
+                    Matched on: {getTopTwoCriteria(candidate).map(c => `${c.label} ${c.dots}`).join(' · ')}
+                  </p>
+                )}
+              </div>
+            )}
 
             <div style={styles.metaGrid}>
               <div style={styles.metaItem}><span style={styles.metaLabel}>Experience</span><span style={styles.metaValue}>{candidate.years_experience} yrs</span></div>

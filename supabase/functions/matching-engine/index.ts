@@ -33,6 +33,7 @@ import {
   type EligibilityResult,
 } from "./eligibility.ts";
 import { computeRankScore, computeSelectivityScore, type RankingInputs, type RankingResult } from "./ranking.ts";
+import { scoreCvRelevanceWithCriteria, DEFAULT_WEIGHTS, type CvRelevanceResult, type WeightConfig } from "./cv-relevance-scorer.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -138,7 +139,7 @@ async function fetchRole(
 ): Promise<RoleEligibilityData | null> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one")
+    .select("id, category, required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory")
     .eq("id", roleId)
     .eq("is_active", true)
     .single();
@@ -153,7 +154,7 @@ async function fetchActiveRoles(
 ): Promise<RoleEligibilityData[]> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one")
+    .select("id, category, required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory")
     .eq("is_active", true);
 
   if (error || !data) return [];
@@ -485,6 +486,8 @@ Score objectively on experience relevance only. Do not infer or factor in gender
       },
       body: JSON.stringify({
         model: "claude-haiku-4-5",
+        temperature: 0, // Requirement 36.14: deterministic output for all Claude calls
+        top_k: 1,       // Requirement 36.14: deterministic output for all Claude calls
         max_tokens: 256,
         messages: [{ role: "user", content: prompt }],
       }),
@@ -538,16 +541,28 @@ async function processPair(
   const { yesCount, totalSeen } = await fetchSelectivityData(serviceClient, candidate.id);
   const selectivityScore = computeSelectivityScore(yesCount, totalSeen);
 
-  // Compute CV relevance score via Claude (Requirement 27.6)
+  // Compute CV relevance score via Claude with five-criterion rubric (Requirement 36.6)
   // Uses private_job_context from role — never logged, never exposed to candidates
-  const cvRelevanceScore = await scoreCvRelevance(
-    candidate as CandidateEligibilityData & {
-      extracted_projects?: unknown;
-      extracted_scale?: string | null;
-      extracted_experience_timeline?: unknown;
-    },
-    role as RoleEligibilityData & { private_job_context?: string | null; week_one?: string }
-  );
+  const roleWeights: WeightConfig = {
+    weight_domain_relevance: (role as unknown as Record<string, number>).weight_domain_relevance ?? DEFAULT_WEIGHTS.weight_domain_relevance,
+    weight_scale_match: (role as unknown as Record<string, number>).weight_scale_match ?? DEFAULT_WEIGHTS.weight_scale_match,
+    weight_skills_depth: (role as unknown as Record<string, number>).weight_skills_depth ?? DEFAULT_WEIGHTS.weight_skills_depth,
+    weight_seniority_signals: (role as unknown as Record<string, number>).weight_seniority_signals ?? DEFAULT_WEIGHTS.weight_seniority_signals,
+    weight_trajectory: (role as unknown as Record<string, number>).weight_trajectory ?? DEFAULT_WEIGHTS.weight_trajectory,
+  };
+
+  const cvRelevanceResult: CvRelevanceResult = await scoreCvRelevanceWithCriteria({
+    privateJobContext: (role as RoleEligibilityData & { private_job_context?: string | null }).private_job_context,
+    requiredSkills: role.required_skills ?? [],
+    weekOne: (role as RoleEligibilityData & { week_one?: string }).week_one ?? "",
+    extractedProjects: (candidate as CandidateEligibilityData & { extracted_projects?: unknown }).extracted_projects,
+    extractedScale: (candidate as CandidateEligibilityData & { extracted_scale?: string | null }).extracted_scale ?? null,
+    extractedExperienceTimeline: (candidate as CandidateEligibilityData & { extracted_experience_timeline?: unknown }).extracted_experience_timeline,
+    weights: roleWeights,
+    anthropicApiKey: ANTHROPIC_API_KEY,
+  });
+
+  const cvRelevanceScore = cvRelevanceResult.cv_relevance_score;
 
   // Compute experience match score (1.0 = exact, 0.5 = within 1 band, 0.0 = outside)
   const { experienceBandIndex } = await import("./eligibility.ts");
@@ -592,10 +607,29 @@ async function processPair(
 
     // Upsert into review_queue (selectivity_score stored via ranking.components)
     await upsertReviewQueueEntry(serviceClient, eligibility, ranking, rankingInputs, candidate.last_active_at);
+
+    // Store raw criterion scores on review_queue row — Requirement 36.6
+    if (cvRelevanceResult.criterion_scores) {
+      const { error: criterionUpdateError } = await serviceClient
+        .from("review_queue")
+        .update({
+          score_domain_relevance: cvRelevanceResult.criterion_scores.domain_relevance,
+          score_scale_match: cvRelevanceResult.criterion_scores.scale_match,
+          score_skills_depth: cvRelevanceResult.criterion_scores.skills_depth,
+          score_seniority_signals: cvRelevanceResult.criterion_scores.seniority_signals,
+          score_trajectory: cvRelevanceResult.criterion_scores.trajectory,
+        })
+        .eq("role_id", eligibility.role_id)
+        .eq("candidate_id", eligibility.candidate_id);
+
+      if (criterionUpdateError) {
+        console.error("review_queue criterion scores update failed:", criterionUpdateError.message);
+      }
+    }
   }
 
   // Audit log — every eligibility check result and ranking score components.
-  // Requirements 13.4, 16.5
+  // Requirements 13.4, 16.5, 36.9
   await appendAuditLog(
     serviceClient,
     MATCHING_ENGINE_ACTOR_ID,
@@ -618,6 +652,21 @@ async function processPair(
         cv_relevance_score: rankingInputs.cv_relevance_score ?? 0.5,
         // private_job_context_used: true/false — content never logged (Req 27.10)
         private_job_context_used: !!(role as RoleEligibilityData & { private_job_context?: string | null }).private_job_context,
+      },
+      // CV relevance breakdown — Requirement 36.9
+      cv_relevance_breakdown: {
+        criterion_scores: cvRelevanceResult.criterion_scores,
+        weights_used: roleWeights,
+        cv_relevance_score: cvRelevanceResult.cv_relevance_score,
+        used_fallback: cvRelevanceResult.used_fallback,
+        fallback_reason: cvRelevanceResult.fallback_reason ?? null,
+        used_custom_weights: (
+          roleWeights.weight_domain_relevance !== DEFAULT_WEIGHTS.weight_domain_relevance ||
+          roleWeights.weight_scale_match !== DEFAULT_WEIGHTS.weight_scale_match ||
+          roleWeights.weight_skills_depth !== DEFAULT_WEIGHTS.weight_skills_depth ||
+          roleWeights.weight_seniority_signals !== DEFAULT_WEIGHTS.weight_seniority_signals ||
+          roleWeights.weight_trajectory !== DEFAULT_WEIGHTS.weight_trajectory
+        ),
       },
       ranking_result: ranking
         ? {

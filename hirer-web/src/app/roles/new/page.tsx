@@ -12,6 +12,37 @@ const EXPERIENCE_OPTIONS = ['0-2','3-5','6-10','10+'];
 const WORK_PREFS = ['Remote','Hybrid','On-site'];
 const TEAM_SIZES = ['1-5','6-15','16-50','51-200','200+'];
 
+// ---------------------------------------------------------------------------
+// Matching weight configuration — Requirement 36
+// ---------------------------------------------------------------------------
+const RANK_WEIGHTS = [35, 25, 20, 12, 8] as const;
+
+interface WeightCriterion {
+  key: 'domain_relevance' | 'scale_match' | 'skills_depth' | 'seniority_signals' | 'trajectory';
+  label: string;
+  helper: string;
+}
+
+const CRITERIA: WeightCriterion[] = [
+  { key: 'domain_relevance', label: 'Domain Relevance', helper: 'Have they worked in a similar industry or problem space?' },
+  { key: 'scale_match', label: 'Scale Match', helper: 'Have they worked at similar scale to what you need?' },
+  { key: 'skills_depth', label: 'Skills Depth', helper: 'Can you see evidence of required skills in their actual work?' },
+  { key: 'seniority_signals', label: 'Seniority Signals', helper: 'Do they show ownership, leadership, and decision making?' },
+  { key: 'trajectory', label: 'Trajectory', helper: 'Is their career moving toward this kind of role?' },
+];
+
+function rankToWeights(order: WeightCriterion['key'][]): Record<WeightCriterion['key'], number> {
+  const weights: Record<string, number> = {};
+  order.forEach((key, index) => { weights[key] = RANK_WEIGHTS[index]; });
+  return weights as Record<WeightCriterion['key'], number>;
+}
+
+const PRESETS = [
+  { name: 'Experienced specialist', description: 'For senior hires where deep domain knowledge matters most.', order: ['domain_relevance', 'skills_depth', 'scale_match', 'seniority_signals', 'trajectory'] as WeightCriterion['key'][] },
+  { name: 'High potential fast learner', description: 'For roles where trajectory and adaptability matter more than experience.', order: ['trajectory', 'skills_depth', 'domain_relevance', 'scale_match', 'seniority_signals'] as WeightCriterion['key'][] },
+  { name: 'Scale and execution', description: 'For fast scaling companies where operating at scale is critical.', order: ['scale_match', 'skills_depth', 'seniority_signals', 'domain_relevance', 'trajectory'] as WeightCriterion['key'][] },
+];
+
 interface MCQQuestion {
   id?: string;
   question_text: string;
@@ -41,6 +72,11 @@ export default function NewRolePage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  // Matching weight configuration state — Requirement 36
+  const [criteriaOrder, setCriteriaOrder] = useState<WeightCriterion['key'][]>(
+    CRITERIA.map(c => c.key)
+  );
+  const [formulaConfirmed, setFormulaConfirmed] = useState(false);
   const supabase = createClient();
 
   const toggleSkill = useCallback((arr: 'required_skills' | 'nice_to_have_skills', skill: string, max: number) => {
@@ -77,6 +113,11 @@ export default function NewRolePage() {
     // Voice question is required — candidates need it for the voice assessment
     if (!voiceQuestion.question_text.trim() || !voiceQuestion.tag.trim()) {
       setError('A voice question is required. Candidates will record a response to it during their assessment.');
+      return;
+    }
+    // Matching formula confirmation — Requirement 36.4
+    if (!formulaConfirmed) {
+      setError('You must review and confirm the matching formula before posting.');
       return;
     }
 
@@ -143,6 +184,7 @@ export default function NewRolePage() {
       }
 
       // Step 3: Post the role with MCQ and voice question IDs
+      const weights = rankToWeights(criteriaOrder);
       const res = await fetch(edgeFunctionUrl('role-post'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
@@ -152,6 +194,12 @@ export default function NewRolePage() {
           salary_max: parseInt(form.salary_max, 10),
           mcq_question_ids: mcqQuestionIds,
           voice_question_id: voiceQuestionId,
+          weight_domain_relevance: weights.domain_relevance,
+          weight_scale_match: weights.scale_match,
+          weight_skills_depth: weights.skills_depth,
+          weight_seniority_signals: weights.seniority_signals,
+          weight_trajectory: weights.trajectory,
+          matching_formula_confirmed: formulaConfirmed,
         }),
       });
       const data = await res.json() as { error?: string };
@@ -202,6 +250,87 @@ export default function NewRolePage() {
         </Field>
 
         <Field label="Experience needed *"><select style={styles.input} value={form.experience_needed} onChange={(e) => setForm((p) => ({ ...p, experience_needed: e.target.value }))} required><option value="">Select</option>{EXPERIENCE_OPTIONS.map((o) => <option key={o}>{o}</option>)}</select></Field>
+
+        {/* Matching weight configuration — Requirement 36 */}
+        <section style={styles.section}>
+          <h2 style={styles.sectionHeading}>What matters most for this role?</h2>
+          <p style={{ fontSize: '13px', color: '#6b7280', marginBottom: '12px' }}>
+            Rank from most to least important. This determines how candidates are scored and ranked for you.
+          </p>
+
+          {/* Presets */}
+          <div style={{ display: 'flex', gap: '8px', marginBottom: '16px', flexWrap: 'wrap' }}>
+            {PRESETS.map((preset) => (
+              <button
+                key={preset.name}
+                type="button"
+                style={{ padding: '6px 12px', borderRadius: '20px', border: '1px solid #d1d5db', fontSize: '12px', cursor: 'pointer', backgroundColor: '#fff' }}
+                onClick={() => { setCriteriaOrder([...preset.order]); setFormulaConfirmed(false); }}
+                title={preset.description}
+              >
+                {preset.name}
+              </button>
+            ))}
+          </div>
+
+          {/* Drag-to-rank list (up/down buttons) */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {criteriaOrder.map((key, idx) => {
+              const criterion = CRITERIA.find(c => c.key === key)!;
+              const weight = RANK_WEIGHTS[idx];
+              return (
+                <div key={key} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 14px', border: '1px solid #e5e7eb', borderRadius: '8px', backgroundColor: '#f9fafb' }}>
+                  <span style={{ fontSize: '14px', fontWeight: 700, color: '#6b7280', minWidth: '20px' }}>{idx + 1}</span>
+                  <div style={{ flex: 1 }}>
+                    <span style={{ fontSize: '14px', fontWeight: 600, color: '#111827' }}>{criterion.label}</span>
+                    <span style={{ fontSize: '12px', color: '#9ca3af', marginLeft: '8px' }}>{criterion.helper}</span>
+                  </div>
+                  <span style={{ fontSize: '13px', fontWeight: 600, color: '#2563eb', minWidth: '40px', textAlign: 'right' }}>{weight}pts</span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                    <button type="button" disabled={idx === 0} style={{ border: 'none', background: 'none', cursor: idx === 0 ? 'not-allowed' : 'pointer', opacity: idx === 0 ? 0.3 : 1, fontSize: '14px' }}
+                      onClick={() => { const newOrder = [...criteriaOrder]; [newOrder[idx - 1], newOrder[idx]] = [newOrder[idx], newOrder[idx - 1]]; setCriteriaOrder(newOrder); setFormulaConfirmed(false); }}
+                      aria-label={`Move ${criterion.label} up`}>▲</button>
+                    <button type="button" disabled={idx === 4} style={{ border: 'none', background: 'none', cursor: idx === 4 ? 'not-allowed' : 'pointer', opacity: idx === 4 ? 0.3 : 1, fontSize: '14px' }}
+                      onClick={() => { const newOrder = [...criteriaOrder]; [newOrder[idx], newOrder[idx + 1]] = [newOrder[idx + 1], newOrder[idx]]; setCriteriaOrder(newOrder); setFormulaConfirmed(false); }}
+                      aria-label={`Move ${criterion.label} down`}>▼</button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Live preview */}
+          <p style={{ fontSize: '13px', color: '#374151', marginTop: '12px', fontStyle: 'italic' }}>
+            Candidates who match on <strong>{CRITERIA.find(c => c.key === criteriaOrder[0])?.label}</strong> and <strong>{CRITERIA.find(c => c.key === criteriaOrder[1])?.label}</strong> will rank highest for this role.
+          </p>
+        </section>
+
+        {/* Formula confirmation — Requirement 36.4 */}
+        <section style={{ border: '1px solid #e5e7eb', borderRadius: '12px', padding: '20px', marginBottom: '24px', backgroundColor: '#f9fafb' }}>
+          <p style={{ fontSize: '14px', fontWeight: 600, color: '#111827', marginBottom: '12px' }}>Matching formula summary</p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: '16px' }}>
+            {criteriaOrder.map((key, idx) => {
+              const criterion = CRITERIA.find(c => c.key === key)!;
+              return (
+                <span key={key} style={{ fontSize: '13px', color: '#374151' }}>
+                  {criterion.label}: <strong>{RANK_WEIGHTS[idx]} points</strong>
+                  {idx === 0 ? ' (most important)' : idx === 4 ? ' (least important)' : ''}
+                </span>
+              );
+            })}
+          </div>
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={formulaConfirmed}
+              onChange={(e) => setFormulaConfirmed(e.target.checked)}
+              style={{ marginTop: '3px' }}
+            />
+            <span style={{ fontSize: '13px', color: '#374151', lineHeight: '1.5' }}>
+              I have reviewed the matching criteria and weights for this role. I understand candidates will be ranked based on these priorities.
+            </span>
+          </label>
+        </section>
         <Field label="Work preference *"><select style={styles.input} value={form.work_preference} onChange={(e) => setForm((p) => ({ ...p, work_preference: e.target.value }))} required><option value="">Select</option>{WORK_PREFS.map((o) => <option key={o}>{o}</option>)}</select></Field>
         <Field label="City *"><input style={styles.input} value={form.city} onChange={(e) => setForm((p) => ({ ...p, city: e.target.value }))} required /></Field>
 

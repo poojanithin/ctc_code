@@ -19,6 +19,14 @@ interface Role {
   is_active: boolean;
   _reviewed_count?: number;
   _match_count?: number;
+  // Matching weight configuration — Requirement 36
+  weight_domain_relevance?: number;
+  weight_scale_match?: number;
+  weight_skills_depth?: number;
+  weight_seniority_signals?: number;
+  weight_trajectory?: number;
+  matching_formula_confirmed?: boolean;
+  matching_formula_confirmed_at?: string | null;
 }
 
 const COMPANY_SIZES = ['1-10', '11-50', '51-200', '201-500', '500+'];
@@ -128,7 +136,7 @@ export default function DashboardPage() {
   const fetchRoles = useCallback(async (hId: string) => {
     const { data: rolesData, error: rolesErr } = await supabase
       .from('roles')
-      .select('id,title,posted_at,expires_at,is_active')
+      .select('id,title,posted_at,expires_at,is_active,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory,matching_formula_confirmed,matching_formula_confirmed_at')
       .eq('hirer_id', hId)
       .order('posted_at', { ascending: false });
 
@@ -195,7 +203,7 @@ export default function DashboardPage() {
       // Fetch original role data to copy to new role — Requirement 31.11
       const { data: originalRole } = await supabase
         .from('roles')
-        .select('title,category,week_one,required_skills,nice_to_have_skills,experience_needed,work_preference,city,salary_min,salary_max,team_size,private_job_context,repost_count')
+        .select('title,category,week_one,required_skills,nice_to_have_skills,experience_needed,work_preference,city,salary_min,salary_max,team_size,private_job_context,repost_count,country,who_can_apply,visa_sponsorship_available,relocation_support_available,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory')
         .eq('id', roleId)
         .single();
 
@@ -224,6 +232,10 @@ export default function DashboardPage() {
           experience_needed: originalRole.experience_needed,
           work_preference: originalRole.work_preference,
           city: originalRole.city,
+          country: (originalRole as { country?: string }).country ?? 'United Kingdom',
+          who_can_apply: (originalRole as { who_can_apply?: string }).who_can_apply ?? 'anyone',
+          visa_sponsorship_available: (originalRole as { visa_sponsorship_available?: boolean }).visa_sponsorship_available ?? false,
+          relocation_support_available: (originalRole as { relocation_support_available?: boolean }).relocation_support_available ?? false,
           salary_min: originalRole.salary_min,
           salary_max: originalRole.salary_max,
           team_size: originalRole.team_size,
@@ -232,6 +244,12 @@ export default function DashboardPage() {
           voice_question_id: voiceQuestionId,
           reposted_from: roleId,
           repost_count: originalRole.repost_count ?? 0,
+          // Copy weight configuration from original role — Requirement 36.5 AC7
+          weight_domain_relevance: (originalRole as { weight_domain_relevance?: number }).weight_domain_relevance ?? 25,
+          weight_scale_match: (originalRole as { weight_scale_match?: number }).weight_scale_match ?? 20,
+          weight_skills_depth: (originalRole as { weight_skills_depth?: number }).weight_skills_depth ?? 25,
+          weight_seniority_signals: (originalRole as { weight_seniority_signals?: number }).weight_seniority_signals ?? 20,
+          weight_trajectory: (originalRole as { weight_trajectory?: number }).weight_trajectory ?? 10,
         }),
       });
 
@@ -291,6 +309,11 @@ export default function DashboardPage() {
                   </a>
                   {!role.is_active && <span style={s.badge}>Archived</span>}
                   {isExpired && role.is_active && <span style={{ ...s.badge, backgroundColor: '#fef3c7', color: '#92400e' }}>Expired</span>}
+                  {role.matching_formula_confirmed && (
+                    <span style={{ ...s.badge, backgroundColor: '#dcfce7', color: '#16a34a' }} title={`Confirmed on ${role.matching_formula_confirmed_at ? new Date(role.matching_formula_confirmed_at).toLocaleDateString('en-GB') : ''}`}>
+                      Formula confirmed
+                    </span>
+                  )}
                 </span>
                 <span style={s.colSm}>{new Date(role.posted_at).toLocaleDateString('en-GB')}</span>
                 <span style={s.colSm}>{new Date(role.expires_at).toLocaleDateString('en-GB')}</span>

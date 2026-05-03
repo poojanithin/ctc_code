@@ -245,6 +245,8 @@ async function extractFromClaude(pdfBase64: string, mode: "onboarding" | "update
     },
     body: JSON.stringify({
       model: "claude-haiku-4-5",
+      temperature: 0, // Requirement 36.14: deterministic output for all Claude calls
+      top_k: 1,       // Requirement 36.14: deterministic output for all Claude calls
       max_tokens: 2048,
       messages: [
         {
