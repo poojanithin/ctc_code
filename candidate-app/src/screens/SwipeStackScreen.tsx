@@ -55,6 +55,8 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
   // Track which role IDs have been permanently dismissed (not interested)
   // so we can exclude them on re-fetch
   const dismissedIds = useRef<Set<string>>(new Set());
+  // When true, we've just reordered the deck after a skip — remount the swiper
+  const [swiperKey, setSwiperKey] = useState(0);
 
   const fetchRoles = useCallback(async () => {
     setLoading(true);
@@ -179,23 +181,21 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
   // ---------------------------------------------------------------------------
   // Skip for now — swipe down
   // No DB record. Card moves to the end of the local queue.
+  // We remount the swiper (via key change) so it re-renders from index 0
+  // with the reordered array — avoids the empty-state bug.
   // ---------------------------------------------------------------------------
   const onSwipedBottom = useCallback((index: number) => {
-    const role = roles[index];
-    if (!role) return;
-
-    // Move this card to the end of the roles array so it comes back
     setRoles(prev => {
+      if (prev.length <= 1) return prev; // nothing to reorder
       const next = [...prev];
       const [skipped] = next.splice(index, 1);
       next.push(skipped);
       return next;
     });
-    // Keep cardIndex pointing at the same position (next card slides in)
-    // The swiper has already advanced its internal index — we just need to
-    // keep our array in sync. Since we moved the card to the end, the
-    // current index now points to what was the next card.
-  }, [roles]);
+    // Reset to index 0 and remount the swiper so it shows the next card
+    setCardIndex(0);
+    setSwiperKey(k => k + 1);
+  }, []);
 
   // All cards swiped — show empty state
   const onSwipedAll = useCallback(() => {
@@ -288,7 +288,7 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
         {/* Swipe hint */}
         <View style={styles.hintRow}>
           <Text style={styles.hint}>← Not interested</Text>
-          <Text style={styles.hint}>↓ Later</Text>
+          {roles.length > 1 && <Text style={styles.hint}>↓ Later</Text>}
           <Text style={styles.hint}>Apply →</Text>
         </View>
       </View>
@@ -309,13 +309,14 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
       ) : null}
 
       <Swiper
+        key={swiperKey}
         ref={swiperRef}
         cards={roles}
         cardIndex={cardIndex}
         renderCard={renderCard}
         onSwipedRight={onSwipedRight}
         onSwipedLeft={onSwipedLeft}
-        onSwipedBottom={onSwipedBottom}
+        onSwipedBottom={roles.length > 1 ? onSwipedBottom : undefined}
         onSwipedAll={onSwipedAll}
         stackSize={3}
         stackSeparation={12}
@@ -336,13 +337,15 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
               wrapper: { flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'flex-start', marginTop: 30, marginLeft: 30 },
             },
           },
-          bottom: {
-            title: 'LATER',
-            style: {
-              label: { color: '#6b7280', fontSize: 18, fontWeight: '800', borderWidth: 3, borderColor: '#6b7280', borderRadius: 8, padding: 8 },
-              wrapper: { flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', marginBottom: 30 },
+          ...(roles.length > 1 ? {
+            bottom: {
+              title: 'LATER',
+              style: {
+                label: { color: '#6b7280', fontSize: 18, fontWeight: '800', borderWidth: 3, borderColor: '#6b7280', borderRadius: 8, padding: 8 },
+                wrapper: { flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', marginBottom: 30 },
+              },
             },
-          },
+          } : {}),
         }}
         backgroundColor="transparent"
         cardStyle={styles.card}
@@ -353,7 +356,7 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
         swipeBackCard={false}
       />
 
-      {/* Three action buttons */}
+      {/* Three action buttons — skip only shown when more than one card */}
       <View style={styles.actionRow}>
         {/* Not interested */}
         <TouchableOpacity
@@ -366,16 +369,18 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
           <Text style={styles.btnLabel}>No</Text>
         </TouchableOpacity>
 
-        {/* Skip for now */}
-        <TouchableOpacity
-          style={[styles.actionBtn, styles.skipBtn]}
-          onPress={() => swiperRef.current?.swipeBottom()}
-          accessibilityRole="button"
-          accessibilityLabel="Skip this role for now"
-        >
-          <Text style={styles.skipBtnText}>↓</Text>
-          <Text style={styles.btnLabel}>Later</Text>
-        </TouchableOpacity>
+        {/* Skip for now — only when multiple cards */}
+        {roles.length > 1 && (
+          <TouchableOpacity
+            style={[styles.actionBtn, styles.skipBtn]}
+            onPress={() => swiperRef.current?.swipeBottom()}
+            accessibilityRole="button"
+            accessibilityLabel="Skip this role for now"
+          >
+            <Text style={styles.skipBtnText}>↓</Text>
+            <Text style={styles.btnLabel}>Later</Text>
+          </TouchableOpacity>
+        )}
 
         {/* Apply */}
         <TouchableOpacity
