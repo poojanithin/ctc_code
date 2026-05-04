@@ -5,41 +5,82 @@ A two-sided hiring platform that removes bias, noise, and friction from recruiti
 ## What It Does
 
 - **Candidates** build structured profiles, complete MCQ and voice assessments, and swipe on roles
-- **Hirers** post roles with custom questions, review candidates, and swipe on applicants
-- **Matches** happen when both sides swipe yes, revealing full contact details instantly
+- **Hirers** post roles with custom questions, configure matching weights, review candidates, and swipe on applicants
+- **Matches** happen when both sides swipe yes, revealing contact details via masked email relay
 - **Anti-discrimination** is enforced technically, not by policy. No demographic fields exist in the system
+- **Ghost job prevention** ensures every listed role is actively hiring with auto-expiry, repost gates, and accountability scoring
 
 ## Project Structure
 
 ```
 candidate-app/          React Native (Expo) mobile app for iOS and Android
+  .maestro/             Maestro mobile E2E flow tests
 hirer-web/              Next.js web app for hirers
+  tests/                Playwright E2E tests
 supabase/               Backend: PostgreSQL, Auth, Storage, Edge Functions, Realtime
-  functions/            Serverless functions for assessments, matching, notifications
-  migrations/           Database schema and RLS policies
+  functions/            Serverless edge functions (Deno)
+  migrations/           Database schema and RLS policies (20240001-20240026)
+  tests/                Unit tests, property-based tests, integration tests
+    e2e/                API integration tests against deployed edge functions
+    helpers/            Node.js re-implementations of Deno logic for testing
+.github/workflows/      CI pipeline (test.yml, pr-check.yml)
+.kiro/specs/            Feature specs (requirements, design, tasks)
 ```
 
 ## Tech Stack
 
-- **Frontend (Candidates)** — React Native with Expo
-- **Frontend (Hirers)** — Next.js
-- **Backend** — Supabase (PostgreSQL, Auth, Storage, Realtime, Edge Functions)
-- **External APIs** — Deepgram (voice transcription), Anthropic Claude (voice scoring + CV extraction), Expo Push (notifications)
+- **Frontend (Candidates)** -- React Native with Expo, react-native-deck-swiper
+- **Frontend (Hirers)** -- Next.js 14 (App Router)
+- **Backend** -- Supabase (PostgreSQL, Auth, Storage, Realtime, Edge Functions on Deno)
+- **AI** -- Anthropic Claude (CV extraction, voice scoring, CV relevance scoring with deterministic settings)
+- **Transcription** -- Deepgram Nova-2
+- **Notifications** -- Expo Push, SendGrid
+- **Testing** -- Jest, fast-check (PBT), Playwright, Maestro
 
 ## Key Features
 
+### Candidate Experience
 - Structured profiles only (no free text, no photos)
-- CV upload with Claude-powered structured data extraction (skills, projects, experience timeline — no personal data stored)
-- Timed MCQ assessments with tab-switch detection
+- CV upload with Claude-powered structured data extraction
+- Three-action swipe: Apply (right), Not interested (left), Skip for now (down)
+- Timed MCQ assessments with tab-switch detection and anti-photography protection
 - Voice note recording with AI scoring
-- Tinder-style swipe UI for both sides
-- Matching engine with bias-free ranking
-- Realtime match notifications
-- GDPR-compliant account deletion
-- Audit trail for all decisions
+- Calm moment (breathing exercise) before assessments
+- Posting age labels on role cards ("Posted today" / "Posted 3 days ago" / "Expires today")
+- Screenshot and screen recording prevention on all screens
+- 10 active application limit with slot management
+
+### Hirer Experience
+- Structured role posting with MCQ and voice questions
+- Configurable matching weights (drag-to-rank with 3 presets)
+- Mandatory formula confirmation before posting
+- Candidate review queue with keyboard navigation
+- Background match labels and top-two criteria indicators
+- Ghost job prevention with repost gates, cooldowns, and accountability scoring
+- Masked email relay for all match communication
+
+### Platform
+- Matching engine with weighted ranking formula
+- Deterministic Claude scoring (temperature 0, top_k 1 on all calls)
+- Visa/relocation/location matching with region-based eligibility
+- Selectivity score rewards candidates who apply selectively
+- Assessment integrity scoring (tab switches, screenshot attempts, speed flags, decoy questions)
+- 7-day auto-expiry on all roles with 24-hour repost cooldown
+- 3-repost limit per role chain
+- Hirer accountability scoring (internal, never shown)
+- Audit trail for all decisions with 90-day retention
 - Row-level security on all database tables
+- GDPR-compliant account deletion
 
 ## Getting Started
+
+### Prerequisites
+
+- Node.js 20+
+- npm
+- Supabase CLI (`npx supabase`)
+- Expo CLI (for candidate app)
+- Maestro CLI (for mobile E2E tests, optional)
 
 ### Environment Variables
 
@@ -57,36 +98,43 @@ EXPO_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
 
 **Supabase Edge Functions** (set via Supabase dashboard or CLI)
 ```
+SUPABASE_URL
+SUPABASE_ANON_KEY
 SUPABASE_SERVICE_ROLE_KEY
 ANTHROPIC_API_KEY
 DEEPGRAM_API_KEY
 SENDGRID_API_KEY
 EXPO_ACCESS_TOKEN
+MAIL_DOMAIN              (for relay addresses, default: mail.cutthecrap.io)
 ```
 
 ### Database Setup
 
-Run migrations in order via Supabase dashboard SQL editor or CLI:
+Push all migrations:
 
 ```bash
+cd supabase
 npx supabase db push
 ```
 
-Migrations are in `supabase/migrations/` and must run in order:
-1. `20240001000000_initial_schema.sql` — Core tables
-2. `20240002000000_rls_policies.sql` — Row-level security
-3. `20240003000000_voice_scorer_webhook.sql` — Voice scoring pipeline
-4. `20240004000000_role_expiry_cron.sql` — Role expiry scheduler
-5. `20240005000000_assessments_mcq_answers.sql` — MCQ answer storage
-6. `20240006000000_assessment_gate_trigger.sql` — Assessment gate
-7. `20240007000000_application_expiry_cron.sql` — Application expiry scheduler
-8. `20240008000000_candidate_deactivation_cron.sql` — Inactivity deactivation
-9. `20240009000000_skills_lookup.sql` — Skills reference data
-10. `20240010000000_candidates_insert_policy.sql` — Candidate RLS insert
-11. `20240011000000_roles_candidate_read_policy.sql` — Role read policy
-12. `20240012000000_voice_scorer_cron.sql` — Voice scorer polling cron
-13. `20240013000000_candidates_selectivity_score.sql` — Selectivity score column
-14. `20240014000000_cv_extraction_fields.sql` — CV extraction fields
+Migrations (20240001 through 20240026):
+- 01-13: Core schema, RLS, cron jobs, skills lookup
+- 14: CV extraction fields
+- 15: Skills governance (canonical skills, abbreviation map)
+- 16: Private job context
+- 17: Match relays (masked email)
+- 18: Operational rules (assessment reports, repost)
+- 19: Location matching (regions, visa, relocation)
+- 20: Assessment integrity (polarisation, decoy, integrity score)
+- 23: Matching weights (per-role weight config, criterion scores)
+- 26: Ghost job prevention (cooldown, accountability, platform config)
+
+### Deploy Edge Functions
+
+```bash
+cd supabase
+npx supabase functions deploy
+```
 
 ### Candidate App
 
@@ -104,76 +152,149 @@ npm install
 npm run dev
 ```
 
-### Backend
+## Testing
 
-Supabase is configured locally via `supabase/config.toml`. Edge Functions are in `supabase/functions/`.
-
-Deploy all edge functions:
+### Unit and Property-Based Tests (240 tests)
 
 ```bash
-npx supabase functions deploy
+cd supabase/tests
+npm install
+npm test
 ```
 
-## Core Flows
+Runs 14 test suites covering:
+- Selectivity score computation and monotonicity
+- Demographic exclusion from eligibility
+- Assessment gate logic
+- Application slot limits
+- Identity reveal guard (P4)
+- Voice score validation and retry
+- MCQ speed flag thresholds
+- Tab switch flagging
+- Auth signup validation
+- Role post validation
+- Matching weight normalisation (8 properties)
+- Ghost job prevention logic (12 properties)
 
-**Candidate Signup** — Email or Google OAuth, then structured profile form
+### API Integration Tests (E2E)
 
-**CV Upload** — Optional PDF upload on the profile screen. Claude extracts skills, projects, and experience timeline. Raw PDF is never stored. Extracted data is shown for candidate review before saving. Re-uploads trigger a 48-hour cooldown before the updated profile goes live in new role queues.
+Requires environment variables: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`
 
-**CV-Driven Onboarding** — New candidates are presented with a CV upload screen as the first step. Claude extracts all profile fields (name, category, skills, experience, city, links, projects). The candidate reviews and edits every field before confirming. A "Fill manually instead" option routes to the existing structured form.
+```bash
+cd supabase/tests
+SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... SUPABASE_ANON_KEY=... \
+  npx jest --runInBand --testPathPattern="e2e" --forceExit
+```
 
-**Assessment Gate** — MCQ test (90s per question, max 10 questions) + voice note (60s max). Both must complete before the candidate appears in any hirer's review queue.
+Tests the full critical path against deployed edge functions:
+- Role post with weights, swipe, MCQ, review queue, identity guard, match, relay
+- Ghost job flagging, repost limits, cooldown enforcement
+- Matching weight storage and validation
 
-**Swiping** — Candidates swipe on roles, hirers swipe on candidates in a review queue ranked by skills overlap, MCQ score, voice score, and selectivity.
+### Playwright (Hirer Web E2E)
 
-**Match Reveal** — When both swipe yes, contact details appear instantly on both sides.
+Requires the Next.js dev server running on localhost:3000.
 
-**Notifications** — Push and email on match, application expiry warnings, new role matches.
+```bash
+cd hirer-web
+npm install
+npx playwright install
+npx playwright test
+```
 
-## Design Principles
+Tests: login, role posting with weights, dashboard, review navigation, repost gate, validation.
 
-1. Bias elimination is a technical constraint, not a policy
-2. Anonymity until match (identity stored separately, joined only when matched)
-3. Assessment gate enforces profile visibility (profiles invisible until assessments complete)
-4. Structured data only (no free text anywhere)
-5. Audit everything (all decisions logged with full inputs)
-6. No raw files stored beyond processing (voice audio deleted after transcription, CV never stored)
+### Maestro (Candidate App Mobile E2E)
 
-## Database
+Requires Maestro CLI and a running iOS Simulator or Android Emulator.
 
-PostgreSQL with Row Level Security (RLS) on every table. Candidates can only access their own data. Hirers can only access their company's data. Identity data is never joined to candidate profiles unless a match exists.
+```bash
+cd candidate-app
+maestro test .maestro/
+```
 
-The voice scorer job queue uses `voice_score_jobs` table with pg_cron polling every minute as a reliable fallback trigger.
+8 flow tests: signup, profile, swipe stack, MCQ, matches, application limit, settings, calm moment.
+
+### CI Pipeline
+
+GitHub Actions runs automatically on push to main and pull requests:
+- **test.yml**: unit tests + e2e tests (with Supabase secrets)
+- **pr-check.yml**: type checks (hirer-web, candidate-app) + unit tests
 
 ## Edge Functions
 
 | Function | Purpose |
 |---|---|
-| `auth-signup` | Candidate and hirer signup, disposable email blocking |
-| `profile-upsert` | Save candidate structured profile |
-| `cv-extract` | PDF upload, Claude extraction, structured data return |
-| `role-post` | Post a role with MCQ and voice questions |
-| `swipe-candidate` | Record candidate swipe, trigger matching engine |
-| `hirer-decision` | Record hirer yes/no, trigger match on mutual yes |
-| `mcq-assessment` | Serve and score MCQ assessments |
+| `auth-signup` | Candidate and hirer signup, disposable email blocking, login tracking |
+| `auth-logout` | Session cleanup |
+| `profile-upsert` | Save candidate structured profile with skills validation |
+| `cv-extract` | PDF upload, Claude extraction, skills normalisation |
+| `role-post` | Post role with questions, weights, repost validation, candidate carry-forward |
+| `swipe-candidate` | Record candidate swipe (apply/dismiss/skip), trigger matching |
+| `hirer-decision` | Record hirer yes/no, trigger match, track review activity |
+| `mcq-assessment` | Serve and score MCQ assessments with integrity checks |
 | `mcq-tab-flag` | Record tab-switch events during MCQ |
 | `voice-upload` | Upload voice recording, enqueue scoring job |
 | `voice-scorer` | Transcribe (Deepgram) + score (Claude), update assessment |
-| `matching-engine` | Eligibility check and ranking for review queue |
-| `notification-worker` | Push and email notifications |
+| `matching-engine` | Eligibility check, CV relevance scoring, weighted ranking |
+| `notification-worker` | Push and email notifications (15 event types) |
 | `question-bank` | CRUD for MCQ and voice questions |
+| `relay-handler` | SendGrid Inbound Parse for masked email relay |
+| `assessment-report` | Candidate reports technical issues during assessment |
 | `application-withdraw` | Candidate withdraws an application |
-| `application-expiry` | Expire pending applications after 72 hours |
-| `role-expiry` | Deactivate roles after 7 days |
+| `application-expiry` | Expire pending applications after 7 days |
+| `role-expiry` | Deactivate roles after 7 days, set repost cooldown |
 | `candidate-deactivation` | Deactivate inactive candidates after 30 days |
 | `account-delete` | GDPR hard delete of candidate data |
+| `ghost-job-monitor` | Detect ghost jobs, nudge hirers, auto-archive (6-hourly cron) |
+| `repost-cooldown-checker` | Backfill repost cooldowns (hourly cron) |
+| `review-rate-calculator` | Calculate review rates and accountability scores (daily cron) |
 
-## Deployment
+## Ranking Formula
 
-Supabase handles hosting, auth, database, storage, and realtime. Edge Functions run on Deno. External APIs (Deepgram, Claude, Expo Push) are called from Edge Functions with server-side API keys only.
+```
+rank_score = (
+  skills_overlap    * 0.35 +
+  mcq_score         * 0.25 +
+  voice_score       * 0.20 +
+  cv_relevance      * 0.10 +
+  selectivity       * 0.05 +
+  profile_complete  * 0.03 +
+  recency           * 0.02
+)
+```
+
+CV relevance uses a five-criterion rubric scored by Claude (domain relevance, scale match, skills depth, seniority signals, trajectory) with per-role configurable weights.
+
+## Design Principles
+
+1. Bias elimination is a technical constraint, not a policy
+2. Anonymity until match (identity stored separately, joined only when matched)
+3. Assessment gate enforces profile visibility
+4. Structured data only (no free text anywhere)
+5. Deterministic scoring (temperature 0 on all Claude calls)
+6. Audit everything (all decisions logged with full inputs)
+7. No raw files stored beyond processing
+8. Ghost job prevention protects candidate time
+9. Candidates never see weights, scores, or the matching formula
+
+## Scheduled Jobs (pg_cron)
+
+| Job | Schedule | Function |
+|-----|----------|----------|
+| Voice scorer polling | Every minute | voice-scorer |
+| Role expiry | Every hour | role-expiry |
+| Application expiry | Every hour | application-expiry |
+| Candidate deactivation | Daily | candidate-deactivation |
+| Ghost job monitor | Every 6 hours | ghost-job-monitor |
+| Repost cooldown checker | Every hour | repost-cooldown-checker |
+| Review rate calculator | Daily at 3 AM | review-rate-calculator |
 
 ## Documentation
 
-- `requirements.md` — Full feature requirements
-- `design.md` — Architecture, data models, correctness properties
-- `tasks.md` — Implementation tasks and status
+Feature specs are in `.kiro/specs/`:
+- `cuthecrap-hiring-platform/` -- Original platform spec
+- `matching-weights/` -- Hirer-configurable matching weights (Req 36)
+- `ghost-job-prevention/` -- Ghost job prevention system (Req 38)
+
+Each spec contains `requirements.md`, `design.md`, and `tasks.md`.
