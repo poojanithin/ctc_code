@@ -119,6 +119,8 @@ export async function seedTestHirer(
     .insert({
       auth_user_id: authUserId,
       company_name: `E2E Test Company ${authUserId.substring(0, 8)}`,
+      company_size: '11-50',
+      industry: 'Technology',
       contact_email: email,
     })
     .select('id')
