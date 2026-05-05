@@ -5,12 +5,14 @@
  * Signup flow:
  *   1. supabase.auth.signUp() — creates auth user
  *   2. If email confirmation required: show message, wait for confirmation
- *   3. After confirmation: user logs in, edge function creates hirers row
- *   4. Redirect to /dashboard
+ *   3. After confirmation: middleware redirects to /dashboard
+ *   4. On /dashboard, onboarding form creates hirers row if needed
  *
  * Login flow:
  *   1. supabase.auth.signInWithPassword()
- *   2. Redirect to /dashboard
+ *   2. window.location.href = '/dashboard' (full page reload so middleware picks up cookies)
+ *
+ * Route protection is handled by middleware.ts — not by this page.
  *
  * Requirements: 9.1, 9.2, 9.3
  */
@@ -25,6 +27,10 @@ const INDUSTRIES = [
   'Media', 'Education', 'Legal', 'Other',
 ];
 
+// Module-level Supabase client — created once, stable across renders.
+// Fixes infinite re-render loop caused by new instance in dependency arrays.
+const supabase = createClient();
+
 export default function AuthPage() {
   const [tab, setTab] = useState<Tab>('signup');
   const [email, setEmail] = useState('');
@@ -35,25 +41,9 @@ export default function AuthPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const supabase = createClient();
 
-  // Handle email confirmation redirect and session detection on mount
+  // Check URL params for confirmation success (from /auth/callback fallback)
   useEffect(() => {
-    // Check if we already have a session (e.g. from email confirmation)
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) {
-        window.location.href = '/dashboard';
-      }
-    });
-
-    // Listen for auth state changes (handles confirmation token in URL hash)
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_IN' && session) {
-        window.location.href = '/dashboard';
-      }
-    });
-
-    // Check URL params for confirmation success
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       if (params.get('confirmed') === 'true') {
@@ -62,9 +52,7 @@ export default function AuthPage() {
         window.history.replaceState({}, '', window.location.pathname);
       }
     }
-
-    return () => subscription.unsubscribe();
-  }, [supabase]);
+  }, []); // empty — runs once on mount only
 
   const handleSignup = useCallback(async () => {
     // Client-side validation
@@ -76,6 +64,7 @@ export default function AuthPage() {
 
     setLoading(true);
     setError(null);
+    setSuccess(null);
 
     try {
       // Step 1: Create auth user
@@ -137,27 +126,26 @@ export default function AuthPage() {
 
       if (!res.ok) {
         const data = await res.json() as { error?: string };
-        // Non-fatal if hirer row already exists (duplicate signup attempt)
         if (!data.error?.toLowerCase().includes('already exists')) {
           console.error('Failed to create hirer record:', data.error);
-          // Still proceed — dashboard will prompt to complete profile if needed
         }
       }
 
-      // Step 3: Redirect to dashboard
+      // Step 3: Redirect to dashboard (full page reload so middleware picks up session cookies)
       window.location.href = '/dashboard';
     } catch {
       setError('Network error. Please check your connection and try again.');
     } finally {
       setLoading(false);
     }
-  }, [email, password, companyName, companySize, industry, supabase]);
+  }, [email, password, companyName, companySize, industry]);
 
   const handleLogin = useCallback(async () => {
     if (!email.trim() || !password) { setError('Email and password are required.'); return; }
 
     setLoading(true);
     setError(null);
+    setSuccess(null);
 
     try {
       const { error: signInErr } = await supabase.auth.signInWithPassword({
@@ -179,13 +167,14 @@ export default function AuthPage() {
         return;
       }
 
+      // Full page reload so middleware picks up the new session cookies
       window.location.href = '/dashboard';
     } catch {
       setError('Network error. Please check your connection and try again.');
     } finally {
       setLoading(false);
     }
-  }, [email, password, supabase]);
+  }, [email, password]);
 
   const handleGoogleOAuth = useCallback(async () => {
     setError(null);
@@ -194,7 +183,7 @@ export default function AuthPage() {
       options: { redirectTo: `${window.location.origin}/auth/callback` },
     });
     if (oauthErr) setError(oauthErr.message);
-  }, [supabase]);
+  }, []);
 
   const handleSubmit = useCallback(
     (e: FormEvent) => {
@@ -219,7 +208,7 @@ export default function AuthPage() {
               role="tab"
               aria-selected={tab === t}
               style={{ ...s.tab, ...(tab === t ? s.tabActive : {}) }}
-              onClick={() => { setTab(t); setError(null); }}
+              onClick={() => { setTab(t); setError(null); setSuccess(null); }}
               type="button"
             >
               {t === 'signup' ? 'Sign Up' : 'Log In'}
@@ -321,7 +310,7 @@ export default function AuthPage() {
             aria-busy={loading}
           >
             {loading
-              ? 'Loading…'
+              ? 'Loading...'
               : tab === 'signup'
               ? 'Create Account'
               : 'Log In'}
@@ -345,7 +334,7 @@ export default function AuthPage() {
           <button
             type="button"
             style={s.switchLink}
-            onClick={() => { setTab(tab === 'signup' ? 'login' : 'signup'); setError(null); }}
+            onClick={() => { setTab(tab === 'signup' ? 'login' : 'signup'); setError(null); setSuccess(null); }}
           >
             {tab === 'signup' ? 'Log In' : 'Sign Up'}
           </button>
