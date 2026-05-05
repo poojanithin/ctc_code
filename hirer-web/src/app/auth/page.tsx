@@ -35,7 +35,19 @@ export default function AuthPage() {
   const [industry, setIndustry] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
   const supabase = createClient();
+
+  // Handle redirect from email confirmation
+  if (typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('confirmed') === 'true' && tab === 'signup') {
+      setTab('login');
+      setSuccess('Email confirmed. You can now log in.');
+      params.delete('confirmed');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }
 
   const handleSignup = useCallback(async () => {
     // Client-side validation
@@ -53,7 +65,10 @@ export default function AuthPage() {
       const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
         email: email.trim().toLowerCase(),
         password,
-        options: { data: { role: 'hirer' } },
+        options: {
+          data: { role: 'hirer' },
+          emailRedirectTo: `${window.location.origin}/auth/callback`,
+        },
       });
 
       if (signUpErr) {
@@ -186,6 +201,11 @@ export default function AuthPage() {
         </div>
 
         <form onSubmit={handleSubmit} noValidate>
+          {success && (
+            <p style={{ ...s.errorBanner, color: '#16a34a', backgroundColor: '#f0fdf4', borderColor: '#bbf7d0' }} role="status">
+              {success}
+            </p>
+          )}
           {error && (
             <p style={s.errorBanner} role="alert" aria-live="polite">
               {error}
