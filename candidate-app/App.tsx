@@ -32,10 +32,31 @@ import ActiveApplicationsScreen from './src/screens/ActiveApplicationsScreen';
 import MatchesScreen from './src/screens/MatchesScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import ReactivationPrompt from './src/components/ReactivationPrompt';
+import ErrorBoundary from './src/components/ErrorBoundary';
+import * as Sentry from '@sentry/react-native';
+
+Sentry.init({
+  dsn: 'https://5d7b1cac20636ecbdc937996ec7b6d08@o4511336034074624.ingest.de.sentry.io/4511336089518160',
+
+  // Adds more context data to events (IP address, cookies, user, etc.)
+  // For more information, visit: https://docs.sentry.io/platforms/react-native/data-management/data-collected/
+  sendDefaultPii: true,
+
+  // Enable Logs
+  enableLogs: true,
+
+  // Configure Session Replay
+  replaysSessionSampleRate: 0.1,
+  replaysOnErrorSampleRate: 1,
+  integrations: [Sentry.mobileReplayIntegration(), Sentry.feedbackIntegration()],
+
+  // uncomment the line below to enable Spotlight (https://spotlightjs.com)
+  // spotlight: __DEV__,
+});
 
 type Tab = 'swipe' | 'applications' | 'matches' | 'settings';
 
-export default function App(): React.JSX.Element {
+function AppContent(): React.JSX.Element {
   const [session, setSession] = useState<Session | null>(null);
   const [initialising, setInitialising] = useState(true);
   const [profileComplete, setProfileComplete] = useState<boolean | null>(null);
@@ -194,6 +215,14 @@ export default function App(): React.JSX.Element {
     </SafeAreaView>
   );
 }
+
+export default Sentry.wrap(function App() {
+  return (
+    <ErrorBoundary>
+      <AppContent />
+    </ErrorBoundary>
+  );
+});
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#fff' },
