@@ -41,6 +41,7 @@ describeE2E('Matching Weights Integration', () => {
         option_c: 'C',
         option_d: 'D',
         correct_answer: 'A',
+        tag: 'E2E',
       },
       {
         hirer_id: hirer.hirerId,
@@ -50,6 +51,7 @@ describeE2E('Matching Weights Integration', () => {
         option_c: 'C',
         option_d: 'D',
         correct_answer: 'B',
+        tag: 'E2E',
       },
       {
         hirer_id: hirer.hirerId,
@@ -59,6 +61,7 @@ describeE2E('Matching Weights Integration', () => {
         option_c: 'C',
         option_d: 'D',
         correct_answer: 'C',
+        tag: 'E2E',
       },
     ];
 

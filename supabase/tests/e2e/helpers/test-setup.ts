@@ -200,6 +200,7 @@ export async function seedTestCandidate(
       country: 'United Kingdom',
       region: 'Europe',
       years_experience: '3-5',
+      what_you_want_next: 'A challenging role at a product company building at scale.',
       profile_complete: true,
       is_active: true,
       last_active_at: new Date().toISOString(),
@@ -272,6 +273,7 @@ export async function seedTestRole(
       option_c: 'A database',
       option_d: 'A protocol',
       correct_answer: 'A',
+      tag: 'TypeScript',
     },
     {
       hirer_id: hirerId,
@@ -281,6 +283,7 @@ export async function seedTestRole(
       option_c: 'An OS',
       option_d: 'A language',
       correct_answer: 'B',
+      tag: 'React',
     },
     {
       hirer_id: hirerId,
@@ -290,6 +293,7 @@ export async function seedTestRole(
       option_c: 'A runtime',
       option_d: 'A compiler',
       correct_answer: 'C',
+      tag: 'Node.js',
     },
   ];
 
