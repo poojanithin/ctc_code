@@ -6,6 +6,8 @@
 import { useState, useEffect, useCallback, FormEvent } from 'react';
 import { createClient } from '@/lib/supabase';
 
+const supabase = createClient();
+
 interface Question {
   id: string;
   question_text: string;
@@ -32,7 +34,6 @@ export default function QuestionBankPage() {
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
   const [tagFilter, setTagFilter] = useState('');
-  const supabase = createClient();
 
   const fetchQuestions = useCallback(async () => {
     setLoading(true);
@@ -62,7 +63,7 @@ export default function QuestionBankPage() {
     } finally {
       setLoading(false);
     }
-  }, [supabase]);
+  }, []);
 
   useEffect(() => { fetchQuestions(); }, [fetchQuestions]);
 
@@ -90,7 +91,7 @@ export default function QuestionBankPage() {
     } finally {
       setSaving(false);
     }
-  }, [mode, form, editing, supabase, fetchQuestions]);
+  }, [mode, form, editing, fetchQuestions]);
 
   const handleDelete = useCallback(async (q: Question) => {
     // Requirement 11.5 — warn if attached to active role
@@ -100,7 +101,7 @@ export default function QuestionBankPage() {
     const { error: delErr } = await supabase.from('question_bank').delete().eq('id', q.id);
     if (delErr) { setError(delErr.message); return; }
     await fetchQuestions();
-  }, [supabase, fetchQuestions]);
+  }, [fetchQuestions]);
 
   const allTags = Array.from(new Set(questions.map((q) => q.tag).filter(Boolean)));
   const filtered = questions.filter((q) => {

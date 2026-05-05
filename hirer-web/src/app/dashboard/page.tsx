@@ -11,6 +11,8 @@
 import { useState, useEffect, useCallback, FormEvent } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 
+const supabase = createClient();
+
 interface Role {
   id: string;
   title: string;
@@ -77,7 +79,6 @@ function OnboardingForm({ onComplete }: { onComplete: () => void }) {
   const [industry, setIndustry] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const supabase = createClient();
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -167,7 +168,6 @@ function RepostGateModal({ roleId, roleTitle, ghostJobSuspected, onConfirm, onCa
   const [step, setStep] = useState<'gate' | 'secondary' | 'no_review'>('gate');
   const [unreviewedCount, setUnreviewedCount] = useState<number | null>(null);
   const [ghostCheckbox, setGhostCheckbox] = useState(false);
-  const supabase = createClient();
 
   useEffect(() => {
     // Fetch unreviewed count for context
@@ -179,7 +179,7 @@ function RepostGateModal({ roleId, roleTitle, ghostJobSuspected, onConfirm, onCa
         .eq('hirer_reviewed', false);
       setUnreviewedCount(count ?? 0);
     })();
-  }, [roleId, supabase]);
+  }, [roleId]);
 
   const handleYes = async () => {
     // Check for zero decisions on previous role
@@ -266,7 +266,6 @@ export default function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [gateModal, setGateModal] = useState<{ roleId: string; roleTitle: string; ghostJobSuspected: boolean } | null>(null);
-  const supabase = createClient();
 
   const fetchRoles = useCallback(async (hId: string) => {
     const { data: rolesData, error: rolesErr } = await supabase
@@ -286,7 +285,7 @@ export default function DashboardPage() {
     }));
 
     setRoles(enriched as Role[]);
-  }, [supabase]);
+  }, []);
 
   const init = useCallback(async () => {
     setLoading(true);
@@ -321,7 +320,7 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [supabase, fetchRoles]);
+  }, [fetchRoles]);
 
   useEffect(() => { init(); }, [init]);
 

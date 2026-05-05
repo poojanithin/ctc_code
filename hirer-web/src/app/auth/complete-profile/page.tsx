@@ -5,6 +5,8 @@
 import { useState, FormEvent } from 'react';
 import { createClient } from '@/lib/supabase';
 
+const supabase = createClient();
+
 const COMPANY_SIZES = ['1-10','11-50','51-200','201-500','500+'];
 const INDUSTRIES = ['Technology','Finance','Healthcare','Retail','Media','Education','Other'];
 
@@ -14,7 +16,6 @@ export default function CompleteProfilePage() {
   const [industry, setIndustry] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const supabase = createClient();
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();

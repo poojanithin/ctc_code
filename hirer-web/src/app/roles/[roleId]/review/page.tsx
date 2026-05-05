@@ -6,6 +6,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 
+const supabase = createClient();
+
 interface ReviewCandidate {
   queue_id: string;
   candidate_id: string;
@@ -114,7 +116,6 @@ export default function CandidateReviewPage({ params }: Props) {
   const [deciding, setDeciding] = useState(false);
   const [reviewedToday, setReviewedToday] = useState(0);
   const [roleSkills, setRoleSkills] = useState<{ required: string[]; niceToHave: string[] }>({ required: [], niceToHave: [] });
-  const supabase = createClient();
 
   const fetchQueue = useCallback(async () => {
     setLoading(true);
@@ -197,7 +198,7 @@ export default function CandidateReviewPage({ params }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [roleId, supabase]);
+  }, [roleId]);
 
   useEffect(() => { fetchQueue(); }, [fetchQueue]);
 
@@ -227,7 +228,7 @@ export default function CandidateReviewPage({ params }: Props) {
     } catch { /* non-fatal */ } finally {
       setDeciding(false);
     }
-  }, [queue, index, deciding, supabase]);
+  }, [queue, index, deciding]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {

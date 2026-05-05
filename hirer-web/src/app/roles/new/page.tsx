@@ -7,6 +7,8 @@ import { useState, useCallback, FormEvent } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 import SkillTagSelect from '@/components/SkillTagSelect';
 
+const supabase = createClient();
+
 const CATEGORIES = ['Engineering','Design','Product','Marketing','Operations','Finance','Other'];
 const EXPERIENCE_OPTIONS = ['0-2','3-5','6-10','10+'];
 const WORK_PREFS = ['Remote','Hybrid','On-site'];
@@ -77,7 +79,6 @@ export default function NewRolePage() {
     CRITERIA.map(c => c.key)
   );
   const [formulaConfirmed, setFormulaConfirmed] = useState(false);
-  const supabase = createClient();
 
   const toggleSkill = useCallback((arr: 'required_skills' | 'nice_to_have_skills', skill: string, max: number) => {
     setForm((prev) => {
@@ -211,7 +212,7 @@ export default function NewRolePage() {
     } finally {
       setLoading(false);
     }
-  }, [form, questions, voiceQuestion, supabase]);
+  }, [form, questions, voiceQuestion, formulaConfirmed]);
 
   if (success) return <div style={styles.center}><p style={{ color: '#16a34a', fontSize: '18px', fontWeight: 600 }}>✓ Role posted! Redirecting…</p></div>;
 

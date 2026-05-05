@@ -10,6 +10,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { createClient } from '@/lib/supabase';
 
+const supabase = createClient();
+
 interface Props {
   label: string;
   selected: string[];
@@ -25,7 +27,6 @@ export default function SkillTagSelect({ label, selected, onToggle, max, error, 
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const supabase = createClient();
 
   useEffect(() => {
     supabase
@@ -36,7 +37,7 @@ export default function SkillTagSelect({ label, selected, onToggle, max, error, 
         setAllSkills((data ?? []).map((s: { name: string }) => s.name));
         setLoading(false);
       });
-  }, [supabase]);
+  }, []);
 
   const filtered = allSkills.filter(
     (s) =>

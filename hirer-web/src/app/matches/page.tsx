@@ -6,6 +6,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/supabase';
 
+const supabase = createClient();
+
 interface MatchRecord {
   id: string;
   matched_at: string;
@@ -33,7 +35,6 @@ export default function MatchesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [newMatchId, setNewMatchId] = useState<string | null>(null);
-  const supabase = createClient();
 
   const fetchMatches = useCallback(async () => {
     setLoading(true);
@@ -88,7 +89,7 @@ export default function MatchesPage() {
     } finally {
       setLoading(false);
     }
-  }, [supabase]);
+  }, []);
 
   useEffect(() => {
     fetchMatches();
@@ -114,7 +115,7 @@ export default function MatchesPage() {
 
     const cleanup = setupRealtime();
     return () => { cleanup.then((fn) => fn?.()); };
-  }, [fetchMatches, supabase]);
+  }, [fetchMatches]);
 
   if (loading) return <div style={styles.center}><p>Loading matches…</p></div>;
   if (error) return <div style={styles.center}><p style={{ color: '#dc2626' }} role="alert">{error}</p><button onClick={fetchMatches}>Retry</button></div>;
