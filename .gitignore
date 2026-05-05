@@ -17,3 +17,4 @@ supabase/.temp/
 node_modules/
 .expo/
 .next/
+.env.sentry-build-plugin
