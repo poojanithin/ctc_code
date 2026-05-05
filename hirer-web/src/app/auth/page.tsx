@@ -3,11 +3,10 @@
  * Hirer auth page — email/password signup and login.
  *
  * Signup flow:
- *   1. supabase.auth.signUp() — creates auth user, returns session immediately
- *      (requires "Confirm email" OFF in Supabase Auth settings)
- *   2. POST /auth-signup with JWT — edge function creates the hirers DB row
- *      using service role (bypasses RLS correctly)
- *   3. Redirect to /dashboard
+ *   1. supabase.auth.signUp() — creates auth user
+ *   2. If email confirmation required: show message, wait for confirmation
+ *   3. After confirmation: user logs in, edge function creates hirers row
+ *   4. Redirect to /dashboard
  *
  * Login flow:
  *   1. supabase.auth.signInWithPassword()
@@ -15,7 +14,7 @@
  *
  * Requirements: 9.1, 9.2, 9.3
  */
-import { useState, useCallback, FormEvent } from 'react';
+import { useState, useCallback, useEffect, FormEvent } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 
 type Tab = 'signup' | 'login';
@@ -38,16 +37,34 @@ export default function AuthPage() {
   const [success, setSuccess] = useState<string | null>(null);
   const supabase = createClient();
 
-  // Handle redirect from email confirmation
-  if (typeof window !== 'undefined') {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('confirmed') === 'true' && tab === 'signup') {
-      setTab('login');
-      setSuccess('Email confirmed. You can now log in.');
-      params.delete('confirmed');
-      window.history.replaceState({}, '', window.location.pathname);
+  // Handle email confirmation redirect and session detection on mount
+  useEffect(() => {
+    // Check if we already have a session (e.g. from email confirmation)
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session) {
+        window.location.href = '/dashboard';
+      }
+    });
+
+    // Listen for auth state changes (handles confirmation token in URL hash)
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_IN' && session) {
+        window.location.href = '/dashboard';
+      }
+    });
+
+    // Check URL params for confirmation success
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('confirmed') === 'true') {
+        setTab('login');
+        setSuccess('Email confirmed. You can now log in.');
+        window.history.replaceState({}, '', window.location.pathname);
+      }
     }
-  }
+
+    return () => subscription.unsubscribe();
+  }, [supabase]);
 
   const handleSignup = useCallback(async () => {
     // Client-side validation
@@ -85,10 +102,12 @@ export default function AuthPage() {
       }
 
       if (!signUpData.session) {
-        // Email confirmation is still enabled in Supabase settings
-        setError(
-          'Email confirmation is required. Check your inbox for a confirmation link, then log in here.'
+        // Email confirmation required — Supabase handles duplicate prevention
+        // If user already exists but unconfirmed, Supabase resends the confirmation email
+        setSuccess(
+          'Check your inbox for a confirmation link. Once confirmed, come back and log in.'
         );
+        setTab('login');
         return;
       }
 
