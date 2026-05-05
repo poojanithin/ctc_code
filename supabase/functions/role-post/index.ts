@@ -273,6 +273,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     who_can_apply: body.who_can_apply,
     visa_sponsorship_available: body.visa_sponsorship_available,
     relocation_support_available: body.relocation_support_available,
+    currency: body.currency ?? 'AED',
     salary_min: body.salary_min,
     salary_max: body.salary_max,
     team_size: body.team_size.trim(),

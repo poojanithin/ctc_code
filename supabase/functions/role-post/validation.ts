@@ -33,6 +33,7 @@ export interface RolePostBody {
   who_can_apply: string;
   visa_sponsorship_available: boolean;
   relocation_support_available: boolean;
+  currency?: string;
   salary_min: number;
   salary_max: number;
   team_size: string;
@@ -244,6 +245,20 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
   // -------------------------------------------------------------------------
   if (typeof body.relocation_support_available !== "boolean") {
     return { valid: false, status: 400, error: "relocation_support_available must be a boolean." };
+  }
+
+  // -------------------------------------------------------------------------
+  // currency — optional; if provided, must be one of the allowed values
+  // -------------------------------------------------------------------------
+  const CURRENCY_VALUES = ["AED", "USD", "GBP", "EUR", "PKR", "SAR", "QAR", "INR", "Other"] as const;
+  if (body.currency !== undefined && body.currency !== null) {
+    if (!CURRENCY_VALUES.includes(body.currency as typeof CURRENCY_VALUES[number])) {
+      return {
+        valid: false,
+        status: 400,
+        error: `currency must be one of: ${CURRENCY_VALUES.join(", ")}.`,
+      };
+    }
   }
 
   // -------------------------------------------------------------------------
