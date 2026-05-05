@@ -17,15 +17,9 @@
  * Requirements: 9.1, 9.2, 9.3
  */
 import { useState, useCallback, useEffect, FormEvent } from 'react';
-import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+import { createClient } from '@/lib/supabase';
 
 type Tab = 'signup' | 'login';
-
-const COMPANY_SIZES = ['1-10', '11-50', '51-200', '201-500', '500+'];
-const INDUSTRIES = [
-  'Technology', 'Finance', 'Healthcare', 'Retail',
-  'Media', 'Education', 'Legal', 'Other',
-];
 
 // Module-level Supabase client — created once, stable across renders.
 // Fixes infinite re-render loop caused by new instance in dependency arrays.
@@ -35,9 +29,6 @@ export default function AuthPage() {
   const [tab, setTab] = useState<Tab>('signup');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [companyName, setCompanyName] = useState('');
-  const [companySize, setCompanySize] = useState('');
-  const [industry, setIndustry] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -82,9 +73,6 @@ export default function AuthPage() {
     // Client-side validation
     if (!email.trim() || !password) { setError('Email and password are required.'); return; }
     if (password.length < 8) { setError('Password must be at least 8 characters.'); return; }
-    if (!companyName.trim()) { setError('Company name is required.'); return; }
-    if (!companySize) { setError('Company size is required.'); return; }
-    if (!industry) { setError('Industry is required.'); return; }
 
     setLoading(true);
     setError(null);
@@ -96,7 +84,7 @@ export default function AuthPage() {
         email: email.trim().toLowerCase(),
         password,
         options: {
-          data: { role: 'hirer', company_name: companyName.trim(), company_size: companySize, industry },
+          data: { role: 'hirer' },
           emailRedirectTo: `${window.location.origin}/auth/callback`,
         },
       });
@@ -132,37 +120,14 @@ export default function AuthPage() {
         return;
       }
 
-      // Step 2: Create hirer DB record via edge function (uses service role)
-      const res = await fetch(edgeFunctionUrl('auth-signup'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${signUpData.session.access_token}`,
-        },
-        body: JSON.stringify({
-          type: 'oauth_complete',
-          user_id: signUpData.user!.id,
-          company_name: companyName.trim(),
-          company_size: companySize,
-          industry,
-        }),
-      });
-
-      if (!res.ok) {
-        const data = await res.json() as { error?: string };
-        if (!data.error?.toLowerCase().includes('already exists')) {
-          console.error('Failed to create hirer record:', data.error);
-        }
-      }
-
-      // Step 3: Redirect to dashboard (full page reload so middleware picks up session cookies)
+      // Session available immediately — redirect to dashboard (onboarding will handle company details)
       window.location.href = '/dashboard';
     } catch {
       setError('Network error. Please check your connection and try again.');
     } finally {
       setLoading(false);
     }
-  }, [email, password, companyName, companySize, industry]);
+  }, [email, password]);
 
   const handleLogin = useCallback(async () => {
     if (!email.trim() || !password) { setError('Email and password are required.'); return; }
@@ -313,54 +278,6 @@ export default function AuthPage() {
               minLength={8}
             />
           </label>
-
-          {/* Company fields — signup only */}
-          {tab === 'signup' && (
-            <>
-              <label style={s.label}>
-                Company name *
-                <input
-                  style={s.input}
-                  value={companyName}
-                  onChange={(e) => setCompanyName(e.target.value)}
-                  required
-                  aria-label="Company name"
-                />
-              </label>
-
-              <label style={s.label}>
-                Company size *
-                <select
-                  style={s.input}
-                  value={companySize}
-                  onChange={(e) => setCompanySize(e.target.value)}
-                  required
-                  aria-label="Company size"
-                >
-                  <option value="">Select size</option>
-                  {COMPANY_SIZES.map((sz) => (
-                    <option key={sz} value={sz}>{sz}</option>
-                  ))}
-                </select>
-              </label>
-
-              <label style={s.label}>
-                Industry *
-                <select
-                  style={s.input}
-                  value={industry}
-                  onChange={(e) => setIndustry(e.target.value)}
-                  required
-                  aria-label="Industry"
-                >
-                  <option value="">Select industry</option>
-                  {INDUSTRIES.map((ind) => (
-                    <option key={ind} value={ind}>{ind}</option>
-                  ))}
-                </select>
-              </label>
-            </>
-          )}
 
           <button
             type="submit"

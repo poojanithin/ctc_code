@@ -8,7 +8,7 @@
  *
  * Requirements: 20.1, 20.2, 20.3, 38 (Ghost Job Prevention)
  */
-import { useState, useEffect, useCallback, FormEvent } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 
 const supabase = createClient();
@@ -36,12 +36,6 @@ interface Role {
   repost_cooldown_until?: string | null;
 }
 
-const COMPANY_SIZES = ['1-10', '11-50', '51-200', '201-500', '500+'];
-const INDUSTRIES = [
-  'Technology', 'Finance', 'Healthcare', 'Retail',
-  'Media', 'Education', 'Legal', 'Other',
-];
-
 const MAX_REPOSTS = 3;
 
 // ---------------------------------------------------------------------------
@@ -68,89 +62,6 @@ function computeCooldownCountdown(cooldownUntil: string): string {
   if (diffMs <= 0) return '';
   const hours = Math.ceil(diffMs / (60 * 60 * 1000));
   return `Repost available in ${hours} hour${hours !== 1 ? 's' : ''}`;
-}
-
-// ---------------------------------------------------------------------------
-// Inline onboarding
-// ---------------------------------------------------------------------------
-function OnboardingForm({ onComplete }: { onComplete: () => void }) {
-  const [companyName, setCompanyName] = useState('');
-  const [companySize, setCompanySize] = useState('');
-  const [industry, setIndustry] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!companyName.trim() || !companySize || !industry) {
-      setError('All fields are required.');
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) { window.location.href = '/auth'; return; }
-
-      const res = await fetch(edgeFunctionUrl('auth-signup'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({
-          type: 'oauth_complete',
-          user_id: session.user.id,
-          company_name: companyName.trim(),
-          company_size: companySize,
-          industry,
-        }),
-      });
-
-      if (!res.ok) {
-        const data = await res.json() as { error?: string };
-        if (!data.error?.toLowerCase().includes('already exists')) {
-          setError(data.error ?? 'Failed to save company details.');
-          return;
-        }
-      }
-      onComplete();
-    } catch {
-      setError('Network error. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <main style={s.page}>
-      <div style={s.card}>
-        <h1 style={s.heading}>Welcome to CutTheCrap</h1>
-        <p style={s.subheading}>Tell us about your company to get started.</p>
-        <form onSubmit={handleSubmit} noValidate>
-          {error && <p style={s.error} role="alert">{error}</p>}
-          <label style={s.label}>Company name *
-            <input style={s.input} value={companyName} onChange={(e) => setCompanyName(e.target.value)} required aria-label="Company name" />
-          </label>
-          <label style={s.label}>Company size *
-            <select style={s.input} value={companySize} onChange={(e) => setCompanySize(e.target.value)} required aria-label="Company size">
-              <option value="">Select size</option>
-              {COMPANY_SIZES.map((sz) => <option key={sz} value={sz}>{sz}</option>)}
-            </select>
-          </label>
-          <label style={s.label}>Industry *
-            <select style={s.input} value={industry} onChange={(e) => setIndustry(e.target.value)} required aria-label="Industry">
-              <option value="">Select industry</option>
-              {INDUSTRIES.map((ind) => <option key={ind} value={ind}>{ind}</option>)}
-            </select>
-          </label>
-          <button type="submit" style={{ ...s.primaryBtn, ...(loading ? { opacity: 0.6 } : {}) }} disabled={loading} aria-busy={loading}>
-            {loading ? 'Saving...' : 'Continue to dashboard'}
-          </button>
-        </form>
-      </div>
-    </main>
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -260,7 +171,6 @@ function RepostGateModal({ roleId, roleTitle, ghostJobSuspected, onConfirm, onCa
 // ---------------------------------------------------------------------------
 export default function DashboardPage() {
   const [hirerId, setHirerId] = useState<string | null>(null);
-  const [needsOnboarding, setNeedsOnboarding] = useState(false);
   const [roles, setRoles] = useState<Role[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -301,44 +211,8 @@ export default function DashboardPage() {
         .single();
 
       if (!hirerData) {
-        // Check user_metadata for company info stored during signup
-        const meta = session.user.user_metadata;
-        if (meta?.company_name && meta?.company_size && meta?.industry) {
-          // Auto-create hirers row from metadata
-          try {
-            const res = await fetch(edgeFunctionUrl('auth-signup'), {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${session.access_token}`,
-              },
-              body: JSON.stringify({
-                type: 'oauth_complete',
-                user_id: session.user.id,
-                company_name: meta.company_name,
-                company_size: meta.company_size,
-                industry: meta.industry,
-              }),
-            });
-            if (res.ok) {
-              // Re-fetch hirer ID after creation
-              const { data: newHirerData } = await supabase
-                .from('hirers')
-                .select('id')
-                .eq('auth_user_id', session.user.id)
-                .single();
-              if (newHirerData) {
-                setHirerId(newHirerData.id);
-                await supabase.from('hirers').update({ last_login_at: new Date().toISOString() }).eq('id', newHirerData.id);
-                await fetchRoles(newHirerData.id);
-                setLoading(false);
-                return;
-              }
-            }
-          } catch { /* fall through to onboarding */ }
-        }
-        setNeedsOnboarding(true);
-        setLoading(false);
+        // No hirers row — redirect to onboarding to collect company details
+        window.location.href = '/onboarding';
         return;
       }
 
@@ -360,13 +234,7 @@ export default function DashboardPage() {
 
   useEffect(() => { init(); }, [init]);
 
-  const handleOnboardingComplete = useCallback(() => {
-    setNeedsOnboarding(false);
-    init();
-  }, [init]);
-
   if (loading) return <div style={s.center}><p>Loading...</p></div>;
-  if (needsOnboarding) return <OnboardingForm onComplete={handleOnboardingComplete} />;
   if (error) return <div style={s.center}><p style={{ color: '#dc2626' }} role="alert">{error}</p><button onClick={init}>Retry</button></div>;
 
   // Calculate average review rate for nudge banner
@@ -608,7 +476,6 @@ const s: Record<string, React.CSSProperties> = {
   center: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh', gap: '16px' },
   header: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px' },
   heading: { fontSize: '28px', fontWeight: 700, color: '#111827', margin: 0 },
-  subheading: { fontSize: '14px', color: '#6b7280', marginBottom: '28px' },
   newRoleBtn: { backgroundColor: '#111827', color: '#fff', padding: '10px 20px', borderRadius: '8px', textDecoration: 'none', fontSize: '14px', fontWeight: 600 },
   empty: { textAlign: 'center', padding: '80px 0' },
   emptyText: { fontSize: '18px', color: '#6b7280', marginBottom: '16px' },
@@ -630,10 +497,4 @@ const s: Record<string, React.CSSProperties> = {
   modalActions: { display: 'flex', flexDirection: 'column', gap: '10px' },
   modalBtnPrimary: { backgroundColor: '#111827', color: '#fff', border: 'none', borderRadius: '8px', padding: '12px 20px', fontSize: '14px', fontWeight: 600, cursor: 'pointer' },
   modalBtnSecondary: { backgroundColor: '#fff', color: '#374151', border: '1px solid #d1d5db', borderRadius: '8px', padding: '12px 20px', fontSize: '14px', fontWeight: 500, cursor: 'pointer' },
-  // Onboarding form styles
-  card: { backgroundColor: '#fff', borderRadius: '16px', padding: '40px', width: '100%', maxWidth: '440px', boxShadow: '0 4px 24px rgba(0,0,0,0.08)' },
-  label: { display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '16px', fontSize: '14px', fontWeight: 500, color: '#111827' },
-  input: { border: '1px solid #d1d5db', borderRadius: '8px', padding: '10px 14px', fontSize: '15px', color: '#111827', outline: 'none' },
-  error: { color: '#dc2626', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', padding: '10px 14px', marginBottom: '16px', fontSize: '14px' },
-  primaryBtn: { width: '100%', backgroundColor: '#111827', color: '#fff', border: 'none', borderRadius: '8px', padding: '14px', fontSize: '16px', fontWeight: 600, cursor: 'pointer' },
 };
