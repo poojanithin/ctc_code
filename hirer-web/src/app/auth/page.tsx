@@ -94,16 +94,24 @@ export default function AuthPage() {
           signUpErr.message.toLowerCase().includes('already exists') ||
           signUpErr.message.toLowerCase().includes('user already')
         ) {
-          setError('An account with this email already exists. Try logging in.');
+          setError('An account with this email already exists. Switch to Log In.');
+          setTab('login');
         } else {
           setError(signUpErr.message);
         }
         return;
       }
 
+      // Detect duplicate signup: Supabase returns user with empty identities array
+      // when the email already exists (to prevent email enumeration)
+      if (signUpData.user && signUpData.user.identities && signUpData.user.identities.length === 0) {
+        setError('An account with this email already exists. Switch to Log In.');
+        setTab('login');
+        return;
+      }
+
       if (!signUpData.session) {
-        // Email confirmation required — Supabase handles duplicate prevention
-        // If user already exists but unconfirmed, Supabase resends the confirmation email
+        // Email confirmation required for new user
         setSuccess(
           'Check your inbox for a confirmation link. Once confirmed, come back and log in.'
         );
