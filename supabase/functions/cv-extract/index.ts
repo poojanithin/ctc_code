@@ -29,6 +29,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { captureException } from "../_shared/sentry.ts";
+import { securityHeaders } from "../_shared/security-headers.ts";
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -107,6 +108,7 @@ function jsonResponse(body: unknown, status: number): Response {
       "Content-Type": "application/json",
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+      ...securityHeaders(),
     },
   });
 }
@@ -623,6 +625,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const cvFile = formData.get("cv");
   if (!cvFile || !(cvFile instanceof File)) {
     return jsonResponse({ error: "cv file is required." }, 400);
+  }
+
+  // File size validation — max 10MB
+  const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
+  if (cvFile.size > MAX_FILE_SIZE) {
+    return jsonResponse({ error: "File too large. Maximum size is 10MB." }, 400);
   }
 
   const mimeType = cvFile.type?.split(";")[0].trim().toLowerCase() ?? "";

@@ -98,8 +98,15 @@ interface Props {
   params: { roleId: string };
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export default function CandidateReviewPage({ params }: Props) {
   const { roleId } = params;
+
+  if (!UUID_REGEX.test(roleId)) {
+    return <div style={styles.center}><p>Invalid role ID.</p></div>;
+  }
+
   const [queue, setQueue] = useState<ReviewCandidate[]>([]);
   const [index, setIndex] = useState(0);
   const [loading, setLoading] = useState(true);

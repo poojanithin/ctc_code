@@ -10,6 +10,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { computeRepostCooldownUntil } from "../_shared/ghost-job-logic.ts";
 import { captureException } from "../_shared/sentry.ts";
+import { securityHeaders } from "../_shared/security-headers.ts";
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -30,7 +31,7 @@ function getServiceClient() {
 function jsonResponse(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...securityHeaders() },
   });
 }
 

@@ -21,6 +21,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { captureException } from "../_shared/sentry.ts";
+import { securityHeaders } from "../_shared/security-headers.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -45,6 +46,7 @@ function jsonResponse(body: unknown, status: number): Response {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Headers":
         "authorization, x-client-info, apikey, content-type",
+      ...securityHeaders(),
     },
   });
 }

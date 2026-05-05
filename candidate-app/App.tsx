@@ -18,6 +18,8 @@ import {
   StyleSheet,
   ActivityIndicator,
   SafeAreaView,
+  AppState,
+  AppStateStatus,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as ScreenCapture from 'expo-screen-capture';
@@ -72,6 +74,21 @@ function AppContent(): React.JSX.Element {
     return () => {
       ScreenCapture.allowScreenCaptureAsync();
     };
+  }, []);
+
+  // Refresh session when app returns to foreground
+  useEffect(() => {
+    const handleAppStateChange = async (nextAppState: AppStateStatus) => {
+      if (nextAppState === 'active') {
+        const { error } = await supabase.auth.refreshSession();
+        if (error) {
+          setSession(null);
+          setProfileComplete(null);
+        }
+      }
+    };
+    const subscription = AppState.addEventListener('change', handleAppStateChange);
+    return () => subscription.remove();
   }, []);
 
   // Check profile completeness after login

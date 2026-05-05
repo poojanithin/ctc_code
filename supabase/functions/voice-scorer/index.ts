@@ -28,6 +28,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { captureException } from "../_shared/sentry.ts";
+import { securityHeaders } from "../_shared/security-headers.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -110,7 +111,7 @@ function getServiceClient() {
 function jsonResponse(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...securityHeaders() },
   });
 }
 
@@ -818,6 +819,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
         "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
       },
     });
+  }
+
+  // Validate service-role authorization
+  const authHeader = req.headers.get("Authorization");
+  const expectedKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  if (!authHeader || !authHeader.includes(expectedKey)) {
+    return jsonResponse({ error: "Unauthorized." }, 401);
   }
 
   if (req.method !== "POST") {

@@ -6,6 +6,7 @@ import React, { useState, useCallback, useEffect } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, ScrollView,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase, edgeFunctionUrl } from '../lib/supabase';
 import ProfileBuilderScreen from './ProfileBuilderScreen';
 
@@ -40,6 +41,7 @@ export default function SettingsScreen({ onAccountDeleted }: Props): React.JSX.E
 
   const handleLogout = useCallback(async () => {
     await supabase.auth.signOut();
+    await AsyncStorage.clear();
   }, []);
 
   // One-tap account deletion — Requirement 19.3

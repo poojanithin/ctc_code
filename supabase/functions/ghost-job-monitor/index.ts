@@ -23,6 +23,7 @@ import {
 } from "../_shared/ghost-job-logic.ts";
 import { appendAuditLog, createAuditEntry } from "../_shared/audit-logger.ts";
 import { captureException } from "../_shared/sentry.ts";
+import { securityHeaders } from "../_shared/security-headers.ts";
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -43,7 +44,7 @@ function getServiceClient() {
 function jsonResponse(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...securityHeaders() },
   });
 }
 
@@ -70,6 +71,18 @@ async function sendNotification(event: string, payload: Record<string, unknown>)
 // Main handler
 // ---------------------------------------------------------------------------
 Deno.serve(async (_req: Request): Promise<Response> => {
+  // Handle CORS preflight
+  if (_req.method === "OPTIONS") {
+    return new Response("ok", { headers: { "Access-Control-Allow-Origin": "*" } });
+  }
+
+  // Validate service-role authorization
+  const authHeader = _req.headers.get("Authorization");
+  const expectedKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  if (!authHeader || !authHeader.includes(expectedKey)) {
+    return jsonResponse({ error: "Unauthorized." }, 401);
+  }
+
   const serviceClient = getServiceClient();
   const now = new Date();
   const summary = { processed_roles: 0, flagged: 0, archived: 0, notifications_sent: 0 };

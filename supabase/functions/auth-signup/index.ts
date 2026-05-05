@@ -12,6 +12,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { validateEmail } from "./email-validation.ts";
 import { captureException } from "../_shared/sentry.ts";
+import { checkRateLimit, rateLimitResponse } from "../_shared/rate-limiter.ts";
+import { securityHeaders } from "../_shared/security-headers.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -63,7 +65,7 @@ type RequestBody = EmailSignupBody | OAuthCompleteBody;
 function jsonResponse(body: unknown, status: number, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json", ...corsHeaders(), ...extraHeaders },
+    headers: { "Content-Type": "application/json", ...corsHeaders(), ...securityHeaders(), ...extraHeaders },
   });
 }
 
@@ -222,6 +224,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method !== "POST") {
     return jsonResponse({ error: "Method not allowed." }, 405);
   }
+
+  // Rate limit: 5 signup attempts per hour per IP
+  const signupRateLimitKey = `signup:${req.headers.get('x-forwarded-for') ?? 'unknown'}`;
+  const serviceClientForRateLimit = getAdminClient();
+  const rlResult = await checkRateLimit(serviceClientForRateLimit, signupRateLimitKey, {
+    actionType: 'rate_limit:auth_signup',
+    maxRequests: 5,
+    windowSeconds: 3600,
+  });
+  if (!rlResult.allowed) return rateLimitResponse(rlResult);
 
   let body: RequestBody;
   try {

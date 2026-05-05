@@ -252,6 +252,12 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
   const doSubmit = async () => {
     if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
 
+    // If assessment was invalidated by tab switches, do not submit
+    if (invalidated) {
+      setError('Your assessment has been flagged and cannot be submitted. Please contact support if you believe this is an error.');
+      return;
+    }
+
     const completionTime = Math.round((Date.now() - startTimeRef.current) / 1000);
     const currentAnswers = answersRef.current;
     const currentAssessmentId = assessmentIdRef.current;
@@ -259,8 +265,25 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
     setSubmitting(true);
 
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) { setSubmitting(false); return; }
+      // Refresh session before submission to prevent token expiry
+      const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession();
+      if (refreshError || !refreshData.session) {
+        // Store answers in AsyncStorage for recovery
+        try {
+          const AsyncStorage = (await import('@react-native-async-storage/async-storage')).default;
+          await AsyncStorage.setItem('mcq_recovery_answers', JSON.stringify({
+            assessment_id: currentAssessmentId,
+            role_id: roleId,
+            answers: currentAnswers,
+            completion_time_seconds: completionTime,
+            timestamp: new Date().toISOString(),
+          }));
+        } catch {}
+        setError('Your session expired. Your answers have been saved. Please log in again to submit.');
+        setSubmitting(false);
+        return;
+      }
+      const session = refreshData.session;
 
       const res = await fetch(edgeFunctionUrl('mcq-assessment'), {
         method: 'POST',
