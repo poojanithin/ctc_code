@@ -57,17 +57,17 @@ function computeMatchScore(candidate: ReviewCandidate, maxSkillsOverlap = 8): nu
 }
 
 function matchScoreColor(score: number): string {
-  if (score >= 70) return '#16a34a';
-  if (score >= 45) return '#f59e0b';
-  return '#dc2626';
+  if (score >= 70) return 'bg-green-600';
+  if (score >= 45) return 'bg-amber-500';
+  return 'bg-red-600';
 }
 
 // Background match label — Requirement 36.12
-function getBackgroundMatchLabel(cvRelevanceScore: number | null): { label: string; color: string; bg: string } {
+function getBackgroundMatchLabel(cvRelevanceScore: number | null): { label: string; colorClass: string; bgClass: string } {
   const score = cvRelevanceScore ?? 0.5;
-  if (score >= 0.7) return { label: 'Strong background match', color: '#16a34a', bg: '#dcfce7' };
-  if (score >= 0.4) return { label: 'Relevant background', color: '#92400e', bg: '#fef3c7' };
-  return { label: 'Limited background match', color: '#dc2626', bg: '#fef2f2' };
+  if (score >= 0.7) return { label: 'Strong background match', colorClass: 'text-green-600', bgClass: 'bg-green-100' };
+  if (score >= 0.4) return { label: 'Relevant background', colorClass: 'text-amber-800', bgClass: 'bg-amber-50' };
+  return { label: 'Limited background match', colorClass: 'text-red-600', bgClass: 'bg-red-50' };
 }
 
 // Top two contributing criteria — Requirement 36.12
@@ -106,7 +106,7 @@ export default function CandidateReviewPage({ params }: Props) {
   const { roleId } = params;
 
   if (!UUID_REGEX.test(roleId)) {
-    return <div style={styles.center}><p>Invalid role ID.</p></div>;
+    return <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4"><p>Invalid role ID.</p></div>;
   }
 
   const [queue, setQueue] = useState<ReviewCandidate[]>([]);
@@ -239,43 +239,43 @@ export default function CandidateReviewPage({ params }: Props) {
     return () => window.removeEventListener('keydown', handler);
   }, [decide]);
 
-  if (loading) return <div style={styles.center}><p>Loading candidates…</p></div>;
-  if (error) return <div style={styles.center}><p style={{ color: '#dc2626' }} role="alert">{error}</p><button onClick={fetchQueue}>Retry</button></div>;
+  if (loading) return <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4"><p>Loading candidates…</p></div>;
+  if (error) return <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4"><p className="text-red-600" role="alert">{error}</p><button onClick={fetchQueue}>Retry</button></div>;
 
   const candidate = queue[index];
 
   return (
-    <main style={styles.page}>
+    <main className="max-w-xl mx-auto px-6 py-8 min-h-screen">
       {/* Reviewed today counter — Req 12.5 */}
-      <div style={styles.topBar}>
-        <a href={`/dashboard`} style={styles.backLink}>← Dashboard</a>
-        <span style={styles.reviewedCounter} aria-label={`${reviewedToday} reviewed today`}>
+      <div className="flex justify-between items-center mb-6">
+        <a href={`/dashboard`} className="text-gray-500 no-underline text-sm">← Dashboard</a>
+        <span className="text-sm text-gray-500 font-medium" aria-label={`${reviewedToday} reviewed today`}>
           {reviewedToday} reviewed today
         </span>
       </div>
 
       {/* Req 12.6 — empty state */}
       {!candidate ? (
-        <div style={styles.center}>
-          <p style={styles.emptyText}>You've reviewed all candidates for this role.</p>
+        <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
+          <p className="text-lg font-semibold text-gray-900 text-center">You've reviewed all candidates for this role.</p>
         </div>
       ) : (
         <>
           {/* Bias-free policy note — Requirement 30 */}
-          <div style={styles.policyNote} role="note">
-            <span style={styles.policyNoteText}>
+          <div className="bg-green-50 border border-green-200 rounded-lg px-3.5 py-2.5 mb-4" role="note">
+            <span className="text-[13px] text-green-700">
               🔒 Raw CVs are never shared. You see structured extracted data only — no company names, no university names, no employment gaps.
             </span>
           </div>
-          <div style={styles.card} role="region" aria-label="Candidate card">
+          <div className="bg-white border border-gray-200 rounded-2xl p-7 shadow-md mb-6" role="region" aria-label="Candidate card">
             {/* Overall match score */}
-            <div style={styles.matchRow}>
-              <span style={styles.matchLabel}>Match score</span>
-              <div style={styles.matchScoreRight}>
-                <span style={{ ...styles.matchScoreBadge, backgroundColor: matchScoreColor(computeMatchScore(candidate, roleSkills.required.length || 8)) }}>
+            <div className="flex justify-between items-center mb-5 pb-4 border-b border-gray-100">
+              <span className="text-[13px] font-semibold text-gray-500 uppercase tracking-wide">Match score</span>
+              <div className="flex flex-col items-end gap-1">
+                <span className={`text-white font-bold text-xl rounded-lg px-3 py-0.5 ${matchScoreColor(computeMatchScore(candidate, roleSkills.required.length || 8))}`}>
                   {computeMatchScore(candidate, roleSkills.required.length || 8)}%
                 </span>
-                <span style={styles.matchBreakdown}>
+                <span className="text-xs text-gray-400">
                   {(() => {
                     const candidateSkillsLower = candidate.skills.map(s => s.toLowerCase());
                     const reqMatches = roleSkills.required.filter(s => candidateSkillsLower.includes(s.toLowerCase())).length;
@@ -289,66 +289,61 @@ export default function CandidateReviewPage({ params }: Props) {
             </div>
 
             {/* Top 5 skills — Req 12.1, no name/photo/demographics — Req 12.2 */}
-            <div style={styles.section}>
-              <p style={styles.sectionLabel}>Top skills</p>
-              <div style={styles.skillsRow}>
+            <div className="mb-5">
+              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide m-0 mb-2">Top skills</p>
+              <div className="flex flex-wrap gap-1.5">
                 {candidate.skills.slice(0, 5).map((s) => (
-                  <span key={s} style={styles.skillTag}>{s}</span>
+                  <span key={s} className="bg-blue-50 text-blue-700 rounded-full px-3 py-1 text-[13px] font-medium">{s}</span>
                 ))}
               </div>
             </div>
 
             {/* Background match label and top criteria — Requirement 36.12 */}
             {candidate.cv_relevance_score !== null && (
-              <div style={{ marginBottom: '16px' }}>
-                <span style={{
-                  display: 'inline-block', borderRadius: '20px', padding: '4px 12px',
-                  fontSize: '13px', fontWeight: 600,
-                  backgroundColor: getBackgroundMatchLabel(candidate.cv_relevance_score).bg,
-                  color: getBackgroundMatchLabel(candidate.cv_relevance_score).color,
-                }}>
+              <div className="mb-4">
+                <span className={`inline-block rounded-full px-3 py-1 text-[13px] font-semibold ${getBackgroundMatchLabel(candidate.cv_relevance_score).bgClass} ${getBackgroundMatchLabel(candidate.cv_relevance_score).colorClass}`}>
                   {getBackgroundMatchLabel(candidate.cv_relevance_score).label}
                 </span>
                 {getTopTwoCriteria(candidate).length > 0 && (
-                  <p style={{ fontSize: '12px', color: '#6b7280', marginTop: '6px' }}>
+                  <p className="text-xs text-gray-500 mt-1.5">
                     Matched on: {getTopTwoCriteria(candidate).map(c => `${c.label} ${c.dots}`).join(' · ')}
                   </p>
                 )}
               </div>
             )}
 
-            <div style={styles.metaGrid}>
-              <div style={styles.metaItem}><span style={styles.metaLabel}>Experience</span><span style={styles.metaValue}>{candidate.years_experience} yrs</span></div>
-              <div style={styles.metaItem}><span style={styles.metaLabel}>City</span><span style={styles.metaValue}>{candidate.city}</span></div>
-              <div style={styles.metaItem}><span style={styles.metaLabel}>Work pref</span><span style={styles.metaValue}>{candidate.work_preference}</span></div>
-              <div style={styles.metaItem}>
-                <span style={styles.metaLabel}>MCQ score</span>
-                <span style={styles.metaValue}>{candidate.mcq_score != null ? `${candidate.mcq_score}%` : '—'}</span>
+            <div className="grid grid-cols-2 gap-4 mb-5">
+              <div className="flex flex-col gap-0.5"><span className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide">Experience</span><span className="text-[15px] text-gray-900 font-medium">{candidate.years_experience} yrs</span></div>
+              <div className="flex flex-col gap-0.5"><span className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide">City</span><span className="text-[15px] text-gray-900 font-medium">{candidate.city}</span></div>
+              <div className="flex flex-col gap-0.5"><span className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide">Work pref</span><span className="text-[15px] text-gray-900 font-medium">{candidate.work_preference}</span></div>
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide">MCQ score</span>
+                <span className="text-[15px] text-gray-900 font-medium">{candidate.mcq_score != null ? `${candidate.mcq_score}%` : '—'}</span>
               </div>
             </div>
 
             {candidate.voice_summary && (
-              <div style={styles.section}>
-                <p style={styles.sectionLabel}>Voice AI summary</p>
-                <p style={styles.voiceSummary}>{candidate.voice_summary}</p>
+              <div className="mb-5">
+                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide m-0 mb-2">Voice AI summary</p>
+                <p className="text-sm text-gray-700 leading-relaxed m-0">{candidate.voice_summary}</p>
               </div>
             )}
 
             {/* Project highlights — Requirement 23.10, no company names */}
             {candidate.extracted_scale && (
-              <div style={styles.section}>
-                <p style={styles.sectionLabel}>Largest system built</p>
-                <p style={styles.voiceSummary}>{candidate.extracted_scale}</p>
+              <div className="mb-5">
+                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide m-0 mb-2">Largest system built</p>
+                <p className="text-sm text-gray-700 leading-relaxed m-0">{candidate.extracted_scale}</p>
               </div>
             )}
 
             {candidate.extracted_projects.length > 0 && (
-              <div style={styles.section}>
-                <p style={styles.sectionLabel}>Project highlights</p>
+              <div className="mb-5">
+                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide m-0 mb-2">Project highlights</p>
                 {candidate.extracted_projects.slice(0, 3).map((p, i) => (
-                  <div key={i} style={styles.projectRow}>
-                    <span style={styles.projectDesc}>{p.description}</span>
-                    {p.scale && <span style={styles.projectScale}>{p.scale}</span>}
+                  <div key={i} className="flex justify-between items-start gap-2 mb-1.5">
+                    <span className="text-[13px] text-gray-700 flex-1">{p.description}</span>
+                    {p.scale && <span className="text-xs text-blue-600 font-semibold whitespace-nowrap bg-blue-50 rounded-full px-2 py-0.5">{p.scale}</span>}
                   </div>
                 ))}
               </div>
@@ -356,26 +351,18 @@ export default function CandidateReviewPage({ params }: Props) {
 
             {/* Integrity score — Requirement 33.13 */}
             {candidate.integrity_score && (
-              <div style={styles.section}>
-                <p style={styles.sectionLabel}>Assessment integrity</p>
-                <span style={{
-                  display: 'inline-block',
-                  borderRadius: '20px',
-                  padding: '4px 12px',
-                  fontSize: '13px',
-                  fontWeight: 600,
-                  backgroundColor: candidate.integrity_score === 'high_integrity' ? '#dcfce7'
-                    : candidate.integrity_score === 'medium_integrity' ? '#fef3c7'
-                    : '#fef2f2',
-                  color: candidate.integrity_score === 'high_integrity' ? '#16a34a'
-                    : candidate.integrity_score === 'medium_integrity' ? '#92400e'
-                    : '#dc2626',
-                }}>
+              <div className="mb-5">
+                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide m-0 mb-2">Assessment integrity</p>
+                <span className={`inline-block rounded-full px-3 py-1 text-[13px] font-semibold ${
+                  candidate.integrity_score === 'high_integrity' ? 'bg-green-100 text-green-600'
+                    : candidate.integrity_score === 'medium_integrity' ? 'bg-amber-50 text-amber-800'
+                    : 'bg-red-50 text-red-600'
+                }`}>
                   {candidate.integrity_score === 'high_integrity' ? '✓ High Integrity'
                     : candidate.integrity_score === 'medium_integrity' ? '~ Medium Integrity'
                     : '⚠ Review Recommended'}
                 </span>
-                <p style={{ fontSize: '11px', color: '#9ca3af', margin: '6px 0 0' }}>
+                <p className="text-[11px] text-gray-400 mt-1.5 mb-0">
                   Integrity is informational only. Never auto-disqualifies. The hirer decides.
                 </p>
               </div>
@@ -383,9 +370,9 @@ export default function CandidateReviewPage({ params }: Props) {
           </div>
 
           {/* Action buttons + keyboard hint */}
-          <div style={styles.actions}>
+          <div className="flex justify-center gap-6 mb-3">
             <button
-              style={{ ...styles.actionBtn, ...styles.noBtn }}
+              className="px-9 py-3.5 rounded-full text-base font-semibold cursor-pointer border-2 border-red-200 bg-red-50 text-red-600 min-w-[120px]"
               onClick={() => decide('no')}
               disabled={deciding}
               aria-label="Skip candidate (left arrow)"
@@ -393,7 +380,7 @@ export default function CandidateReviewPage({ params }: Props) {
               ✕ Skip
             </button>
             <button
-              style={{ ...styles.actionBtn, ...styles.yesBtn }}
+              className="px-9 py-3.5 rounded-full text-base font-semibold cursor-pointer border-2 border-green-200 bg-green-50 text-green-600 min-w-[120px]"
               onClick={() => decide('yes')}
               disabled={deciding}
               aria-label="Yes to candidate (right arrow)"
@@ -401,50 +388,11 @@ export default function CandidateReviewPage({ params }: Props) {
               ✓ Yes
             </button>
           </div>
-          <p style={styles.keyboardHint}>← / → arrow keys to navigate</p>
+          <p className="text-center text-xs text-gray-400 mb-4">← / → arrow keys to navigate</p>
 
-          <p style={styles.progress}>{index + 1} of {queue.length} candidates</p>
+          <p className="text-center text-[13px] text-gray-500">{index + 1} of {queue.length} candidates</p>
         </>
       )}
     </main>
   );
 }
-
-const styles: Record<string, React.CSSProperties> = {
-  page: { maxWidth: '640px', margin: '0 auto', padding: '32px 24px', minHeight: '100vh' },
-  center: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh', gap: '16px' },
-  topBar: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' },
-  backLink: { color: '#6b7280', textDecoration: 'none', fontSize: '14px' },
-  reviewedCounter: { fontSize: '14px', color: '#6b7280', fontWeight: 500 },
-  card: {
-    backgroundColor: '#fff', border: '1px solid #e5e7eb', borderRadius: '16px',
-    padding: '28px', boxShadow: '0 4px 16px rgba(0,0,0,0.06)', marginBottom: '24px',
-  },
-  matchRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', paddingBottom: '16px', borderBottom: '1px solid #f3f4f6' },
-  matchLabel: { fontSize: '13px', fontWeight: 600, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em' },
-  matchValue: { fontSize: '15px', fontWeight: 700, color: '#2563eb' },
-  matchScoreRight: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' },
-  matchScoreBadge: { color: '#fff', fontWeight: 700, fontSize: '20px', borderRadius: '8px', padding: '2px 12px' },
-  matchBreakdown: { fontSize: '12px', color: '#9ca3af' },
-  section: { marginBottom: '20px' },
-  sectionLabel: { fontSize: '12px', fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '8px', margin: '0 0 8px' },
-  skillsRow: { display: 'flex', flexWrap: 'wrap', gap: '6px' },
-  skillTag: { backgroundColor: '#eff6ff', color: '#1d4ed8', borderRadius: '20px', padding: '4px 12px', fontSize: '13px', fontWeight: 500 },
-  metaGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '20px' },
-  metaItem: { display: 'flex', flexDirection: 'column', gap: '2px' },
-  metaLabel: { fontSize: '11px', fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em' },
-  metaValue: { fontSize: '15px', color: '#111827', fontWeight: 500 },
-  voiceSummary: { fontSize: '14px', color: '#374151', lineHeight: '1.6', margin: 0 },
-  projectRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', marginBottom: '6px' },
-  projectDesc: { fontSize: '13px', color: '#374151', flex: 1 },
-  projectScale: { fontSize: '12px', color: '#2563eb', fontWeight: 600, whiteSpace: 'nowrap' as const, backgroundColor: '#eff6ff', borderRadius: '20px', padding: '2px 8px' },
-  actions: { display: 'flex', justifyContent: 'center', gap: '24px', marginBottom: '12px' },
-  actionBtn: { padding: '14px 36px', borderRadius: '50px', fontSize: '16px', fontWeight: 600, cursor: 'pointer', border: 'none', minWidth: '120px' },
-  noBtn: { backgroundColor: '#fef2f2', color: '#dc2626', border: '2px solid #fecaca' },
-  yesBtn: { backgroundColor: '#f0fdf4', color: '#16a34a', border: '2px solid #bbf7d0' },
-  keyboardHint: { textAlign: 'center', fontSize: '12px', color: '#9ca3af', margin: '0 0 16px' },
-  progress: { textAlign: 'center', fontSize: '13px', color: '#6b7280' },
-  emptyText: { fontSize: '18px', fontWeight: 600, color: '#111827', textAlign: 'center' },
-  policyNote: { backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', padding: '10px 14px', marginBottom: '16px' },
-  policyNoteText: { fontSize: '13px', color: '#15803d' },
-};

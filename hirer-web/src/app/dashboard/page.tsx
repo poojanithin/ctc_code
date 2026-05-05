@@ -112,35 +112,35 @@ function RepostGateModal({ roleId, roleTitle, ghostJobSuspected, onConfirm, onCa
   };
 
   return (
-    <div style={s.modalOverlay} role="dialog" aria-modal="true" aria-label="Repost gate question">
-      <div style={s.modalContent}>
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" role="dialog" aria-modal="true" aria-label="Repost gate question">
+      <div className="bg-white rounded-2xl p-8 max-w-md w-[90%] shadow-xl">
         {step === 'gate' && (
           <>
-            <h2 style={s.modalTitle}>Before reposting</h2>
-            <p style={s.modalText}>Have you reviewed the candidates from the previous run of <strong>{roleTitle}</strong>?</p>
+            <h2 className="text-xl font-bold text-gray-900 mt-0 mb-3">Before reposting</h2>
+            <p className="text-sm text-gray-700 leading-relaxed mb-5">Have you reviewed the candidates from the previous run of <strong>{roleTitle}</strong>?</p>
             {ghostJobSuspected && (
-              <div style={s.ghostWarning} role="alert">
-                <p style={{ margin: 0, fontSize: '13px' }}>This role was flagged as potentially inactive. Please review candidates before reposting.</p>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '8px', fontSize: '13px', cursor: 'pointer' }}>
+              <div className="bg-red-50 border border-red-200 rounded-lg p-3 mt-3 mb-2" role="alert">
+                <p className="m-0 text-[13px]">This role was flagged as potentially inactive. Please review candidates before reposting.</p>
+                <label className="flex items-center gap-2 mt-2 text-[13px] cursor-pointer">
                   <input type="checkbox" checked={ghostCheckbox} onChange={(e) => setGhostCheckbox(e.target.checked)} />
                   I confirm this role is actively open and I commit to reviewing candidates within 48 hours of matching.
                 </label>
               </div>
             )}
-            <div style={s.modalActions}>
-              <button style={s.modalBtnPrimary} onClick={handleYes} disabled={ghostJobSuspected && !ghostCheckbox}>Yes, I have reviewed</button>
-              <button style={s.modalBtnSecondary} onClick={handleNo}>No, not yet</button>
+            <div className="flex flex-col gap-2.5">
+              <button className="bg-gray-900 text-white border-none rounded-lg py-3 px-5 text-sm font-semibold cursor-pointer" onClick={handleYes} disabled={ghostJobSuspected && !ghostCheckbox}>Yes, I have reviewed</button>
+              <button className="bg-white text-gray-700 border border-gray-300 rounded-lg py-3 px-5 text-sm font-medium cursor-pointer" onClick={handleNo}>No, not yet</button>
             </div>
           </>
         )}
 
         {step === 'secondary' && (
           <>
-            <h2 style={s.modalTitle}>No decisions recorded</h2>
-            <p style={s.modalText}>We noticed you have not made any decisions on candidates from the previous run. Would you like to review them first?</p>
-            <div style={s.modalActions}>
-              <a href={`/roles/${roleId}/review`} style={{ ...s.modalBtnPrimary, textDecoration: 'none', textAlign: 'center' }}>Review candidates now</a>
-              <button style={s.modalBtnSecondary} onClick={() => onConfirm(true, true)}>
+            <h2 className="text-xl font-bold text-gray-900 mt-0 mb-3">No decisions recorded</h2>
+            <p className="text-sm text-gray-700 leading-relaxed mb-5">We noticed you have not made any decisions on candidates from the previous run. Would you like to review them first?</p>
+            <div className="flex flex-col gap-2.5">
+              <a href={`/roles/${roleId}/review`} className="bg-gray-900 text-white border-none rounded-lg py-3 px-5 text-sm font-semibold cursor-pointer no-underline text-center">Review candidates now</a>
+              <button className="bg-white text-gray-700 border border-gray-300 rounded-lg py-3 px-5 text-sm font-medium cursor-pointer" onClick={() => onConfirm(true, true)}>
                 I confirm I have reviewed and none were suitable
               </button>
             </div>
@@ -149,14 +149,14 @@ function RepostGateModal({ roleId, roleTitle, ghostJobSuspected, onConfirm, onCa
 
         {step === 'no_review' && (
           <>
-            <h2 style={s.modalTitle}>Review candidates first</h2>
-            <p style={s.modalText}>
+            <h2 className="text-xl font-bold text-gray-900 mt-0 mb-3">Review candidates first</h2>
+            <p className="text-sm text-gray-700 leading-relaxed mb-5">
               You have {unreviewedCount !== null ? unreviewedCount : 'some'} unreviewed candidate{unreviewedCount !== 1 ? 's' : ''} waiting.
               Please review them before reposting.
             </p>
-            <div style={s.modalActions}>
-              <a href={`/roles/${roleId}/review`} style={{ ...s.modalBtnPrimary, textDecoration: 'none', textAlign: 'center' }}>Go to review page</a>
-              <button style={s.modalBtnSecondary} onClick={onCancel}>Cancel repost</button>
+            <div className="flex flex-col gap-2.5">
+              <a href={`/roles/${roleId}/review`} className="bg-gray-900 text-white border-none rounded-lg py-3 px-5 text-sm font-semibold cursor-pointer no-underline text-center">Go to review page</a>
+              <button className="bg-white text-gray-700 border border-gray-300 rounded-lg py-3 px-5 text-sm font-medium cursor-pointer" onClick={onCancel}>Cancel repost</button>
             </div>
           </>
         )}
@@ -234,8 +234,8 @@ export default function DashboardPage() {
 
   useEffect(() => { init(); }, [init]);
 
-  if (loading) return <div style={s.center}><p>Loading...</p></div>;
-  if (error) return <div style={s.center}><p style={{ color: '#dc2626' }} role="alert">{error}</p><button onClick={init}>Retry</button></div>;
+  if (loading) return <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4"><p>Loading...</p></div>;
+  if (error) return <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4"><p className="text-red-600" role="alert">{error}</p><button onClick={init}>Retry</button></div>;
 
   // Calculate average review rate for nudge banner
   const activeRoles = roles.filter((r) => r.is_active);
@@ -345,13 +345,13 @@ export default function DashboardPage() {
   };
 
   return (
-    <main style={s.page}>
-      <div style={s.header}>
-        <h1 style={s.heading}>Active roles</h1>
-        <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-          <a href="/roles/new" style={s.newRoleBtn}>+ Post a role</a>
+    <main className="max-w-5xl mx-auto px-6 py-12">
+      <div className="flex justify-between items-center mb-8">
+        <h1 className="text-2xl font-bold text-gray-900 m-0">Active roles</h1>
+        <div className="flex gap-3 items-center">
+          <a href="/roles/new" className="bg-gray-900 text-white px-5 py-2.5 rounded-lg no-underline text-sm font-semibold">+ Post a role</a>
           <button
-            style={{ ...s.actionBtn, fontSize: '13px', color: '#6b7280' }}
+            className="border border-gray-300 rounded-md px-3 py-1.5 text-[13px] cursor-pointer bg-white font-medium text-gray-500"
             onClick={async () => { await supabase.auth.signOut(); window.location.href = '/auth'; }}
           >
             Log out
@@ -361,7 +361,7 @@ export default function DashboardPage() {
 
       {/* Platform-level nudge when review rate < 20% */}
       {avgReviewRate < 0.2 && activeRoles.length > 0 && (
-        <div style={s.nudgeBanner} role="status">
+        <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 mb-6 text-sm text-amber-800" role="status">
           You have unreviewed candidates waiting. Reviewing helps you find the right match faster.
         </div>
       )}
@@ -378,18 +378,18 @@ export default function DashboardPage() {
       )}
 
       {roles.length === 0 ? (
-        <div style={s.empty}>
-          <p style={s.emptyText}>No roles yet.</p>
-          <a href="/roles/new" style={s.newRoleBtn}>Post your first role</a>
+        <div className="text-center py-20">
+          <p className="text-lg text-gray-500 mb-4">No roles yet.</p>
+          <a href="/roles/new" className="bg-gray-900 text-white px-5 py-2.5 rounded-lg no-underline text-sm font-semibold">Post your first role</a>
         </div>
       ) : (
-        <div style={s.table}>
-          <div style={s.tableHeader}>
-            <span style={s.colWide}>Role</span>
-            <span style={s.colSm}>Status</span>
-            <span style={s.colSm}>Reviewed</span>
-            <span style={s.colSm}>Matches</span>
-            <span style={s.colSm}>Actions</span>
+        <div className="border border-gray-200 rounded-xl overflow-hidden">
+          <div className="grid grid-cols-[2fr_1.5fr_1fr_1fr_1.5fr] px-5 py-3 bg-gray-50 border-b border-gray-200 text-xs font-semibold text-gray-500 uppercase tracking-wide">
+            <span>Role</span>
+            <span>Status</span>
+            <span>Reviewed</span>
+            <span>Matches</span>
+            <span>Actions</span>
           </div>
           {roles.map((role) => {
             const isExpired = new Date(role.expires_at) < new Date();
@@ -399,52 +399,47 @@ export default function DashboardPage() {
             const reviewRatePct = role.review_rate != null ? Math.round(role.review_rate * 100) : null;
 
             return (
-              <div key={role.id} style={{ ...s.tableRow, opacity: role.is_active ? 1 : 0.6 }}>
-                <span style={s.colWide}>
-                  <a href={`/roles/${role.id}/review`} style={{ color: '#111827', textDecoration: 'none', fontWeight: 600 }}>
+              <div key={role.id} className={`grid grid-cols-[2fr_1.5fr_1fr_1fr_1.5fr] px-5 py-4 border-b border-gray-100 items-center text-sm text-gray-900 ${!role.is_active ? 'opacity-60' : ''}`}>
+                <span className="flex items-center gap-2 flex-wrap">
+                  <a href={`/roles/${role.id}/review`} className="text-gray-900 no-underline font-semibold">
                     {role.title}
                   </a>
-                  {!role.is_active && <span style={s.badge}>Archived</span>}
+                  {!role.is_active && <span className="text-[11px] font-semibold bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full whitespace-nowrap">Archived</span>}
                   {role.ghost_job_suspected && (
-                    <span style={{ ...s.badge, backgroundColor: '#fef2f2', color: '#dc2626' }} title="This role was flagged as potentially inactive">Ghost flagged</span>
+                    <span className="text-[11px] font-semibold bg-red-50 text-red-600 px-2 py-0.5 rounded-full whitespace-nowrap" title="This role was flagged as potentially inactive">Ghost flagged</span>
                   )}
                   {role.matching_formula_confirmed && (
-                    <span style={{ ...s.badge, backgroundColor: '#dcfce7', color: '#16a34a' }} title={`Confirmed on ${role.matching_formula_confirmed_at ? new Date(role.matching_formula_confirmed_at).toLocaleDateString('en-GB') : ''}`}>
+                    <span className="text-[11px] font-semibold bg-green-100 text-green-600 px-2 py-0.5 rounded-full whitespace-nowrap" title={`Confirmed on ${role.matching_formula_confirmed_at ? new Date(role.matching_formula_confirmed_at).toLocaleDateString('en-GB') : ''}`}>
                       Formula confirmed
                     </span>
                   )}
                   {(role.repost_count ?? 0) > 0 && (
-                    <span style={{ ...s.badge, backgroundColor: '#eff6ff', color: '#2563eb' }}>Repost {role.repost_count}</span>
+                    <span className="text-[11px] font-semibold bg-blue-50 text-blue-600 px-2 py-0.5 rounded-full whitespace-nowrap">Repost {role.repost_count}</span>
                   )}
                 </span>
-                <span style={s.colSm}>
-                  <span style={{ fontSize: '13px' }}>{computeExpiryCountdown(role.expires_at)}</span>
+                <span className="text-sm text-gray-700">
+                  <span className="text-[13px]">{computeExpiryCountdown(role.expires_at)}</span>
                   {reviewRatePct !== null && (
-                    <span style={{
-                      ...s.badge,
-                      marginLeft: '4px',
-                      backgroundColor: reviewRatePct >= 50 ? '#dcfce7' : reviewRatePct >= 20 ? '#fef3c7' : '#fef2f2',
-                      color: reviewRatePct >= 50 ? '#16a34a' : reviewRatePct >= 20 ? '#92400e' : '#dc2626',
-                    }}>
+                    <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ml-1 ${reviewRatePct >= 50 ? 'bg-green-100 text-green-600' : reviewRatePct >= 20 ? 'bg-amber-50 text-amber-800' : 'bg-red-50 text-red-600'}`}>
                       {reviewRatePct}% reviewed
                     </span>
                   )}
                   {cooldownActive && (
-                    <div style={{ fontSize: '11px', color: '#6b7280', marginTop: '2px' }}>
+                    <div className="text-[11px] text-gray-500 mt-0.5">
                       {computeCooldownCountdown(role.repost_cooldown_until!)}
                     </div>
                   )}
                 </span>
-                <span style={s.colSm}>{role._reviewed_count}</span>
-                <span style={s.colSm}>{role._match_count}</span>
-                <span style={{ ...s.colSm, display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <span className="text-sm text-gray-700">{role._reviewed_count}</span>
+                <span className="text-sm text-gray-700">{role._match_count}</span>
+                <span className="text-sm text-gray-700 flex gap-2 flex-wrap">
                   {repostLimitReached ? (
-                    <a href={`/roles/new`} style={{ ...s.actionBtn, textDecoration: 'none', textAlign: 'center', backgroundColor: '#eff6ff', borderColor: '#93c5fd', color: '#2563eb' }}>
+                    <a href={`/roles/new`} className="border border-blue-300 rounded-md px-3 py-1.5 text-[13px] cursor-pointer bg-blue-50 font-medium text-blue-600 no-underline text-center">
                       Create fresh role
                     </a>
                   ) : (
                     <button
-                      style={{ ...s.actionBtn, ...(cooldownActive ? { opacity: 0.5, cursor: 'not-allowed' } : {}) }}
+                      className={`border border-gray-300 rounded-md px-3 py-1.5 text-[13px] cursor-pointer bg-white font-medium ${cooldownActive ? 'opacity-50 cursor-not-allowed' : ''}`}
                       onClick={() => handleRepost(role.id)}
                       disabled={busy || !!cooldownActive}
                       aria-label={`Repost ${role.title}`}
@@ -453,7 +448,7 @@ export default function DashboardPage() {
                     </button>
                   )}
                   {role.is_active && (
-                    <button style={{ ...s.actionBtn, ...s.archiveBtn }} onClick={() => handleArchive(role.id)} disabled={busy} aria-label={`Archive ${role.title}`}>
+                    <button className="border border-red-200 rounded-md px-3 py-1.5 text-[13px] cursor-pointer bg-white font-medium text-red-600" onClick={() => handleArchive(role.id)} disabled={busy} aria-label={`Archive ${role.title}`}>
                       Archive
                     </button>
                   )}
@@ -466,35 +461,3 @@ export default function DashboardPage() {
     </main>
   );
 }
-
-
-// ---------------------------------------------------------------------------
-// Styles
-// ---------------------------------------------------------------------------
-const s: Record<string, React.CSSProperties> = {
-  page: { maxWidth: '960px', margin: '0 auto', padding: '48px 24px' },
-  center: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh', gap: '16px' },
-  header: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px' },
-  heading: { fontSize: '28px', fontWeight: 700, color: '#111827', margin: 0 },
-  newRoleBtn: { backgroundColor: '#111827', color: '#fff', padding: '10px 20px', borderRadius: '8px', textDecoration: 'none', fontSize: '14px', fontWeight: 600 },
-  empty: { textAlign: 'center', padding: '80px 0' },
-  emptyText: { fontSize: '18px', color: '#6b7280', marginBottom: '16px' },
-  table: { border: '1px solid #e5e7eb', borderRadius: '12px', overflow: 'hidden' },
-  tableHeader: { display: 'grid', gridTemplateColumns: '2fr 1.5fr 1fr 1fr 1.5fr', padding: '12px 20px', backgroundColor: '#f9fafb', borderBottom: '1px solid #e5e7eb', fontSize: '12px', fontWeight: 600, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em' },
-  tableRow: { display: 'grid', gridTemplateColumns: '2fr 1.5fr 1fr 1fr 1.5fr', padding: '16px 20px', borderBottom: '1px solid #f3f4f6', alignItems: 'center', fontSize: '14px', color: '#111827' },
-  colWide: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' as const },
-  colSm: { fontSize: '14px', color: '#374151' },
-  badge: { fontSize: '11px', fontWeight: 600, backgroundColor: '#f3f4f6', color: '#6b7280', padding: '2px 8px', borderRadius: '20px', whiteSpace: 'nowrap' as const },
-  actionBtn: { border: '1px solid #d1d5db', borderRadius: '6px', padding: '6px 12px', fontSize: '13px', cursor: 'pointer', backgroundColor: '#fff', fontWeight: 500 },
-  archiveBtn: { borderColor: '#fecaca', color: '#dc2626' },
-  nudgeBanner: { backgroundColor: '#fef3c7', border: '1px solid #fde68a', borderRadius: '8px', padding: '12px 16px', marginBottom: '24px', fontSize: '14px', color: '#92400e' },
-  ghostWarning: { backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', padding: '12px', marginTop: '12px', marginBottom: '8px' },
-  // Modal styles
-  modalOverlay: { position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 },
-  modalContent: { backgroundColor: '#fff', borderRadius: '16px', padding: '32px', maxWidth: '480px', width: '90%', boxShadow: '0 8px 32px rgba(0,0,0,0.12)' },
-  modalTitle: { fontSize: '20px', fontWeight: 700, color: '#111827', marginTop: 0, marginBottom: '12px' },
-  modalText: { fontSize: '14px', color: '#374151', lineHeight: '1.6', marginBottom: '20px' },
-  modalActions: { display: 'flex', flexDirection: 'column', gap: '10px' },
-  modalBtnPrimary: { backgroundColor: '#111827', color: '#fff', border: 'none', borderRadius: '8px', padding: '12px 20px', fontSize: '14px', fontWeight: 600, cursor: 'pointer' },
-  modalBtnSecondary: { backgroundColor: '#fff', color: '#374151', border: '1px solid #d1d5db', borderRadius: '8px', padding: '12px 20px', fontSize: '14px', fontWeight: 500, cursor: 'pointer' },
-};

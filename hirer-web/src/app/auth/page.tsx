@@ -209,19 +209,19 @@ export default function AuthPage() {
   );
 
   return (
-    <main style={s.page}>
-      <div style={s.card}>
-        <h1 style={s.appName}>CutTheCrap</h1>
-        <p style={s.tagline}>Hire without the noise.</p>
+    <main className="min-h-screen flex items-center justify-center bg-gray-50 p-6">
+      <div className="bg-white rounded-2xl p-10 w-full max-w-md shadow-lg">
+        <h1 className="text-2xl font-bold text-gray-900 text-center m-0 mb-1">CutTheCrap</h1>
+        <p className="text-sm text-gray-500 text-center mb-7">Hire without the noise.</p>
 
         {/* Tab switcher */}
-        <div style={s.tabRow} role="tablist">
+        <div className="flex bg-gray-100 rounded-lg p-1 mb-6" role="tablist">
           {(['signup', 'login'] as Tab[]).map((t) => (
             <button
               key={t}
               role="tab"
               aria-selected={tab === t}
-              style={{ ...s.tab, ...(tab === t ? s.tabActive : {}) }}
+              className={`flex-1 py-2.5 border-none rounded-md cursor-pointer text-[15px] font-medium ${tab === t ? 'bg-white text-gray-900 font-semibold shadow-sm' : 'text-gray-500 bg-transparent'}`}
               onClick={() => { setTab(t); setError(null); setSuccess(null); }}
               type="button"
             >
@@ -232,19 +232,19 @@ export default function AuthPage() {
 
         <form onSubmit={handleSubmit} noValidate>
           {success && (
-            <p style={{ ...s.errorBanner, color: '#16a34a', backgroundColor: '#f0fdf4', borderColor: '#bbf7d0' }} role="status">
+            <p className="text-green-600 bg-green-50 border border-green-200 rounded-lg px-3.5 py-2.5 mb-4 text-sm leading-relaxed" role="status">
               {success}
             </p>
           )}
           {error && (
-            <p style={s.errorBanner} role="alert" aria-live="polite">
+            <p className="text-red-600 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5 mb-4 text-sm leading-relaxed" role="alert" aria-live="polite">
               {error}
             </p>
           )}
           {showResendButton && (
             <button
               type="button"
-              style={{ ...s.googleBtn, marginBottom: '16px', fontSize: '14px' }}
+              className="w-full border border-gray-300 rounded-lg py-3 text-sm font-medium cursor-pointer bg-white flex items-center justify-center mb-4"
               onClick={handleResendConfirmation}
               disabled={loading}
             >
@@ -252,10 +252,10 @@ export default function AuthPage() {
             </button>
           )}
 
-          <label style={s.label}>
+          <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900">
             Email *
             <input
-              style={s.input}
+              className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-[15px] text-gray-900 outline-none w-full box-border"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -265,10 +265,10 @@ export default function AuthPage() {
             />
           </label>
 
-          <label style={s.label}>
+          <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900">
             Password *
             <input
-              style={s.input}
+              className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-[15px] text-gray-900 outline-none w-full box-border"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -281,7 +281,7 @@ export default function AuthPage() {
 
           <button
             type="submit"
-            style={{ ...s.primaryBtn, ...(loading ? s.btnDisabled : {}) }}
+            className={`w-full bg-gray-900 text-white border-none rounded-lg py-3.5 text-base font-semibold cursor-pointer mt-2 mb-4 ${loading ? 'opacity-60 cursor-not-allowed' : ''}`}
             disabled={loading}
             aria-busy={loading}
           >
@@ -293,23 +293,25 @@ export default function AuthPage() {
           </button>
         </form>
 
-        <div style={s.divider}><span style={s.dividerText}>or</span></div>
+        <div className="text-center relative border-t border-gray-200 pt-4 mb-4">
+          <span className="bg-white px-3 text-gray-400 text-[13px] absolute -top-2.5 left-1/2 -translate-x-1/2">or</span>
+        </div>
 
         <button
           type="button"
-          style={s.googleBtn}
+          className="w-full border border-gray-300 rounded-lg py-3 text-[15px] font-medium cursor-pointer bg-white flex items-center justify-center mb-5"
           onClick={handleGoogleOAuth}
           aria-label={tab === 'signup' ? 'Sign up with Google' : 'Log in with Google'}
         >
-          <span aria-hidden style={{ color: '#ea4335', fontWeight: 700, marginRight: 8 }}>G</span>
+          <span aria-hidden className="text-red-500 font-bold mr-2">G</span>
           {tab === 'signup' ? 'Sign up with Google' : 'Log in with Google'}
         </button>
 
-        <p style={s.switchText}>
+        <p className="text-center text-sm text-gray-500 m-0">
           {tab === 'signup' ? 'Already have an account? ' : "Don't have an account? "}
           <button
             type="button"
-            style={s.switchLink}
+            className="bg-transparent border-none text-blue-600 font-semibold cursor-pointer text-sm p-0"
             onClick={() => { setTab(tab === 'signup' ? 'login' : 'signup'); setError(null); setSuccess(null); }}
           >
             {tab === 'signup' ? 'Log In' : 'Sign Up'}
@@ -319,79 +321,3 @@ export default function AuthPage() {
     </main>
   );
 }
-
-// ---------------------------------------------------------------------------
-// Styles
-// ---------------------------------------------------------------------------
-const s: Record<string, React.CSSProperties> = {
-  page: {
-    minHeight: '100vh', display: 'flex', alignItems: 'center',
-    justifyContent: 'center', backgroundColor: '#f9fafb', padding: '24px',
-  },
-  card: {
-    backgroundColor: '#fff', borderRadius: '16px', padding: '40px',
-    width: '100%', maxWidth: '440px',
-    boxShadow: '0 4px 24px rgba(0,0,0,0.08)',
-  },
-  appName: { fontSize: '28px', fontWeight: 700, color: '#111827', textAlign: 'center', margin: '0 0 4px' },
-  tagline: { fontSize: '14px', color: '#6b7280', textAlign: 'center', margin: '0 0 28px' },
-  tabRow: {
-    display: 'flex', backgroundColor: '#f3f4f6',
-    borderRadius: '8px', padding: '4px', marginBottom: '24px',
-  },
-  tab: {
-    flex: 1, padding: '10px', border: 'none', borderRadius: '6px',
-    cursor: 'pointer', fontSize: '15px', fontWeight: 500,
-    color: '#6b7280', background: 'transparent',
-  },
-  tabActive: {
-    backgroundColor: '#fff', color: '#111827', fontWeight: 600,
-    boxShadow: '0 1px 4px rgba(0,0,0,0.08)',
-  },
-  label: {
-    display: 'flex', flexDirection: 'column', gap: '6px',
-    marginBottom: '16px', fontSize: '14px', fontWeight: 500, color: '#111827',
-  },
-  input: {
-    border: '1px solid #d1d5db', borderRadius: '8px',
-    padding: '10px 14px', fontSize: '15px', color: '#111827',
-    outline: 'none', width: '100%', boxSizing: 'border-box',
-  },
-  errorBanner: {
-    color: '#dc2626', backgroundColor: '#fef2f2',
-    border: '1px solid #fecaca', borderRadius: '8px',
-    padding: '10px 14px', marginBottom: '16px', fontSize: '14px',
-    lineHeight: '1.5',
-  },
-  primaryBtn: {
-    width: '100%', backgroundColor: '#111827', color: '#fff',
-    border: 'none', borderRadius: '8px', padding: '14px',
-    fontSize: '16px', fontWeight: 600, cursor: 'pointer',
-    marginTop: '8px', marginBottom: '16px',
-  },
-  btnDisabled: { opacity: 0.6, cursor: 'not-allowed' },
-  divider: {
-    textAlign: 'center', position: 'relative',
-    margin: '0 0 16px',
-    borderTop: '1px solid #e5e7eb',
-    paddingTop: '16px',
-  },
-  dividerText: {
-    backgroundColor: '#fff', padding: '0 12px',
-    color: '#9ca3af', fontSize: '13px',
-    position: 'absolute', top: '-10px', left: '50%',
-    transform: 'translateX(-50%)',
-  },
-  googleBtn: {
-    width: '100%', border: '1px solid #d1d5db', borderRadius: '8px',
-    padding: '13px', fontSize: '15px', fontWeight: 500,
-    cursor: 'pointer', backgroundColor: '#fff',
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
-    marginBottom: '20px',
-  },
-  switchText: { textAlign: 'center', fontSize: '14px', color: '#6b7280', margin: 0 },
-  switchLink: {
-    background: 'none', border: 'none', color: '#2563eb',
-    fontWeight: 600, cursor: 'pointer', fontSize: '14px', padding: 0,
-  },
-};

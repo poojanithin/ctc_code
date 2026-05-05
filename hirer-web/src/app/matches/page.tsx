@@ -117,54 +117,54 @@ export default function MatchesPage() {
     return () => { cleanup.then((fn) => fn?.()); };
   }, [fetchMatches]);
 
-  if (loading) return <div style={styles.center}><p>Loading matches…</p></div>;
-  if (error) return <div style={styles.center}><p style={{ color: '#dc2626' }} role="alert">{error}</p><button onClick={fetchMatches}>Retry</button></div>;
+  if (loading) return <div className="flex flex-col items-center justify-center min-h-[50vh] gap-3"><p>Loading matches…</p></div>;
+  if (error) return <div className="flex flex-col items-center justify-center min-h-[50vh] gap-3"><p className="text-red-600" role="alert">{error}</p><button onClick={fetchMatches}>Retry</button></div>;
 
   return (
-    <main style={styles.page}>
-      <div style={styles.header}>
-        <h1 style={styles.heading}>Matches</h1>
-        <a href="/dashboard" style={styles.backLink}>← Dashboard</a>
+    <main className="max-w-3xl mx-auto px-6 py-12">
+      <div className="flex justify-between items-center mb-7">
+        <h1 className="text-2xl font-bold text-gray-900 m-0">Matches</h1>
+        <a href="/dashboard" className="text-gray-500 no-underline text-sm">← Dashboard</a>
       </div>
 
       {newMatchId && (
-        <div style={styles.newMatchBanner} role="alert" aria-live="polite">
+        <div className="flex justify-between items-center bg-green-50 border border-green-200 rounded-lg px-4 py-3 mb-5 text-sm text-green-700 font-medium" role="alert" aria-live="polite">
           🎉 New match! Scroll down to see the details.
-          <button style={styles.dismissBtn} onClick={() => setNewMatchId(null)} aria-label="Dismiss">✕</button>
+          <button className="bg-transparent border-none cursor-pointer text-gray-500 text-base" onClick={() => setNewMatchId(null)} aria-label="Dismiss">✕</button>
         </div>
       )}
 
       {matches.length === 0 ? (
-        <div style={styles.center}>
-          <p style={styles.emptyText}>No matches yet.</p>
-          <p style={styles.emptySubtext}>Keep reviewing candidates — matches appear here in real time.</p>
+        <div className="flex flex-col items-center justify-center min-h-[50vh] gap-3">
+          <p className="text-lg font-semibold text-gray-900">No matches yet.</p>
+          <p className="text-sm text-gray-500 text-center">Keep reviewing candidates — matches appear here in real time.</p>
         </div>
       ) : (
-        <div style={styles.matchList}>
+        <div className="flex flex-col gap-5">
           {matches.map((m) => (
-            <div key={m.id} style={{ ...styles.matchCard, ...(m.id === newMatchId ? styles.matchCardNew : {}) }}>
-              <div style={styles.matchHeader}>
-                <span style={styles.matchBadge}>✓ Matched</span>
-                <span style={styles.matchDate}>{new Date(m.matched_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+            <div key={m.id} className={`border border-gray-200 rounded-2xl p-7 bg-white shadow-sm ${m.id === newMatchId ? 'border-green-300 shadow-[0_0_0_3px_rgba(134,239,172,0.3)]' : ''}`}>
+              <div className="flex justify-between items-center mb-2">
+                <span className="bg-green-600 text-white rounded-full px-2.5 py-0.5 text-xs font-bold">✓ Matched</span>
+                <span className="text-[13px] text-gray-400">{new Date(m.matched_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
               </div>
 
-              <p style={styles.roleTitle}>{m.role_title}</p>
+              <p className="text-sm text-gray-500 m-0 mb-2">{m.role_title}</p>
 
               {/* Candidate first name only — Requirement 29.2 */}
-              <h2 style={styles.candidateName}>{m.candidate_first_name}</h2>
+              <h2 className="text-[22px] font-bold text-gray-900 m-0 mb-3">{m.candidate_first_name}</h2>
 
               {/* Relay address — never candidate's real email — Requirement 29.2 */}
               {m.relay_email ? (
-                <div style={styles.relayBox}>
-                  <p style={styles.relayLabel}>Email to reach your match</p>
-                  <a href={`mailto:${m.relay_email}`} style={styles.relayEmail}>{m.relay_email}</a>
-                  <p style={styles.relayNote}>Your real email will not be revealed unless you share it directly.</p>
+                <div className="bg-green-50 border border-green-200 rounded-lg p-3.5 mb-5">
+                  <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide m-0 mb-1.5">Email to reach your match</p>
+                  <a href={`mailto:${m.relay_email}`} className="text-base font-bold text-blue-600 underline block mb-1.5">{m.relay_email}</a>
+                  <p className="text-xs text-gray-500 m-0">Your real email will not be revealed unless you share it directly.</p>
                 </div>
               ) : (
-                <p style={{ color: '#9ca3af', fontSize: '13px', marginBottom: '16px' }}>Relay address unavailable</p>
+                <p className="text-gray-400 text-[13px] mb-4">Relay address unavailable</p>
               )}
 
-              <div style={styles.metaGrid}>
+              <div className="grid grid-cols-2 gap-4 mb-5">
                 <MetaItem label="Experience" value={`${m.years_experience} yrs`} />
                 <MetaItem label="Location" value={m.city && m.country ? `${m.city}, ${m.country}` : (m.city ?? '')} />
                 <MetaItem label="Work pref" value={m.work_preference ?? ''} />
@@ -174,31 +174,31 @@ export default function MatchesPage() {
               </div>
 
               {m.skills && m.skills.length > 0 && (
-                <div style={styles.section}>
-                  <p style={styles.sectionLabel}>Skills</p>
-                  <div style={styles.skillsRow}>
-                    {m.skills.map((s) => <span key={s} style={styles.skillTag}>{s}</span>)}
+                <div className="mb-4">
+                  <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide m-0 mb-2">Skills</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {m.skills.map((s) => <span key={s} className="bg-blue-50 text-blue-700 rounded-full px-3 py-1 text-[13px] font-medium">{s}</span>)}
                   </div>
                 </div>
               )}
 
               {m.voice_summary && (
-                <div style={styles.section}>
-                  <p style={styles.sectionLabel}>Voice summary</p>
-                  <p style={styles.voiceSummary}>{m.voice_summary}</p>
+                <div className="mb-4">
+                  <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide m-0 mb-2">Voice summary</p>
+                  <p className="text-sm text-gray-700 leading-relaxed m-0">{m.voice_summary}</p>
                 </div>
               )}
 
               {(m.portfolio_url || m.github_url || m.linkedin_url) && (
-                <div style={styles.linksRow}>
-                  {m.portfolio_url && <a href={m.portfolio_url} target="_blank" rel="noopener noreferrer" style={styles.link}>Portfolio ↗</a>}
-                  {m.github_url && <a href={m.github_url} target="_blank" rel="noopener noreferrer" style={styles.link}>GitHub ↗</a>}
-                  {m.linkedin_url && <a href={m.linkedin_url} target="_blank" rel="noopener noreferrer" style={styles.link}>LinkedIn ↗</a>}
+                <div className="flex gap-4 mb-4">
+                  {m.portfolio_url && <a href={m.portfolio_url} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-600 underline">Portfolio ↗</a>}
+                  {m.github_url && <a href={m.github_url} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-600 underline">GitHub ↗</a>}
+                  {m.linkedin_url && <a href={m.linkedin_url} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-600 underline">LinkedIn ↗</a>}
                 </div>
               )}
 
-              <p style={styles.ctaMessage}>You matched. Reach out to the candidate directly.</p>
-              <p style={styles.onboardingNote}>For formal onboarding documentation, request directly from the candidate.</p>
+              <p className="text-[15px] font-bold text-gray-900 mt-4 mb-1 pt-4 border-t border-gray-100">You matched. Reach out to the candidate directly.</p>
+              <p className="text-xs text-gray-400 m-0">For formal onboarding documentation, request directly from the candidate.</p>
             </div>
           ))}
         </div>
@@ -209,51 +209,9 @@ export default function MatchesPage() {
 
 function MetaItem({ label, value }: { label: string; value: string }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-      <span style={{ fontSize: '11px', fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase' as const, letterSpacing: '0.05em' }}>{label}</span>
-      <span style={{ fontSize: '15px', color: '#111827', fontWeight: 500 }}>{value}</span>
+    <div className="flex flex-col gap-0.5">
+      <span className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide">{label}</span>
+      <span className="text-[15px] text-gray-900 font-medium">{value}</span>
     </div>
   );
 }
-
-const styles: Record<string, React.CSSProperties> = {
-  page: { maxWidth: '720px', margin: '0 auto', padding: '48px 24px' },
-  center: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '50vh', gap: '12px' },
-  header: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '28px' },
-  heading: { fontSize: '28px', fontWeight: 700, color: '#111827', margin: 0 },
-  backLink: { color: '#6b7280', textDecoration: 'none', fontSize: '14px' },
-  newMatchBanner: {
-    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-    backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px',
-    padding: '12px 16px', marginBottom: '20px', fontSize: '14px', color: '#15803d', fontWeight: 500,
-  },
-  dismissBtn: { background: 'none', border: 'none', cursor: 'pointer', color: '#6b7280', fontSize: '16px' },
-  matchList: { display: 'flex', flexDirection: 'column', gap: '20px' },
-  matchCard: {
-    border: '1px solid #e5e7eb', borderRadius: '16px', padding: '28px',
-    backgroundColor: '#fff', boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
-  },
-  matchCardNew: { borderColor: '#86efac', boxShadow: '0 0 0 3px rgba(134,239,172,0.3)' },
-  matchHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' },
-  matchBadge: { backgroundColor: '#16a34a', color: '#fff', borderRadius: '20px', padding: '3px 10px', fontSize: '12px', fontWeight: 700 },
-  matchDate: { fontSize: '13px', color: '#9ca3af' },
-  roleTitle: { fontSize: '14px', color: '#6b7280', margin: '0 0 8px' },
-  candidateName: { fontSize: '22px', fontWeight: 700, color: '#111827', margin: '0 0 12px' },
-  relayBox: { backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', padding: '14px', marginBottom: '20px' },
-  relayLabel: { fontSize: '12px', fontWeight: 600, color: '#6b7280', textTransform: 'uppercase' as const, letterSpacing: '0.05em', margin: '0 0 6px' },
-  relayEmail: { fontSize: '16px', fontWeight: 700, color: '#2563eb', textDecoration: 'underline', display: 'block', marginBottom: '6px' },
-  relayNote: { fontSize: '12px', color: '#6b7280', margin: 0 },
-  email: { fontSize: '15px', color: '#2563eb', textDecoration: 'underline', display: 'block', marginBottom: '20px' },
-  metaGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '20px' },
-  section: { marginBottom: '16px' },
-  sectionLabel: { fontSize: '11px', fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', margin: '0 0 8px' },
-  skillsRow: { display: 'flex', flexWrap: 'wrap', gap: '6px' },
-  skillTag: { backgroundColor: '#eff6ff', color: '#1d4ed8', borderRadius: '20px', padding: '4px 12px', fontSize: '13px', fontWeight: 500 },
-  voiceSummary: { fontSize: '14px', color: '#374151', lineHeight: '1.6', margin: 0 },
-  linksRow: { display: 'flex', gap: '16px', marginBottom: '16px' },
-  link: { fontSize: '14px', color: '#2563eb', textDecoration: 'underline' },
-  ctaMessage: { fontSize: '15px', fontWeight: 700, color: '#111827', margin: '16px 0 4px', paddingTop: '16px', borderTop: '1px solid #f3f4f6' },
-  onboardingNote: { fontSize: '12px', color: '#9ca3af', margin: 0 },
-  emptyText: { fontSize: '18px', fontWeight: 600, color: '#111827' },
-  emptySubtext: { fontSize: '14px', color: '#6b7280', textAlign: 'center' },
-};

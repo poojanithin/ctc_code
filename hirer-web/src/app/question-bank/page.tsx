@@ -112,11 +112,11 @@ export default function QuestionBankPage() {
 
   if (mode !== 'list') {
     return (
-      <main style={styles.page}>
-        <button style={styles.backBtn} onClick={() => { setMode('list'); setEditing(null); setForm({ ...BLANK }); }}>← Back</button>
-        <h1 style={styles.heading}>{mode === 'create' ? 'New question' : 'Edit question'}</h1>
-        <form onSubmit={handleSave} style={styles.form}>
-          {error && <p style={styles.error} role="alert">{error}</p>}
+      <main className="max-w-[900px] mx-auto px-6 py-12">
+        <button className="bg-transparent border-none text-gray-500 cursor-pointer text-sm mb-5 p-0" onClick={() => { setMode('list'); setEditing(null); setForm({ ...BLANK }); }}>← Back</button>
+        <h1 className="text-2xl font-bold text-gray-900 m-0">{mode === 'create' ? 'New question' : 'Edit question'}</h1>
+        <form onSubmit={handleSave} className="flex flex-col max-w-[560px]">
+          {error && <p className="text-red-600 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5 mb-4 text-sm" role="alert">{error}</p>}
           {[
             { key: 'question_text', label: 'Question text *' },
             { key: 'option_a', label: 'Option A *' },
@@ -125,55 +125,55 @@ export default function QuestionBankPage() {
             { key: 'option_d', label: 'Option D *' },
             { key: 'tag', label: 'Tag *' },
           ].map(({ key, label }) => (
-            <label key={key} style={styles.label}>{label}
-              <input style={styles.input} value={(form as Record<string, string>)[key]} onChange={(e) => setForm((p) => ({ ...p, [key]: e.target.value }))} required />
+            <label key={key} className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900">{label}
+              <input className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-[15px] text-gray-900 outline-none" value={(form as Record<string, string>)[key]} onChange={(e) => setForm((p) => ({ ...p, [key]: e.target.value }))} required />
             </label>
           ))}
-          <label style={styles.label}>Correct answer *
-            <select style={styles.input} value={form.correct_answer} onChange={(e) => setForm((p) => ({ ...p, correct_answer: e.target.value }))} required>
+          <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900">Correct answer *
+            <select className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-[15px] text-gray-900 outline-none" value={form.correct_answer} onChange={(e) => setForm((p) => ({ ...p, correct_answer: e.target.value }))} required>
               {['A','B','C','D'].map((o) => <option key={o}>{o}</option>)}
             </select>
           </label>
-          <button type="submit" style={styles.primaryBtn} disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : 'Save question'}</button>
+          <button type="submit" className="bg-gray-900 text-white border-none rounded-lg px-5 py-2.5 text-sm font-semibold cursor-pointer" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : 'Save question'}</button>
         </form>
       </main>
     );
   }
 
   return (
-    <main style={styles.page}>
-      <div style={styles.header}>
-        <h1 style={styles.heading}>Question bank</h1>
-        <button style={styles.primaryBtn} onClick={() => { setForm({ ...BLANK }); setMode('create'); }}>+ New question</button>
+    <main className="max-w-[900px] mx-auto px-6 py-12">
+      <div className="flex justify-between items-center mb-6">
+        <h1 className="text-2xl font-bold text-gray-900 m-0">Question bank</h1>
+        <button className="bg-gray-900 text-white border-none rounded-lg px-5 py-2.5 text-sm font-semibold cursor-pointer" onClick={() => { setForm({ ...BLANK }); setMode('create'); }}>+ New question</button>
       </div>
 
       {/* Filter/search — Requirement 11.6 */}
-      <div style={styles.filterRow}>
-        <input style={{ ...styles.input, maxWidth: '280px' }} placeholder="Search questions…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search questions" />
-        <select style={{ ...styles.input, maxWidth: '180px' }} value={tagFilter} onChange={(e) => setTagFilter(e.target.value)} aria-label="Filter by tag">
+      <div className="flex gap-3 mb-5">
+        <input className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-[15px] text-gray-900 outline-none max-w-[280px]" placeholder="Search questions…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search questions" />
+        <select className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-[15px] text-gray-900 outline-none max-w-[180px]" value={tagFilter} onChange={(e) => setTagFilter(e.target.value)} aria-label="Filter by tag">
           <option value="">All tags</option>
           {allTags.map((t) => <option key={t}>{t}</option>)}
         </select>
       </div>
 
-      {loading ? <p>Loading…</p> : error ? <p style={{ color: '#dc2626' }} role="alert">{error}</p> : (
-        <div style={styles.table}>
-          <div style={styles.tableHeader}>
-            <span style={styles.colWide}>Question</span>
-            <span style={styles.colSm}>Tag</span>
-            <span style={styles.colSm}>Roles using</span>
-            <span style={styles.colSm}>Actions</span>
+      {loading ? <p>Loading…</p> : error ? <p className="text-red-600" role="alert">{error}</p> : (
+        <div className="border border-gray-200 rounded-xl overflow-hidden">
+          <div className="grid grid-cols-[3fr_1fr_1fr_1.5fr] px-5 py-3 bg-gray-50 border-b border-gray-200 text-xs font-semibold text-gray-500 uppercase tracking-wide">
+            <span>Question</span>
+            <span>Tag</span>
+            <span>Roles using</span>
+            <span>Actions</span>
           </div>
           {filtered.length === 0 ? (
-            <div style={{ padding: '24px', color: '#6b7280', textAlign: 'center' }}>No questions found.</div>
+            <div className="p-6 text-gray-500 text-center">No questions found.</div>
           ) : filtered.map((q) => (
-            <div key={q.id} style={styles.tableRow}>
-              <span style={styles.colWide}>{q.question_text}</span>
-              <span style={styles.colSm}><span style={styles.tagBadge}>{q.tag}</span></span>
-              <span style={styles.colSm}>{q._roles_count}</span>
-              <span style={{ ...styles.colSm, display: 'flex', gap: '8px' }}>
-                <button style={styles.actionBtn} onClick={() => { setEditing(q); setForm({ question_text: q.question_text, option_a: q.option_a, option_b: q.option_b, option_c: q.option_c, option_d: q.option_d, correct_answer: q.correct_answer, tag: q.tag }); setMode('edit'); }} aria-label={`Edit ${q.question_text}`}>Edit</button>
-                <button style={{ ...styles.actionBtn, ...styles.deleteBtn }} onClick={() => handleDelete(q)} aria-label={`Delete ${q.question_text}`}>Delete</button>
+            <div key={q.id} className="grid grid-cols-[3fr_1fr_1fr_1.5fr] px-5 py-3.5 border-b border-gray-100 items-center text-sm text-gray-900">
+              <span className="overflow-hidden text-ellipsis whitespace-nowrap">{q.question_text}</span>
+              <span className="text-sm text-gray-700"><span className="bg-blue-50 text-blue-700 rounded-full px-2.5 py-0.5 text-xs font-semibold">{q.tag}</span></span>
+              <span className="text-sm text-gray-700">{q._roles_count}</span>
+              <span className="text-sm text-gray-700 flex gap-2">
+                <button className="border border-gray-300 rounded-md px-2.5 py-1 text-[13px] cursor-pointer bg-white" onClick={() => { setEditing(q); setForm({ question_text: q.question_text, option_a: q.option_a, option_b: q.option_b, option_c: q.option_c, option_d: q.option_d, correct_answer: q.correct_answer, tag: q.tag }); setMode('edit'); }} aria-label={`Edit ${q.question_text}`}>Edit</button>
+                <button className="border border-red-200 rounded-md px-2.5 py-1 text-[13px] cursor-pointer bg-white text-red-600" onClick={() => handleDelete(q)} aria-label={`Delete ${q.question_text}`}>Delete</button>
               </span>
             </div>
           ))}
@@ -182,24 +182,3 @@ export default function QuestionBankPage() {
     </main>
   );
 }
-
-const styles: Record<string, React.CSSProperties> = {
-  page: { maxWidth: '900px', margin: '0 auto', padding: '48px 24px' },
-  header: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' },
-  heading: { fontSize: '28px', fontWeight: 700, color: '#111827', margin: 0 },
-  filterRow: { display: 'flex', gap: '12px', marginBottom: '20px' },
-  form: { display: 'flex', flexDirection: 'column', maxWidth: '560px' },
-  label: { display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '16px', fontSize: '14px', fontWeight: 500, color: '#111827' },
-  input: { border: '1px solid #d1d5db', borderRadius: '8px', padding: '10px 14px', fontSize: '15px', color: '#111827', outline: 'none' },
-  error: { color: '#dc2626', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', padding: '10px 14px', marginBottom: '16px', fontSize: '14px' },
-  primaryBtn: { backgroundColor: '#111827', color: '#fff', border: 'none', borderRadius: '8px', padding: '10px 20px', fontSize: '14px', fontWeight: 600, cursor: 'pointer' },
-  backBtn: { background: 'none', border: 'none', color: '#6b7280', cursor: 'pointer', fontSize: '14px', marginBottom: '20px', padding: 0 },
-  table: { border: '1px solid #e5e7eb', borderRadius: '12px', overflow: 'hidden' },
-  tableHeader: { display: 'grid', gridTemplateColumns: '3fr 1fr 1fr 1.5fr', padding: '12px 20px', backgroundColor: '#f9fafb', borderBottom: '1px solid #e5e7eb', fontSize: '12px', fontWeight: 600, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.05em' },
-  tableRow: { display: 'grid', gridTemplateColumns: '3fr 1fr 1fr 1.5fr', padding: '14px 20px', borderBottom: '1px solid #f3f4f6', alignItems: 'center', fontSize: '14px', color: '#111827' },
-  colWide: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  colSm: { fontSize: '14px', color: '#374151' },
-  tagBadge: { backgroundColor: '#eff6ff', color: '#1d4ed8', borderRadius: '20px', padding: '2px 10px', fontSize: '12px', fontWeight: 600 },
-  actionBtn: { border: '1px solid #d1d5db', borderRadius: '6px', padding: '5px 10px', fontSize: '13px', cursor: 'pointer', backgroundColor: '#fff' },
-  deleteBtn: { borderColor: '#fecaca', color: '#dc2626' },
-};

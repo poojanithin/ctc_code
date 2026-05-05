@@ -68,28 +68,28 @@ export default function OnboardingPage() {
   };
 
   return (
-    <main style={s.page}>
-      <div style={s.card}>
-        <h1 style={s.heading}>Welcome to CutTheCrap</h1>
-        <p style={s.subheading}>Tell us about your company to get started.</p>
+    <main className="min-h-screen flex items-center justify-center bg-gray-50 p-6">
+      <div className="bg-white rounded-2xl p-10 w-full max-w-md shadow-lg">
+        <h1 className="text-2xl font-bold text-gray-900 text-center m-0 mb-1">Welcome to CutTheCrap</h1>
+        <p className="text-sm text-gray-500 text-center mb-7">Tell us about your company to get started.</p>
         <form onSubmit={handleSubmit} noValidate>
-          {error && <p style={s.error} role="alert">{error}</p>}
-          <label style={s.label}>Company name *
-            <input style={s.input} value={companyName} onChange={(e) => setCompanyName(e.target.value)} required aria-label="Company name" />
+          {error && <p className="text-red-600 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5 mb-4 text-sm" role="alert">{error}</p>}
+          <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900">Company name *
+            <input className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-[15px] text-gray-900 outline-none w-full box-border" value={companyName} onChange={(e) => setCompanyName(e.target.value)} required aria-label="Company name" />
           </label>
-          <label style={s.label}>Company size *
-            <select style={s.input} value={companySize} onChange={(e) => setCompanySize(e.target.value)} required aria-label="Company size">
+          <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900">Company size *
+            <select className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-[15px] text-gray-900 outline-none w-full box-border" value={companySize} onChange={(e) => setCompanySize(e.target.value)} required aria-label="Company size">
               <option value="">Select size</option>
               {COMPANY_SIZES.map((sz) => <option key={sz} value={sz}>{sz}</option>)}
             </select>
           </label>
-          <label style={s.label}>Industry *
-            <select style={s.input} value={industry} onChange={(e) => setIndustry(e.target.value)} required aria-label="Industry">
+          <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900">Industry *
+            <select className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-[15px] text-gray-900 outline-none w-full box-border" value={industry} onChange={(e) => setIndustry(e.target.value)} required aria-label="Industry">
               <option value="">Select industry</option>
               {INDUSTRIES.map((ind) => <option key={ind} value={ind}>{ind}</option>)}
             </select>
           </label>
-          <button type="submit" style={{ ...s.primaryBtn, ...(loading ? { opacity: 0.6 } : {}) }} disabled={loading} aria-busy={loading}>
+          <button type="submit" className={`w-full bg-gray-900 text-white border-none rounded-lg py-3.5 text-base font-semibold cursor-pointer mt-2 ${loading ? 'opacity-60' : ''}`} disabled={loading} aria-busy={loading}>
             {loading ? 'Saving...' : 'Continue to dashboard'}
           </button>
         </form>
@@ -97,17 +97,3 @@ export default function OnboardingPage() {
     </main>
   );
 }
-
-// ---------------------------------------------------------------------------
-// Styles
-// ---------------------------------------------------------------------------
-const s: Record<string, React.CSSProperties> = {
-  page: { minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#f9fafb', padding: '24px' },
-  card: { backgroundColor: '#fff', borderRadius: '16px', padding: '40px', width: '100%', maxWidth: '440px', boxShadow: '0 4px 24px rgba(0,0,0,0.08)' },
-  heading: { fontSize: '28px', fontWeight: 700, color: '#111827', textAlign: 'center', margin: '0 0 4px' },
-  subheading: { fontSize: '14px', color: '#6b7280', textAlign: 'center', marginBottom: '28px' },
-  label: { display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '16px', fontSize: '14px', fontWeight: 500, color: '#111827' },
-  input: { border: '1px solid #d1d5db', borderRadius: '8px', padding: '10px 14px', fontSize: '15px', color: '#111827', outline: 'none', width: '100%', boxSizing: 'border-box' },
-  error: { color: '#dc2626', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', padding: '10px 14px', marginBottom: '16px', fontSize: '14px' },
-  primaryBtn: { width: '100%', backgroundColor: '#111827', color: '#fff', border: 'none', borderRadius: '8px', padding: '14px', fontSize: '16px', fontWeight: 600, cursor: 'pointer', marginTop: '8px' },
-};

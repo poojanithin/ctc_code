@@ -66,20 +66,20 @@ export default function SkillTagSelect({ label, selected, onToggle, max, error, 
   }, [filtered, search, handleAdd]);
 
   return (
-    <div style={{ marginBottom: '18px' }}>
-      <label style={s.label}>
+    <div className="mb-4">
+      <label className="block text-sm font-medium text-gray-900 mb-2">
         {label}{required ? ' *' : ''}{' '}
-        <span style={s.hint}>max {max} · {selected.length}/{max} selected</span>
+        <span className="text-xs text-gray-400 font-normal">max {max} · {selected.length}/{max} selected</span>
       </label>
 
       {/* Selected tags */}
       {selected.length > 0 && (
-        <div style={s.selectedRow}>
+        <div className="flex flex-wrap gap-1.5 mb-2">
           {selected.map((skill) => (
             <button
               key={skill}
               type="button"
-              style={s.selectedTag}
+              className="inline-flex items-center gap-1 bg-blue-600 text-white border-none rounded-full px-3 py-1 text-[13px] font-medium cursor-pointer"
               onClick={() => onToggle(skill)}
               aria-label={`Remove ${skill}`}
             >
@@ -91,10 +91,10 @@ export default function SkillTagSelect({ label, selected, onToggle, max, error, 
 
       {/* Search input */}
       {selected.length < max && (
-        <div style={{ position: 'relative' }}>
+        <div className="relative">
           <input
             ref={inputRef}
-            style={{ ...s.input, ...(error ? s.inputError : {}) }}
+            className={`w-full border rounded-lg px-3.5 py-2.5 text-[15px] text-gray-900 outline-none box-border ${error ? 'border-red-600' : 'border-gray-300'}`}
             value={search}
             onChange={(e) => { setSearch(e.target.value); setOpen(true); }}
             onFocus={() => setOpen(true)}
@@ -109,12 +109,12 @@ export default function SkillTagSelect({ label, selected, onToggle, max, error, 
 
           {/* Dropdown */}
           {open && (search.length > 0 || filtered.length > 0) && (
-            <div style={s.dropdown} role="listbox" aria-label={`${label} suggestions`}>
+            <div className="absolute top-full left-0 right-0 bg-white border border-gray-300 rounded-lg mt-1 z-50 max-h-60 overflow-y-auto shadow-lg" role="listbox" aria-label={`${label} suggestions`}>
               {filtered.map((skill) => (
                 <button
                   key={skill}
                   type="button"
-                  style={s.dropdownItem}
+                  className="block w-full text-left px-3.5 py-2.5 border-none bg-transparent text-sm text-gray-900 cursor-pointer border-b border-gray-100"
                   onMouseDown={() => handleAdd(skill)}
                   role="option"
                   aria-selected={false}
@@ -126,57 +126,23 @@ export default function SkillTagSelect({ label, selected, onToggle, max, error, 
               {search.trim() && !allSkills.includes(search.trim()) && (
                 <button
                   type="button"
-                  style={{ ...s.dropdownItem, ...s.customItem }}
+                  className="block w-full text-left px-3.5 py-2.5 border-none bg-transparent text-sm text-blue-600 font-medium cursor-pointer border-b border-gray-100"
                   onMouseDown={() => handleAdd(search)}
                   role="option"
                   aria-selected={false}
                 >
-                  Add "{search.trim()}"
+                  Add &quot;{search.trim()}&quot;
                 </button>
               )}
               {filtered.length === 0 && !search.trim() && (
-                <p style={s.emptyMsg}>Start typing to search skills</p>
+                <p className="px-3.5 py-3 text-gray-400 text-[13px] m-0">Start typing to search skills</p>
               )}
             </div>
           )}
         </div>
       )}
 
-      {error && <p style={s.error} role="alert">{error}</p>}
+      {error && <p className="text-red-600 text-[13px] mt-1" role="alert">{error}</p>}
     </div>
   );
 }
-
-const s: Record<string, React.CSSProperties> = {
-  label: { display: 'block', fontSize: '14px', fontWeight: 500, color: '#111827', marginBottom: '8px' },
-  hint: { fontSize: '12px', color: '#9ca3af', fontWeight: 400 },
-  selectedRow: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' },
-  selectedTag: {
-    display: 'inline-flex', alignItems: 'center', gap: '4px',
-    backgroundColor: '#2563eb', color: '#fff', border: 'none',
-    borderRadius: '20px', padding: '4px 12px', fontSize: '13px',
-    fontWeight: 500, cursor: 'pointer',
-  },
-  input: {
-    width: '100%', border: '1px solid #d1d5db', borderRadius: '8px',
-    padding: '10px 14px', fontSize: '15px', color: '#111827',
-    outline: 'none', boxSizing: 'border-box',
-  },
-  inputError: { borderColor: '#dc2626' },
-  dropdown: {
-    position: 'absolute', top: '100%', left: 0, right: 0,
-    backgroundColor: '#fff', border: '1px solid #d1d5db',
-    borderRadius: '8px', marginTop: '4px', zIndex: 50,
-    maxHeight: '240px', overflowY: 'auto',
-    boxShadow: '0 4px 16px rgba(0,0,0,0.1)',
-  },
-  dropdownItem: {
-    display: 'block', width: '100%', textAlign: 'left',
-    padding: '10px 14px', border: 'none', background: 'none',
-    fontSize: '14px', color: '#111827', cursor: 'pointer',
-    borderBottom: '1px solid #f3f4f6',
-  },
-  customItem: { color: '#2563eb', fontWeight: 500 },
-  emptyMsg: { padding: '12px 14px', color: '#9ca3af', fontSize: '13px', margin: 0 },
-  error: { color: '#dc2626', fontSize: '13px', marginTop: '4px' },
-};

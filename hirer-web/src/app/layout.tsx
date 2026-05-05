@@ -31,7 +31,7 @@ export default function RootLayout({
           }
         `}</style>
       </head>
-      <body style={{ margin: 0, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', color: '#111827', backgroundColor: '#f9fafb' }}>
+      <body className="bg-gray-50 text-gray-900 antialiased" style={{ margin: 0, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>
         {children}
       </body>
     </html>
