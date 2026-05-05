@@ -301,6 +301,42 @@ export default function DashboardPage() {
         .single();
 
       if (!hirerData) {
+        // Check user_metadata for company info stored during signup
+        const meta = session.user.user_metadata;
+        if (meta?.company_name && meta?.company_size && meta?.industry) {
+          // Auto-create hirers row from metadata
+          try {
+            const res = await fetch(edgeFunctionUrl('auth-signup'), {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${session.access_token}`,
+              },
+              body: JSON.stringify({
+                type: 'oauth_complete',
+                user_id: session.user.id,
+                company_name: meta.company_name,
+                company_size: meta.company_size,
+                industry: meta.industry,
+              }),
+            });
+            if (res.ok) {
+              // Re-fetch hirer ID after creation
+              const { data: newHirerData } = await supabase
+                .from('hirers')
+                .select('id')
+                .eq('auth_user_id', session.user.id)
+                .single();
+              if (newHirerData) {
+                setHirerId(newHirerData.id);
+                await supabase.from('hirers').update({ last_login_at: new Date().toISOString() }).eq('id', newHirerData.id);
+                await fetchRoles(newHirerData.id);
+                setLoading(false);
+                return;
+              }
+            }
+          } catch { /* fall through to onboarding */ }
+        }
         setNeedsOnboarding(true);
         setLoading(false);
         return;
@@ -444,7 +480,15 @@ export default function DashboardPage() {
     <main style={s.page}>
       <div style={s.header}>
         <h1 style={s.heading}>Active roles</h1>
-        <a href="/roles/new" style={s.newRoleBtn}>+ Post a role</a>
+        <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+          <a href="/roles/new" style={s.newRoleBtn}>+ Post a role</a>
+          <button
+            style={{ ...s.actionBtn, fontSize: '13px', color: '#6b7280' }}
+            onClick={async () => { await supabase.auth.signOut(); window.location.href = '/auth'; }}
+          >
+            Log out
+          </button>
+        </div>
       </div>
 
       {/* Platform-level nudge when review rate < 20% */}

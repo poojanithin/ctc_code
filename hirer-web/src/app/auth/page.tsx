@@ -96,7 +96,7 @@ export default function AuthPage() {
         email: email.trim().toLowerCase(),
         password,
         options: {
-          data: { role: 'hirer' },
+          data: { role: 'hirer', company_name: companyName.trim(), company_size: companySize, industry },
           emailRedirectTo: `${window.location.origin}/auth/callback`,
         },
       });
