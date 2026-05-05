@@ -41,6 +41,7 @@ export default function AuthPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [showResendButton, setShowResendButton] = useState(false);
 
   // Check URL params and hash for errors (e.g. OTP expired from confirmation link)
   useEffect(() => {
@@ -60,7 +61,8 @@ export default function AuthPage() {
         const errorDesc = hashParams.get('error_description');
 
         if (errorCode === 'otp_expired') {
-          setError('Your confirmation link has expired. Please sign up again or request a new link below.');
+          setError('Your confirmation link has expired. Enter your email and resend below.');
+          setShowResendButton(true);
           setTab('login');
         } else if (errorCode === 'access_denied') {
           setError(errorDesc?.replace(/\+/g, ' ') || 'Access denied. Please try again.');
@@ -105,8 +107,8 @@ export default function AuthPage() {
           signUpErr.message.toLowerCase().includes('already exists') ||
           signUpErr.message.toLowerCase().includes('user already')
         ) {
-          setError('An account with this email already exists. Switch to Log In.');
-          setTab('login');
+          setError('This email is already registered but not confirmed yet.');
+          setShowResendButton(true);
         } else {
           setError(signUpErr.message);
         }
@@ -116,8 +118,8 @@ export default function AuthPage() {
       // Detect duplicate signup: Supabase returns user with empty identities array
       // when the email already exists (to prevent email enumeration)
       if (signUpData.user && signUpData.user.identities && signUpData.user.identities.length === 0) {
-        setError('An account with this email already exists. Switch to Log In.');
-        setTab('login');
+        setError('This email is already registered but not confirmed yet.');
+        setShowResendButton(true);
         return;
       }
 
@@ -182,7 +184,8 @@ export default function AuthPage() {
         ) {
           setError('Incorrect email or password.');
         } else if (signInErr.message.toLowerCase().includes('confirm')) {
-          setError('Please confirm your email address before logging in.');
+          setError('Your email is not confirmed yet.');
+          setShowResendButton(true);
         } else {
           setError(signInErr.message);
         }
@@ -211,6 +214,7 @@ export default function AuthPage() {
     if (!email.trim()) { setError('Enter your email address to resend the confirmation.'); return; }
     setLoading(true);
     setError(null);
+    setSuccess(null);
     try {
       const { error: resendErr } = await supabase.auth.resend({
         type: 'signup',
@@ -218,9 +222,10 @@ export default function AuthPage() {
         options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
       });
       if (resendErr) {
-        setError(resendErr.message);
+        setError(`Failed to resend: ${resendErr.message}`);
       } else {
-        setSuccess('Confirmation email resent. Check your inbox.');
+        setSuccess('New confirmation email sent. Please check your inbox and click the link.');
+        setShowResendButton(false);
       }
     } catch {
       setError('Failed to resend. Please try again.');
@@ -271,7 +276,7 @@ export default function AuthPage() {
               {error}
             </p>
           )}
-          {error && error.includes('expired') && (
+          {showResendButton && (
             <button
               type="button"
               style={{ ...s.googleBtn, marginBottom: '16px', fontSize: '14px' }}
