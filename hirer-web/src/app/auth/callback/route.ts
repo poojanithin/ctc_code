@@ -9,17 +9,19 @@ export async function GET(request: Request) {
   const type = searchParams.get('type');
 
   const cookieStore = cookies();
+
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       cookies: {
-        get(name: string) { return cookieStore.get(name)?.value; },
-        set(name: string, value: string, options: Record<string, unknown>) {
-          cookieStore.set({ name, value, ...options });
+        getAll() {
+          return cookieStore.getAll();
         },
-        remove(name: string, options: Record<string, unknown>) {
-          cookieStore.delete({ name, ...options });
+        setAll(cookiesToSet: Array<{ name: string; value: string; options?: any }>) {
+          cookiesToSet.forEach(({ name, value, options }) => {
+            cookieStore.set({ name, value, ...options });
+          });
         },
       },
     }
@@ -40,7 +42,6 @@ export async function GET(request: Request) {
       type: type as 'signup' | 'email' | 'recovery' | 'invite',
     });
     if (!error) {
-      // Email confirmed successfully, redirect to dashboard
       return NextResponse.redirect(`${origin}/dashboard`);
     }
   }
