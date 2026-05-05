@@ -11,6 +11,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { validateEmail } from "./email-validation.ts";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -132,6 +133,7 @@ async function handleEmailSignup(body: EmailSignupBody): Promise<Response> {
     }
 
     console.error("createUser error:", error.message);
+    captureException(error, { functionName: 'auth-signup' });
     return jsonResponse({ error: "Failed to create account." }, 500);
   }
 
@@ -201,6 +203,7 @@ async function handleOAuthComplete(body: OAuthCompleteBody): Promise<Response> {
     }
 
     console.error("hirers insert error:", insertError.message);
+    captureException(insertError, { functionName: 'auth-signup' });
     return jsonResponse({ error: "Failed to save company details." }, 500);
   }
 

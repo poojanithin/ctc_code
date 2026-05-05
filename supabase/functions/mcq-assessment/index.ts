@@ -32,6 +32,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -179,6 +180,7 @@ async function handleGetAssessment(
 
   if (assessmentLookupError) {
     console.error("assessments lookup error:", assessmentLookupError.message);
+    captureException(assessmentLookupError, { functionName: 'mcq-assessment' });
     return jsonResponse({ error: "Failed to check assessment status." }, 500);
   }
 
@@ -229,6 +231,7 @@ async function handleGetAssessment(
 
     if (insertError || !newAssessment) {
       console.error("assessments insert error:", insertError?.message);
+      captureException(insertError, { functionName: 'mcq-assessment' });
       return jsonResponse({ error: "Failed to create assessment." }, 500);
     }
 
@@ -250,6 +253,7 @@ async function handleGetAssessment(
 
   if (questionsError) {
     console.error("role_questions fetch error:", questionsError.message);
+    captureException(questionsError, { functionName: 'mcq-assessment' });
     return jsonResponse({ error: "Failed to fetch questions." }, 500);
   }
 
@@ -448,6 +452,7 @@ async function handlePostSubmission(
 
   if (completedCheckError) {
     console.error("completed assessment check error:", completedCheckError.message);
+    captureException(completedCheckError, { functionName: 'mcq-assessment' });
     return jsonResponse({ error: "Failed to verify attempt limit." }, 500);
   }
 
@@ -471,6 +476,7 @@ async function handlePostSubmission(
 
   if (questionsError) {
     console.error("role_questions fetch error (scoring):", questionsError.message);
+    captureException(questionsError, { functionName: 'mcq-assessment' });
     return jsonResponse({ error: "Failed to fetch questions for scoring." }, 500);
   }
 
@@ -594,6 +600,7 @@ async function handlePostSubmission(
 
   if (updateError) {
     console.error("assessments update error:", updateError.message);
+    captureException(updateError, { functionName: 'mcq-assessment' });
     return jsonResponse({ error: "Failed to store assessment results." }, 500);
   }
 

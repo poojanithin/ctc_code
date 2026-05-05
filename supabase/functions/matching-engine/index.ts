@@ -34,6 +34,7 @@ import {
 } from "./eligibility.ts";
 import { computeRankScore, computeSelectivityScore, type RankingInputs, type RankingResult } from "./ranking.ts";
 import { scoreCvRelevanceWithCriteria, DEFAULT_WEIGHTS, type CvRelevanceResult, type WeightConfig } from "./cv-relevance-scorer.ts";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -946,6 +947,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`matching-engine unhandled error [${trigger}]:`, message);
+    captureException(err, { functionName: 'matching-engine' });
     return jsonResponse({ error: "Internal server error." }, 500);
   }
 });

@@ -23,6 +23,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -253,6 +254,7 @@ async function handleTabFlag(
 
   if (updateError) {
     console.error("assessments update error:", updateError.message);
+    captureException(updateError, { functionName: 'mcq-tab-flag' });
     return jsonResponse({ error: "Failed to record tab flag." }, 500);
   }
 

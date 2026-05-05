@@ -19,6 +19,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { checkRateLimit, RATE_LIMITS, rateLimitResponse } from "../_shared/rate-limiter.ts";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -302,6 +303,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     if (countError) {
       console.error("active application count error:", countError.message);
+      captureException(countError, { functionName: 'swipe-candidate' });
       return jsonResponse({ error: "Failed to check application limit." }, 500);
     }
 
@@ -352,6 +354,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (upsertError || !applicationData) {
     console.error("applications upsert error:", upsertError?.message);
+    captureException(upsertError, { functionName: 'swipe-candidate' });
     return jsonResponse({ error: "Failed to record swipe." }, 500);
   }
 

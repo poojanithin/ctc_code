@@ -16,6 +16,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -70,6 +71,7 @@ Deno.serve(async (_req: Request): Promise<Response> => {
       "application-expiry: failed to fetch expired applications:",
       fetchError.message
     );
+    captureException(fetchError, { functionName: 'application-expiry' });
     return jsonResponse({ error: "Failed to fetch expired applications." }, 500);
   }
 
@@ -105,6 +107,7 @@ Deno.serve(async (_req: Request): Promise<Response> => {
       "application-expiry: failed to expire applications:",
       updateError.message
     );
+    captureException(updateError, { functionName: 'application-expiry' });
     return jsonResponse({ error: "Failed to expire applications." }, 500);
   }
 

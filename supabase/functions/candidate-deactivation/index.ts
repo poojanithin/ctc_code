@@ -8,6 +8,7 @@
  * Requirements: 8.1, 15.1
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { captureException } from "../_shared/sentry.ts";
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
@@ -40,6 +41,7 @@ Deno.serve(async (_req: Request): Promise<Response> => {
 
   if (fetchErr) {
     console.error('candidate-deactivation: fetch failed:', fetchErr.message);
+    captureException(fetchErr, { functionName: 'candidate-deactivation' });
     return jsonResponse({ error: 'Failed to fetch inactive candidates.' }, 500);
   }
 
@@ -56,6 +58,7 @@ Deno.serve(async (_req: Request): Promise<Response> => {
 
   if (deactivateErr) {
     console.error('candidate-deactivation: update failed:', deactivateErr.message);
+    captureException(deactivateErr, { functionName: 'candidate-deactivation' });
     return jsonResponse({ error: 'Failed to deactivate candidates.' }, 500);
   }
 

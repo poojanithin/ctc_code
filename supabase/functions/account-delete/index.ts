@@ -27,6 +27,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -167,6 +168,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (anonymiseError) {
     console.error("matches anonymisation error:", anonymiseError.message);
+    captureException(anonymiseError, { functionName: 'account-delete' });
     return jsonResponse({ error: "Failed to anonymise match records." }, 500);
   }
 
@@ -188,6 +190,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (pushTokensError) {
     console.error("push_tokens delete error:", pushTokensError.message);
+    captureException(pushTokensError, { functionName: 'account-delete' });
     return jsonResponse({ error: "Failed to delete push tokens." }, 500);
   }
 
@@ -211,6 +214,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (reviewQueueError) {
     console.error("review_queue delete error:", reviewQueueError.message);
+    captureException(reviewQueueError, { functionName: 'account-delete' });
     return jsonResponse({ error: "Failed to delete review queue entries." }, 500);
   }
 
@@ -222,6 +226,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (assessmentsError) {
     console.error("assessments delete error:", assessmentsError.message);
+    captureException(assessmentsError, { functionName: 'account-delete' });
     return jsonResponse({ error: "Failed to delete assessments." }, 500);
   }
 
@@ -233,6 +238,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (voiceJobsError) {
     console.error("voice_score_jobs delete error:", voiceJobsError.message);
+    captureException(voiceJobsError, { functionName: 'account-delete' });
     return jsonResponse({ error: "Failed to delete voice score jobs." }, 500);
   }
 
@@ -256,6 +262,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (matchedAppsError) {
     console.error("matches fetch error:", matchedAppsError.message);
+    captureException(matchedAppsError, { functionName: 'account-delete' });
     return jsonResponse({ error: "Failed to fetch match records." }, 500);
   }
 
@@ -281,6 +288,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (applicationsError) {
     console.error("applications delete error:", applicationsError.message);
+    captureException(applicationsError, { functionName: 'account-delete' });
     return jsonResponse({ error: "Failed to delete applications." }, 500);
   }
 
@@ -292,6 +300,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (identityError) {
     console.error("candidate_identity delete error:", identityError.message);
+    captureException(identityError, { functionName: 'account-delete' });
     return jsonResponse({ error: "Failed to delete candidate identity." }, 500);
   }
 
@@ -303,6 +312,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (candidateDeleteError) {
     console.error("candidates delete error:", candidateDeleteError.message);
+    captureException(candidateDeleteError, { functionName: 'account-delete' });
     return jsonResponse({ error: "Failed to delete candidate profile." }, 500);
   }
 

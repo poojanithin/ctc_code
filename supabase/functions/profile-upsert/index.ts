@@ -14,6 +14,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { isProfileComplete, validateProfileBody } from "./validation.ts";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -133,6 +134,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (skillsLookupError) {
     console.error("skills lookup error:", skillsLookupError.message);
+    captureException(skillsLookupError, { functionName: 'profile-upsert' });
     return jsonResponse({ error: "Failed to validate skills." }, 500);
   }
 
@@ -198,6 +200,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (candidateError || !candidateData) {
     console.error("candidates upsert error:", candidateError?.message, candidateError?.code, candidateError?.details);
+    captureException(candidateError, { functionName: 'profile-upsert' });
     return jsonResponse({ error: `Failed to save profile: ${candidateError?.message ?? 'unknown error'}` }, 500);
   }
 
@@ -225,6 +228,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (identityError) {
     console.error("candidate_identity upsert error:", identityError.message);
+    captureException(identityError, { functionName: 'profile-upsert' });
     return jsonResponse({ error: "Failed to save identity details." }, 500);
   }
 

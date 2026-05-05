@@ -28,6 +28,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -648,6 +649,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[cv-extract] Claude extraction failed:", msg);
+    captureException(err, { functionName: 'cv-extract' });
     return jsonResponse({ error: `Extraction failed: ${msg}` }, 500);
   }
 
@@ -691,6 +693,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     if (updateError) {
       console.error("[cv-extract] Failed to update candidate:", updateError.message);
+      captureException(updateError, { functionName: 'cv-extract' });
       return jsonResponse({ error: "Failed to save extracted data." }, 500);
     }
   }

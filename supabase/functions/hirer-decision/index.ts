@@ -28,6 +28,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { checkRateLimit, RATE_LIMITS, rateLimitResponse } from "../_shared/rate-limiter.ts";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -502,6 +503,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (updateError) {
     console.error("applications update error:", updateError.message);
+    captureException(updateError, { functionName: 'hirer-decision' });
     return jsonResponse({ error: "Failed to record decision." }, 500);
   }
 
@@ -536,6 +538,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     if (matchInsertError || !matchData) {
       console.error("matches insert error:", matchInsertError?.message);
+      captureException(matchInsertError, { functionName: 'hirer-decision' });
       return jsonResponse({ error: "Failed to create match record." }, 500);
     }
 

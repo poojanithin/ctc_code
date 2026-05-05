@@ -21,6 +21,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -214,6 +215,7 @@ async function handleCreateMcq(
 
   if (error || !data) {
     console.error("question_bank insert error:", error?.message);
+    captureException(error, { functionName: 'question-bank' });
     return jsonResponse({ error: "Failed to save question." }, 500);
   }
 
@@ -277,6 +279,7 @@ async function handleUpdateMcq(
 
   if (updateError) {
     console.error("question_bank update error:", updateError.message);
+    captureException(updateError, { functionName: 'question-bank' });
     return jsonResponse({ error: "Failed to update question." }, 500);
   }
 
@@ -316,6 +319,7 @@ async function handleDeleteMcq(
 
   if (activeRoleError) {
     console.error("active role check error:", activeRoleError.message);
+    captureException(activeRoleError, { functionName: 'question-bank' });
     return jsonResponse({ error: "Failed to check active roles." }, 500);
   }
 
@@ -341,6 +345,7 @@ async function handleDeleteMcq(
 
   if (deleteError) {
     console.error("question_bank delete error:", deleteError.message);
+    captureException(deleteError, { functionName: 'question-bank' });
     return jsonResponse({ error: "Failed to delete question." }, 500);
   }
 
@@ -370,6 +375,7 @@ async function handleListMcq(
 
   if (error) {
     console.error("question_bank list error:", error.message);
+    captureException(error, { functionName: 'question-bank' });
     return jsonResponse({ error: "Failed to fetch questions." }, 500);
   }
 
@@ -440,6 +446,7 @@ async function handleCreateVoice(
 
   if (error || !data) {
     console.error("voice_questions insert error:", error?.message);
+    captureException(error, { functionName: 'question-bank' });
     return jsonResponse({ error: "Failed to save voice question." }, 500);
   }
 
@@ -493,6 +500,7 @@ async function handleUpdateVoice(
 
   if (updateError) {
     console.error("voice_questions update error:", updateError.message);
+    captureException(updateError, { functionName: 'question-bank' });
     return jsonResponse({ error: "Failed to update voice question." }, 500);
   }
 
@@ -531,6 +539,7 @@ async function handleDeleteVoice(
 
   if (activeRoleError) {
     console.error("active role check error (voice):", activeRoleError.message);
+    captureException(activeRoleError, { functionName: 'question-bank' });
     return jsonResponse({ error: "Failed to check active roles." }, 500);
   }
 
@@ -556,6 +565,7 @@ async function handleDeleteVoice(
 
   if (deleteError) {
     console.error("voice_questions delete error:", deleteError.message);
+    captureException(deleteError, { functionName: 'question-bank' });
     return jsonResponse({ error: "Failed to delete voice question." }, 500);
   }
 
@@ -585,6 +595,7 @@ async function handleListVoice(
 
   if (error) {
     console.error("voice_questions list error:", error.message);
+    captureException(error, { functionName: 'question-bank' });
     return jsonResponse({ error: "Failed to fetch voice questions." }, 500);
   }
 

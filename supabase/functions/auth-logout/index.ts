@@ -20,6 +20,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -107,6 +108,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (error) {
     console.error("signOut error:", error.message);
+    captureException(error, { functionName: 'auth-logout' });
     return jsonResponse({ error: "Logout failed." }, 500);
   }
 

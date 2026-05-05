@@ -17,6 +17,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { computeRepostCooldownUntil } from "../_shared/ghost-job-logic.ts";
 import { appendAuditLog, createAuditEntry } from "../_shared/audit-logger.ts";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -69,6 +70,7 @@ Deno.serve(async (_req: Request): Promise<Response> => {
 
   if (fetchError) {
     console.error("role-expiry: failed to fetch expired roles:", fetchError.message);
+    captureException(fetchError, { functionName: 'role-expiry' });
     return jsonResponse({ error: "Failed to fetch expired roles." }, 500);
   }
 
@@ -92,6 +94,7 @@ Deno.serve(async (_req: Request): Promise<Response> => {
 
   if (deactivateError) {
     console.error("role-expiry: failed to deactivate expired roles:", deactivateError.message);
+    captureException(deactivateError, { functionName: 'role-expiry' });
     return jsonResponse({ error: "Failed to deactivate expired roles." }, 500);
   }
 

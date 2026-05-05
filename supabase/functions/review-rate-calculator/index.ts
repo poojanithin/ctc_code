@@ -10,6 +10,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { computeAccountabilityScore } from "../_shared/ghost-job-logic.ts";
 import { appendAuditLog, createAuditEntry } from "../_shared/audit-logger.ts";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -192,6 +193,7 @@ Deno.serve(async (_req: Request): Promise<Response> => {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         console.error(`review-rate-calculator: notification failed for hirer ${hirerId}:`, msg);
+        captureException(err, { functionName: 'review-rate-calculator' });
       }
     }
   }

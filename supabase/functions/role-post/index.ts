@@ -25,6 +25,7 @@ import { ROLE_EXPIRY_DAYS } from "./constants.ts";
 import { validateRolePostBody } from "./validation.ts";
 import { isRepostAllowed, filterCarryForwardCandidates } from "../_shared/ghost-job-logic.ts";
 import { appendAuditLog, createAuditEntry } from "../_shared/audit-logger.ts";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -204,6 +205,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (mcqLookupError) {
     console.error("question_bank lookup error:", mcqLookupError.message);
+    captureException(mcqLookupError, { functionName: 'role-post' });
     return jsonResponse({ error: "Failed to verify MCQ questions." }, 500);
   }
 
@@ -301,6 +303,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (roleInsertError || !roleData) {
     console.error("roles insert error:", roleInsertError?.message);
+    captureException(roleInsertError, { functionName: 'role-post' });
     return jsonResponse({ error: "Failed to post role." }, 500);
   }
 
@@ -323,6 +326,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (roleQuestionsError) {
     console.error("role_questions insert error:", roleQuestionsError.message);
+    captureException(roleQuestionsError, { functionName: 'role-post' });
     // Role was already inserted — attempt cleanup to avoid orphaned role
     await serviceClient.from("roles").delete().eq("id", roleId);
     return jsonResponse({ error: "Failed to attach MCQ questions to role." }, 500);
@@ -341,6 +345,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     if (roleVoiceError) {
       console.error("role_voice_questions insert error:", roleVoiceError.message);
+      captureException(roleVoiceError, { functionName: 'role-post' });
       // Attempt cleanup
       await serviceClient.from("role_questions").delete().eq("role_id", roleId);
       await serviceClient.from("roles").delete().eq("id", roleId);

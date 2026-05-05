@@ -9,6 +9,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { computeRepostCooldownUntil } from "../_shared/ghost-job-logic.ts";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -49,6 +50,7 @@ Deno.serve(async (_req: Request): Promise<Response> => {
 
   if (fetchError) {
     console.error("repost-cooldown-checker: failed to fetch roles:", fetchError.message);
+    captureException(fetchError, { functionName: 'repost-cooldown-checker' });
     return jsonResponse({ error: "Failed to fetch roles." }, 500);
   }
 

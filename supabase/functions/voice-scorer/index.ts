@@ -27,6 +27,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -603,6 +604,7 @@ async function processJob(jobId: string): Promise<Response> {
   if (voiceQuestionError || !voiceQuestionData) {
     const errMsg = `Failed to fetch voice question for role ${roleId}: ${voiceQuestionError?.message ?? "not found"}`;
     console.error(errMsg);
+    captureException(voiceQuestionError ?? new Error(errMsg), { functionName: 'voice-scorer' });
     await handleJobFailure(serviceClient, jobId, candidateId, roleId, attemptCount, errMsg);
     return jsonResponse({ error: errMsg }, 500);
   }
@@ -622,6 +624,7 @@ async function processJob(jobId: string): Promise<Response> {
   if (downloadError || !audioData) {
     const errMsg = `Failed to download audio from storage path "${audioStoragePath}": ${downloadError?.message ?? "not found"}`;
     console.error(errMsg);
+    captureException(downloadError ?? new Error(errMsg), { functionName: 'voice-scorer' });
     await handleJobFailure(serviceClient, jobId, candidateId, roleId, attemptCount, errMsg);
     return jsonResponse({ error: errMsg }, 500);
   }
@@ -645,6 +648,7 @@ async function processJob(jobId: string): Promise<Response> {
       : `Pipeline error for job ${jobId}: ${err instanceof Error ? err.message : String(err)}`;
 
     console.error(errMsg);
+    captureException(err, { functionName: 'voice-scorer' });
     await handleJobFailure(serviceClient, jobId, candidateId, roleId, attemptCount, errMsg);
     return jsonResponse({ error: errMsg }, 500);
   }

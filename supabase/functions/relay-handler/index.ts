@@ -27,6 +27,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -122,6 +123,7 @@ async function sendEmail(
     }
   } catch (err) {
     console.error("[relay-handler] SendGrid fetch error:", err instanceof Error ? err.message : String(err));
+    captureException(err, { functionName: 'relay-handler' });
   }
 }
 

@@ -22,6 +22,7 @@ import {
   getInactivityAction,
 } from "../_shared/ghost-job-logic.ts";
 import { appendAuditLog, createAuditEntry } from "../_shared/audit-logger.ts";
+import { captureException } from "../_shared/sentry.ts";
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -61,6 +62,7 @@ async function sendNotification(event: string, payload: Record<string, unknown>)
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`ghost-job-monitor: notification ${event} failed:`, msg);
+    captureException(err, { functionName: 'ghost-job-monitor' });
   }
 }
 
