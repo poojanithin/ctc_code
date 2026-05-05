@@ -42,13 +42,35 @@ export default function AuthPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  // Check URL params for confirmation success (from /auth/callback fallback)
+  // Check URL params and hash for errors (e.g. OTP expired from confirmation link)
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       if (params.get('confirmed') === 'true') {
         setTab('login');
         setSuccess('Email confirmed. You can now log in.');
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+
+      // Read error from URL hash (Supabase puts auth errors there)
+      const hash = window.location.hash.substring(1);
+      if (hash) {
+        const hashParams = new URLSearchParams(hash);
+        const errorCode = hashParams.get('error_code');
+        const errorDesc = hashParams.get('error_description');
+
+        if (errorCode === 'otp_expired') {
+          setError('Your confirmation link has expired. Please sign up again or request a new link below.');
+          setTab('login');
+        } else if (errorCode === 'access_denied') {
+          setError(errorDesc?.replace(/\+/g, ' ') || 'Access denied. Please try again.');
+          setTab('login');
+        } else if (hashParams.get('error')) {
+          setError(errorDesc?.replace(/\+/g, ' ') || 'Authentication error. Please try again.');
+          setTab('login');
+        }
+
+        // Clear the hash to prevent showing the error again on refresh
         window.history.replaceState({}, '', window.location.pathname);
       }
     }
@@ -185,6 +207,28 @@ export default function AuthPage() {
     if (oauthErr) setError(oauthErr.message);
   }, []);
 
+  const handleResendConfirmation = useCallback(async () => {
+    if (!email.trim()) { setError('Enter your email address to resend the confirmation.'); return; }
+    setLoading(true);
+    setError(null);
+    try {
+      const { error: resendErr } = await supabase.auth.resend({
+        type: 'signup',
+        email: email.trim().toLowerCase(),
+        options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
+      });
+      if (resendErr) {
+        setError(resendErr.message);
+      } else {
+        setSuccess('Confirmation email resent. Check your inbox.');
+      }
+    } catch {
+      setError('Failed to resend. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, [email]);
+
   const handleSubmit = useCallback(
     (e: FormEvent) => {
       e.preventDefault();
@@ -226,6 +270,16 @@ export default function AuthPage() {
             <p style={s.errorBanner} role="alert" aria-live="polite">
               {error}
             </p>
+          )}
+          {error && error.includes('expired') && (
+            <button
+              type="button"
+              style={{ ...s.googleBtn, marginBottom: '16px', fontSize: '14px' }}
+              onClick={handleResendConfirmation}
+              disabled={loading}
+            >
+              Resend confirmation email
+            </button>
           )}
 
           <label style={s.label}>
