@@ -314,6 +314,7 @@ export async function seedTestRole(
     .insert({
       hirer_id: hirerId,
       question_text: 'E2E: Tell us about a challenging project.',
+      tag: 'Problem Solving',
     })
     .select('id')
     .single();

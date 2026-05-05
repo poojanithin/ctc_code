@@ -198,9 +198,12 @@ describeE2E('Ghost Job Detection', () => {
           country: 'United Kingdom',
           region: 'Europe',
           years_experience: '3-5',
+          what_you_want_next: 'E2E test candidate.',
           profile_complete: true,
           is_active: true,
           last_active_at: new Date().toISOString(),
+          location_flexibility: 'anywhere',
+          requires_visa_sponsorship: false,
         });
 
         // Create completed valid assessment
