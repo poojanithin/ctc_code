@@ -64,6 +64,9 @@ interface ReviewCandidate {
   status: 'unreviewed' | 'skipped' | 'shortlisted' | 'passed';
   mcq_breakdown: Array<{question_text: string; option_a: string; option_b: string; option_c: string; option_d: string; correct_answer: string; candidate_answer: string | null; is_correct: boolean; points_awarded: number; points_possible: number}> | null;
   decision_id: string | null;
+  tab_flag_count: number;
+  speed_flagged: boolean;
+  screenshot_attempts: number;
 }
 
 interface MatchRecord {
@@ -246,7 +249,7 @@ export default function DashboardPage() {
     const enriched = await Promise.all((queueData ?? []).map(async (entry) => {
       const [{ data: candidate }, { data: assessment }, { data: application }] = await Promise.all([
         supabase.from('candidates').select('skills,years_experience,city,work_preference,extracted_projects,extracted_scale').eq('id', entry.candidate_id).single(),
-        supabase.from('assessments').select('voice_summary,integrity_score,raw_transcript,filler_word_ratio,mcq_breakdown').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
+        supabase.from('assessments').select('voice_summary,integrity_score,raw_transcript,filler_word_ratio,mcq_breakdown,tab_flag_count,speed_flagged,screenshot_attempts').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
         supabase.from('applications').select('id,decision_id').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
       ]);
       return {
@@ -276,6 +279,9 @@ export default function DashboardPage() {
         status: (entry.hirer_reviewed ? 'passed' : 'unreviewed') as ReviewCandidate['status'],
         mcq_breakdown: (assessment as { mcq_breakdown?: ReviewCandidate['mcq_breakdown'] } | null)?.mcq_breakdown ?? null,
         decision_id: (application as { decision_id?: string | null } | null)?.decision_id ?? null,
+        tab_flag_count: (assessment as { tab_flag_count?: number } | null)?.tab_flag_count ?? 0,
+        speed_flagged: (assessment as { speed_flagged?: boolean } | null)?.speed_flagged ?? false,
+        screenshot_attempts: (assessment as { screenshot_attempts?: number } | null)?.screenshot_attempts ?? 0,
       } as ReviewCandidate;
     }));
 
@@ -675,7 +681,7 @@ export default function DashboardPage() {
             {/* CV highlights */}
             {detailCandidate.extracted_projects.length > 0 && (
               <div className="mb-6">
-                <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-2">CV Highlights (AI Extracted)</p>
+                <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-2">Projects</p>
                 {detailCandidate.extracted_projects.slice(0, 5).map((p, i) => (
                   <div key={i} className="flex items-start gap-2 mb-2">
                     <span className="w-1.5 h-1.5 rounded-full mt-1.5 flex-shrink-0" style={{ background: 'var(--teal)' }} />
@@ -689,13 +695,28 @@ export default function DashboardPage() {
             {detailCandidate.integrity_score && (
               <div className="mb-6">
                 <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-2">Assessment Integrity</p>
-                <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold mb-3 ${
                   detailCandidate.integrity_score === 'high_integrity' ? 'text-green-700 bg-green-50'
                     : detailCandidate.integrity_score === 'medium_integrity' ? 'text-amber-800 bg-amber-50'
                     : 'text-red-700 bg-red-50'
                 }`}>
-                  {detailCandidate.integrity_score === 'high_integrity' ? '✓ High Integrity' : detailCandidate.integrity_score === 'medium_integrity' ? '~ Medium' : '⚠ Review'}
+                  {detailCandidate.integrity_score === 'high_integrity' ? '✓ High Integrity' : detailCandidate.integrity_score === 'medium_integrity' ? '~ Medium' : '⚠ Review Recommended'}
                 </span>
+                <div className="space-y-1.5 text-xs text-gray-600">
+                  <div className="flex items-center gap-2">
+                    <span className={`w-2 h-2 rounded-full ${detailCandidate.tab_flag_count === 0 ? 'bg-green-400' : detailCandidate.tab_flag_count <= 2 ? 'bg-amber-400' : 'bg-red-400'}`} />
+                    <span>Tab switches: {detailCandidate.tab_flag_count === 0 ? 'None' : `${detailCandidate.tab_flag_count} detected`}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={`w-2 h-2 rounded-full ${!detailCandidate.speed_flagged ? 'bg-green-400' : 'bg-amber-400'}`} />
+                    <span>Speed: {detailCandidate.speed_flagged ? 'Flagged — answered unusually fast' : 'Normal pace'}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={`w-2 h-2 rounded-full ${detailCandidate.screenshot_attempts === 0 ? 'bg-green-400' : 'bg-red-400'}`} />
+                    <span>Screenshot attempts: {detailCandidate.screenshot_attempts === 0 ? 'None' : `${detailCandidate.screenshot_attempts} detected`}</span>
+                  </div>
+                </div>
+                <p className="text-[10px] text-gray-400 mt-2 m-0">Integrity is scored from tab-switch count, answer speed, and screenshot detection during the timed MCQ assessment.</p>
               </div>
             )}
 
