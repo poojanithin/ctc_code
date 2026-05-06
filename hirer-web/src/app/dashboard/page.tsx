@@ -459,6 +459,7 @@ export default function DashboardPage() {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (detailCandidate) {
+        if (detailCandidate.status !== 'unreviewed') return; // No actions on reviewed candidates
         if (e.key === 'ArrowLeft') handleAction(detailCandidate, 'pass');
         if (e.key === 'ArrowRight') handleAction(detailCandidate, 'shortlist');
         return;
@@ -821,11 +822,18 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* Sticky action bar */}
-        <div className="fixed bottom-0 left-0 right-0 bg-white border-t px-6 py-3 flex justify-center gap-4" style={{ borderColor: 'var(--border)' }}>
-          <button className="rounded-[var(--radius-md)] px-6 py-2.5 text-sm font-medium border cursor-pointer bg-white text-gray-600" style={{ borderColor: 'var(--border)' }} onClick={() => handleAction(detailCandidate, 'pass')} disabled={deciding}>← Pass</button>
-          <button className="rounded-[var(--radius-md)] px-6 py-2.5 text-sm font-semibold text-white cursor-pointer border-none" style={{ background: 'var(--teal)' }} onClick={() => handleAction(detailCandidate, 'shortlist')} disabled={deciding}>Shortlist →</button>
-        </div>
+        {/* Sticky action bar — only show for unreviewed candidates */}
+        {detailCandidate.status === 'unreviewed' && (
+          <div className="fixed bottom-0 left-0 right-0 bg-white border-t px-6 py-3 flex justify-center gap-4" style={{ borderColor: 'var(--border)' }}>
+            <button className="rounded-[var(--radius-md)] px-6 py-2.5 text-sm font-medium border cursor-pointer bg-white text-gray-600" style={{ borderColor: 'var(--border)' }} onClick={() => handleAction(detailCandidate, 'pass')} disabled={deciding}>← Pass</button>
+            <button className="rounded-[var(--radius-md)] px-6 py-2.5 text-sm font-semibold text-white cursor-pointer border-none" style={{ background: 'var(--teal)' }} onClick={() => handleAction(detailCandidate, 'shortlist')} disabled={deciding}>Shortlist →</button>
+          </div>
+        )}
+        {detailCandidate.status === 'shortlisted' && (
+          <div className="fixed bottom-0 left-0 right-0 bg-white border-t px-6 py-3 flex justify-center" style={{ borderColor: 'var(--border)' }}>
+            <span className="text-sm font-semibold" style={{ color: 'var(--teal)' }}>✓ Shortlisted</span>
+          </div>
+        )}
       </div>
     );
   }
