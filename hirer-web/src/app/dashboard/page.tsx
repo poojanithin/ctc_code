@@ -312,6 +312,7 @@ export default function DashboardPage() {
       .from('review_queue')
       .select('id,candidate_id,skills_overlap_count,mcq_score,voice_score,profile_completeness,cv_relevance_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory,hirer_reviewed')
       .eq('role_id', roleId)
+      .eq('hirer_reviewed', false)
       .order('rank', { ascending: true })
       .limit(50);
 
