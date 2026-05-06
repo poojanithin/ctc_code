@@ -861,6 +861,54 @@ export default function DashboardPage() {
         </button>
       </header>
 
+      {/* Welcome screen for new hirers with no roles */}
+      {roles.length === 0 ? (
+        <div className="flex items-center justify-center" style={{ height: 'calc(100vh - 52px)' }}>
+          <div className="max-w-lg text-center px-6">
+            <div className="w-16 h-16 rounded-full mx-auto mb-6 flex items-center justify-center" style={{ background: 'var(--teal-light)' }}>
+              <span className="text-2xl">👋</span>
+            </div>
+            <h2 className="font-syne text-2xl font-extrabold m-0 mb-3">Welcome to CutTheCrap</h2>
+            <p className="text-sm text-gray-600 m-0 mb-6 leading-relaxed">
+              No noise. No bias. Just structured matching between you and the right candidates.
+            </p>
+            <div className="text-left rounded-[var(--radius-lg)] p-5 mb-8" style={{ background: 'white', border: '0.5px solid var(--border)' }}>
+              <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 m-0 mb-4">How it works</p>
+              <div className="space-y-4">
+                <div className="flex gap-3">
+                  <span className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold text-white flex-shrink-0" style={{ background: 'var(--teal)' }}>1</span>
+                  <div>
+                    <p className="text-sm font-medium text-gray-900 m-0">Post a role</p>
+                    <p className="text-xs text-gray-500 m-0 mt-0.5">Describe the role, set your matching criteria and weights.</p>
+                  </div>
+                </div>
+                <div className="flex gap-3">
+                  <span className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold text-white flex-shrink-0" style={{ background: 'var(--teal)' }}>2</span>
+                  <div>
+                    <p className="text-sm font-medium text-gray-900 m-0">Review candidates</p>
+                    <p className="text-xs text-gray-500 m-0 mt-0.5">Candidates who match appear in your queue. No names, no photos — just skills, scores, and responses.</p>
+                  </div>
+                </div>
+                <div className="flex gap-3">
+                  <span className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold text-white flex-shrink-0" style={{ background: 'var(--teal)' }}>3</span>
+                  <div>
+                    <p className="text-sm font-medium text-gray-900 m-0">Match and reach out</p>
+                    <p className="text-xs text-gray-500 m-0 mt-0.5">When both sides say yes, you get a masked relay email. Reach out your way.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <button
+              onClick={() => setShowRoleForm(true)}
+              className="rounded-[var(--radius-md)] px-6 py-3 text-sm font-semibold text-white cursor-pointer border-none"
+              style={{ background: 'var(--teal)' }}
+            >
+              + Post your first role
+            </button>
+            <p className="text-xs text-gray-400 m-0 mt-3">Takes about 5 minutes. Your role goes live immediately.</p>
+          </div>
+        </div>
+      ) : (
       <div className="grid grid-cols-[220px_1fr_220px] h-[calc(100vh-52px)]" style={{ borderLeft: '0.5px solid var(--border)', borderRight: '0.5px solid var(--border)' }}>
         {/* ----------------------------------------------------------------- */}
         {/* LEFT PANEL — Roles */}
@@ -869,9 +917,7 @@ export default function DashboardPage() {
           <div className="flex-1 overflow-y-auto p-4">
             <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-3 m-0">Your Roles</p>
 
-          {roles.length === 0 ? (
-            <p className="text-xs text-gray-400">No roles yet.</p>
-          ) : (
+          {roles.length > 0 && (
             <div className="flex flex-col gap-2">
               {roles.map(role => {
                 const isActive = role.id === selectedRoleId;
@@ -1005,14 +1051,8 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* No roles state */}
-          {roles.length === 0 ? (
-            <div className="text-center py-20">
-              <p className="font-syne text-xl font-bold mb-2">No roles yet</p>
-              <p className="text-sm text-gray-500 mb-6">Post your first role to start receiving candidates.</p>
-              <button onClick={() => setShowRoleForm(true)} className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-semibold text-white cursor-pointer border-none" style={{ background: 'var(--teal)' }}>+ Post a role</button>
-            </div>
-          ) : viewMode === 'focus' ? (
+          {/* No roles state — handled by welcome screen above */}
+          {viewMode === 'focus' ? (
             /* ---- FOCUS MODE ---- */
             <>
               {!focusCandidate ? (
@@ -1354,6 +1394,7 @@ export default function DashboardPage() {
           )}
         </aside>
       </div>
+      )}
 
       {/* Share matches slide-over */}
       <ShareMatchesSlideOver
