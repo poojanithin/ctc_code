@@ -1287,9 +1287,42 @@ export default function DashboardPage() {
                     {m.outreach_status === 'outreach_sent' && (
                       <div className="mt-1.5">
                         <p className="text-[10px] text-gray-400 m-0">Outreach sent {m.outreach_sent_at ? new Date(m.outreach_sent_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''}</p>
-                        <p className="text-[10px] text-gray-400 m-0 mt-0.5 italic">Please continue communication your way.</p>
+                        {m.relay_email && (
+                          <div className="flex items-center gap-1 mt-1">
+                            <span className="text-[10px] text-gray-500 truncate flex-1 font-mono">{m.relay_email}</span>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                e.preventDefault();
+                                const btn = e.currentTarget;
+                                const text = m.relay_email ?? '';
+                                navigator.clipboard.writeText(text).then(() => {
+                                  btn.textContent = '✓';
+                                  setTimeout(() => { btn.textContent = '📋'; }, 1500);
+                                }).catch(() => {
+                                  // Fallback for non-HTTPS
+                                  const input = document.createElement('input');
+                                  input.value = text;
+                                  document.body.appendChild(input);
+                                  input.select();
+                                  document.execCommand('copy');
+                                  document.body.removeChild(input);
+                                  btn.textContent = '✓';
+                                  setTimeout(() => { btn.textContent = '📋'; }, 1500);
+                                });
+                              }}
+                              className="text-[10px] bg-transparent border-none cursor-pointer p-0 flex-shrink-0"
+                              style={{ color: 'var(--teal)' }}
+                              title="Copy relay email"
+                            >
+                              📋
+                            </button>
+                          </div>
+                        )}
+                        <p className="text-[10px] text-gray-400 m-0 mt-1 italic">Continue communication your way.</p>
                         <button
-                          onClick={async () => {
+                          onClick={async (e) => {
+                            e.stopPropagation();
                             try {
                               const { data: { session } } = await supabase.auth.getSession();
                               if (!session) return;
