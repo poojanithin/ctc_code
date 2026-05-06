@@ -1462,13 +1462,28 @@ export default function DashboardPage() {
                           try {
                             const { data: { session } } = await supabase.auth.getSession();
                             if (!session) return;
-                            await fetch(edgeFunctionUrl('match-dismiss'), {
+                            const res = await fetch(edgeFunctionUrl('match-dismiss'), {
                               method: 'POST',
                               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
                               body: JSON.stringify({ match_id: m.id }),
                             });
-                            setMatches(prev => prev.filter(match => match.id !== m.id));
-                          } catch { /* non-fatal */ }
+                            if (res.ok) {
+                              setMatches(prev => prev.filter(match => match.id !== m.id));
+                            } else {
+                              const errBody = await res.json().catch(() => ({}));
+                              const toast = document.createElement('div');
+                              toast.textContent = errBody.error || 'Failed to dismiss match. Try again.';
+                              toast.style.cssText = 'position:fixed;top:70px;left:50%;transform:translateX(-50%);background:#EF4444;color:white;padding:8px 16px;border-radius:8px;font-size:12px;font-weight:500;z-index:100;';
+                              document.body.appendChild(toast);
+                              setTimeout(() => toast.remove(), 3000);
+                            }
+                          } catch {
+                            const toast = document.createElement('div');
+                            toast.textContent = 'Network error. Please try again.';
+                            toast.style.cssText = 'position:fixed;top:70px;left:50%;transform:translateX(-50%);background:#EF4444;color:white;padding:8px 16px;border-radius:8px;font-size:12px;font-weight:500;z-index:100;';
+                            document.body.appendChild(toast);
+                            setTimeout(() => toast.remove(), 3000);
+                          }
                         }}
                         className="block mt-1 w-full text-center text-[10px] text-gray-400 bg-transparent border-none cursor-pointer p-0 hover:text-gray-600"
                       >
