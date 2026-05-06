@@ -722,34 +722,24 @@ export default function DashboardPage() {
               </div>
             )}
 
-            {/* Integrity */}
-            {detailCandidate.integrity_score && (
-              <div className="mb-6">
-                <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-2">Assessment Integrity</p>
-                <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold mb-3 ${
-                  detailCandidate.integrity_score === 'high_integrity' ? 'text-green-700 bg-green-50'
-                    : detailCandidate.integrity_score === 'medium_integrity' ? 'text-amber-800 bg-amber-50'
-                    : 'text-red-700 bg-red-50'
-                }`}>
-                  {detailCandidate.integrity_score === 'high_integrity' ? '✓ High Integrity' : detailCandidate.integrity_score === 'medium_integrity' ? '~ Medium Integrity' : '⚠ Review Recommended'}
-                </span>
-                <div className="space-y-1.5 text-xs text-gray-600">
-                  <div className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full ${detailCandidate.tab_flag_count === 0 ? 'bg-green-400' : detailCandidate.tab_flag_count <= 2 ? 'bg-amber-400' : 'bg-red-400'}`} />
-                    <span>Tab switches during MCQ: <strong>{detailCandidate.tab_flag_count}</strong></span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full ${!detailCandidate.speed_flagged ? 'bg-green-400' : 'bg-amber-400'}`} />
-                    <span>Speed flag: <strong>{detailCandidate.speed_flagged ? 'Yes' : 'No'}</strong>{detailCandidate.speed_flagged ? ' — one or more answers submitted in under 5 seconds' : ''}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full ${detailCandidate.screenshot_attempts === 0 ? 'bg-green-400' : 'bg-red-400'}`} />
-                    <span>Screenshot attempts: <strong>{detailCandidate.screenshot_attempts}</strong></span>
-                  </div>
+            {/* Assessment signals — raw values only */}
+            <div className="mb-6">
+              <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-2">Assessment Signals</p>
+              <div className="space-y-1.5 text-xs text-gray-600">
+                <div className="flex items-center justify-between">
+                  <span>Tab switches during MCQ</span>
+                  <span className="font-semibold">{detailCandidate.tab_flag_count}</span>
                 </div>
-                <p className="text-[10px] text-gray-400 mt-3 m-0">Scored from: tab-switch count + answer speed + screenshot detection during the timed MCQ. Higher tab switches or speed flags reduce the score. This never auto-disqualifies — it's an indicator for your review.</p>
+                <div className="flex items-center justify-between">
+                  <span>Speed flagged</span>
+                  <span className="font-semibold">{detailCandidate.speed_flagged ? 'Yes' : 'No'}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>Screenshot attempts</span>
+                  <span className="font-semibold">{detailCandidate.screenshot_attempts}</span>
+                </div>
               </div>
-            )}
+            </div>
 
             {/* MCQ Breakdown */}
             {detailCandidate.mcq_breakdown && detailCandidate.mcq_breakdown.length > 0 && (
