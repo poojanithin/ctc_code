@@ -61,13 +61,21 @@ export function useShortlistFly() {
         opacity: 0,
       },
     ], {
-      duration: 300,
+      duration: 400,
       easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
       fill: 'forwards',
     });
 
     animation.onfinish = () => {
       animation.cancel();
+      // Pulse the matches panel to signal "received"
+      if (matchesPanel) {
+        matchesPanel.animate([
+          { boxShadow: '0 0 0 0 rgba(15,155,142,0)' },
+          { boxShadow: '0 0 0 6px rgba(15,155,142,0.25)' },
+          { boxShadow: '0 0 0 0 rgba(15,155,142,0)' },
+        ], { duration: 500, easing: 'ease-out' });
+      }
       onComplete?.();
     };
   }, []);

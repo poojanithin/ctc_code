@@ -40,3 +40,9 @@ body {
 .ghost-nudge-pulse {
   animation: ghostPulse 3s ease-in-out infinite alternate;
 }
+
+/* Tactile button press feedback */
+button:active:not(:disabled) {
+  transform: scale(0.97);
+  transition: transform 0.05s ease;
+}
