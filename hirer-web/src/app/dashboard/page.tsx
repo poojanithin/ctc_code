@@ -1433,6 +1433,7 @@ export default function DashboardPage() {
                       <span className="text-[10px] text-gray-400">{new Date(m.matched_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>
                     </div>
                     {m.outreach_status === 'not_contacted' && m.relay_email && (
+                      <>
                       <button
                         onClick={async (e) => {
                           e.stopPropagation();
@@ -1454,6 +1455,26 @@ export default function DashboardPage() {
                       >
                         Reach out
                       </button>
+                      <button
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          if (!confirm('Not interested in this match? The candidate will be notified that the match has closed.')) return;
+                          try {
+                            const { data: { session } } = await supabase.auth.getSession();
+                            if (!session) return;
+                            await fetch(edgeFunctionUrl('match-dismiss'), {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+                              body: JSON.stringify({ match_id: m.id }),
+                            });
+                            setMatches(prev => prev.filter(match => match.id !== m.id));
+                          } catch { /* non-fatal */ }
+                        }}
+                        className="block mt-1 w-full text-center text-[10px] text-gray-400 bg-transparent border-none cursor-pointer p-0 hover:text-gray-600"
+                      >
+                        Not interested
+                      </button>
+                      </>
                     )}
                     {m.outreach_status === 'outreach_sent' && (
                       <div className="mt-1.5">
