@@ -124,6 +124,26 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
 
   useEffect(() => { fetchRoles(); }, [fetchRoles]);
 
+  // Realtime: refetch when new roles are posted or roles expire
+  useEffect(() => {
+    const channel = supabase
+      .channel('roles_realtime')
+      .on('postgres_changes', {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'roles',
+      }, () => { fetchRoles(); })
+      .on('postgres_changes', {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'roles',
+      }, () => { fetchRoles(); })
+      .subscribe();
+
+    return () => { supabase.removeChannel(channel); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchRoles]);
+
   // ---------------------------------------------------------------------------
   // Apply — swipe right
   // Records application, triggers assessment flow

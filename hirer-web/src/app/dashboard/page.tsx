@@ -13,6 +13,7 @@ import dynamic from 'next/dynamic';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 import { computeGhostNudge } from '@/hooks/useGhostNudge';
 import { useMatchRealtime } from '@/hooks/useMatchRealtime';
+import { useQueueRealtime } from '@/hooks/useQueueRealtime';
 import { MatchMoment } from '@/components/animations/MatchMoment';
 import { useShortlistFly, usePassAnimation, useSkipAnimation, useNextCardSlideUp } from '@/components/animations/ShortlistFly';
 import ShareMatchesSlideOver, { type ShareableMatch } from '@/components/ShareMatchesSlideOver';
@@ -268,6 +269,12 @@ export default function DashboardPage() {
   const { cardRef: passCardRef, triggerPass } = usePassAnimation();
   const { cardRef: skipCardRef, triggerSkip } = useSkipAnimation();
   const { nextCardRef, triggerSlideUp } = useNextCardSlideUp();
+
+  // Realtime: refetch queue when new candidates arrive
+  useQueueRealtime(selectedRoleId, {
+    onNewCandidate: () => { if (selectedRoleId) fetchQueue(selectedRoleId); },
+    onQueueChange: () => { if (selectedRoleId) fetchQueue(selectedRoleId); },
+  });
 
   // -------------------------------------------------------------------------
   // Data fetching
