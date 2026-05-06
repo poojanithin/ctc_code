@@ -97,11 +97,23 @@ type ScanFilter = 'all' | 'skipped' | 'shortlisted';
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-function computeMatchScore(c: ReviewCandidate, maxSkills = 8): number {
-  const skillsNorm = Math.min(c.skills_overlap_count / maxSkills, 1);
-  const mcqNorm = c.mcq_score != null ? c.mcq_score / 100 : 0;
-  const profileNorm = c.profile_completeness ?? 0;
-  return Math.round((skillsNorm * 0.44 + mcqNorm * 0.31 + profileNorm * 0.12 + 0.06) * 100);
+function computeMatchScore(c: ReviewCandidate): number {
+  // Use the real match % from the matching engine (stored as cv_relevance_score 0-1)
+  if (c.cv_relevance_score != null && c.cv_relevance_score > 0) {
+    return Math.round(c.cv_relevance_score * 100);
+  }
+  // Fallback: compute from dimension scores × equal weights if cv_relevance_score not available
+  const dims = [
+    c.score_domain_relevance,
+    c.score_scale_match,
+    c.score_skills_depth,
+    c.score_seniority_signals,
+    c.score_trajectory,
+  ].filter((d): d is number => d != null);
+  if (dims.length > 0) {
+    return Math.round((dims.reduce((a, b) => a + b, 0) / (dims.length * 3)) * 100);
+  }
+  return 0;
 }
 
 function expiryText(expiresAt: string): string {
@@ -298,10 +310,10 @@ export default function DashboardPage() {
     }));
 
     // Sort by match score descending
-    enriched.sort((a, b) => computeMatchScore(b, roleSkills.required.length || 8) - computeMatchScore(a, roleSkills.required.length || 8));
+    enriched.sort((a, b) => computeMatchScore(b) - computeMatchScore(a));
     setQueue(enriched);
     setQueueIndex(0);
-  }, [roleSkills.required.length]);
+  }, []);
 
   const fetchMatches = useCallback(async (hId: string) => {
     const { data: matchData } = await supabase
@@ -619,7 +631,7 @@ export default function DashboardPage() {
   // Candidate Detail View
   // -------------------------------------------------------------------------
   if (detailCandidate) {
-    const score = computeMatchScore(detailCandidate, roleSkills.required.length || 8);
+    const score = computeMatchScore(detailCandidate);
     return (
       <div className="min-h-screen bg-white">
         <header className="h-[52px] border-b flex items-center justify-between px-6" style={{ borderColor: 'var(--border)' }}>
@@ -1005,7 +1017,7 @@ export default function DashboardPage() {
                     <div className="flex-1 overflow-y-auto p-6">
                       {/* Score row */}
                       <div className="flex items-center gap-5 pb-4" style={{ borderBottom: '0.5px solid var(--border)' }}>
-                        <ScoreRing score={computeMatchScore(focusCandidate, roleSkills.required.length || 8)} />
+                        <ScoreRing score={computeMatchScore(focusCandidate)} />
                         <div className="flex-1 space-y-1.5">
                           {[
                             { label: 'Domain', score: focusCandidate.score_domain_relevance },
@@ -1105,7 +1117,7 @@ export default function DashboardPage() {
               {/* Card grid */}
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                 {scanCandidates.map((c, i) => {
-                  const score = computeMatchScore(c, roleSkills.required.length || 8);
+                  const score = computeMatchScore(c);
                   const isSkipped = c.status === 'skipped';
                   const isShortlisted = c.status === 'shortlisted';
                   return (
