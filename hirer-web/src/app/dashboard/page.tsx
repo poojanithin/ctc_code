@@ -259,6 +259,9 @@ export default function DashboardPage() {
   // Role search
   const [roleSearch, setRoleSearch] = useState('');
 
+  // Matches search
+  const [matchSearch, setMatchSearch] = useState('');
+
   // Animation hooks
   const { currentMatch, dismissMatch } = useMatchRealtime(hirerId);
   const { cardRef: shortlistCardRef, triggerFly } = useShortlistFly();
@@ -1053,6 +1056,9 @@ export default function DashboardPage() {
                         <button className="text-[10px] text-gray-400 hover:text-gray-700 bg-transparent border-none cursor-pointer p-0" onClick={(e) => { e.stopPropagation(); handleExportCsv(role.id, role.title); }}>Export</button>
                       )}
                       {!isArchived && <button className="text-[10px] text-gray-400 hover:text-gray-700 bg-transparent border-none cursor-pointer p-0" onClick={(e) => { e.stopPropagation(); handleArchiveRole(role.id); }}>Archive</button>}
+                      {isArchived && role.repost_count < 3 && (
+                        <button className="text-[10px] bg-transparent border-none cursor-pointer p-0" style={{ color: 'var(--teal)' }} onClick={(e) => { e.stopPropagation(); handleRepost(role.id); }}>Repost</button>
+                      )}
                       <button className="text-[10px] text-gray-400 hover:text-red-500 bg-transparent border-none cursor-pointer p-0" onClick={(e) => { e.stopPropagation(); handleDeleteRole(role.id, role.title); }}>Delete</button>
                     </div>
 
@@ -1356,11 +1362,25 @@ export default function DashboardPage() {
             </div>
           )}
 
+          {/* Matches search */}
+          {matches.length > 3 && (
+            <input
+              type="text"
+              placeholder="Search matches..."
+              value={matchSearch}
+              onChange={(e) => setMatchSearch(e.target.value)}
+              className="w-full rounded-[var(--radius-md)] px-2.5 py-1.5 text-[11px] mb-3 outline-none bg-gray-50"
+              style={{ border: '0.5px solid var(--border)' }}
+            />
+          )}
+
           {matches.length === 0 ? (
             <p className="text-xs text-gray-400">No matches yet. Keep reviewing.</p>
           ) : (
             <div className="flex flex-col gap-2">
-              {matches.map(m => {
+              {matches
+                .filter(m => !matchSearch || m.candidate_first_name.toLowerCase().includes(matchSearch.toLowerCase()) || m.role_title.toLowerCase().includes(matchSearch.toLowerCase()))
+                .map(m => {
                 const isToday = new Date(m.matched_at).toDateString() === new Date().toDateString();
                 return (
                   <div key={m.id} className="rounded-[var(--radius-lg)] p-3 cursor-pointer hover:bg-gray-50 transition-colors" style={{ border: '0.5px solid var(--border)' }} onClick={() => {
