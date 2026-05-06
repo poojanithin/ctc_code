@@ -54,12 +54,13 @@ export function useShortlistFly() {
 
     animation.onfinish = () => {
       animation.cancel();
-      // Strong pulse on matches panel
-      matchesPanel.animate([
-        { boxShadow: 'inset 0 0 0 0 rgba(15,155,142,0)', backgroundColor: 'white' },
-        { boxShadow: 'inset 0 0 0 3px rgba(15,155,142,0.3)', backgroundColor: 'rgba(225,245,238,0.5)' },
-        { boxShadow: 'inset 0 0 0 0 rgba(15,155,142,0)', backgroundColor: 'white' },
-      ], { duration: 600, easing: 'ease-out' });
+      // Show "Shortlisted" feedback toast at top center
+      const toast = document.createElement('div');
+      toast.textContent = '✓ Shortlisted';
+      toast.style.cssText = 'position:fixed;top:70px;left:50%;transform:translateX(-50%);background:#0F9B8E;color:white;padding:8px 16px;border-radius:8px;font-size:13px;font-weight:600;z-index:100;opacity:0;transition:opacity 0.2s;';
+      document.body.appendChild(toast);
+      requestAnimationFrame(() => { toast.style.opacity = '1'; });
+      setTimeout(() => { toast.style.opacity = '0'; setTimeout(() => toast.remove(), 200); }, 1500);
       onComplete?.();
     };
   }, []);
@@ -123,7 +124,17 @@ export function useSkipAnimation() {
       fill: 'forwards',
     });
 
-    animation.onfinish = () => { animation.cancel(); onComplete?.(); };
+    animation.onfinish = () => {
+      animation.cancel();
+      // Show "Skipped" feedback toast at top center
+      const toast = document.createElement('div');
+      toast.textContent = '⟳ Skipped — you can come back to this one';
+      toast.style.cssText = 'position:fixed;top:70px;left:50%;transform:translateX(-50%);background:#92400E;color:white;padding:8px 16px;border-radius:8px;font-size:12px;font-weight:500;z-index:100;opacity:0;transition:opacity 0.2s;';
+      document.body.appendChild(toast);
+      requestAnimationFrame(() => { toast.style.opacity = '1'; });
+      setTimeout(() => { toast.style.opacity = '0'; setTimeout(() => toast.remove(), 200); }, 1500);
+      onComplete?.();
+    };
   }, []);
 
   return { cardRef, triggerSkip };

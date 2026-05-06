@@ -253,6 +253,9 @@ export default function DashboardPage() {
   // Role posting overlay
   const [showRoleForm, setShowRoleForm] = useState(false);
 
+  // Missed matches (happened while hirer was offline)
+  const [missedMatchCount, setMissedMatchCount] = useState(0);
+
   // Animation hooks
   const { currentMatch, dismissMatch } = useMatchRealtime(hirerId);
   const { cardRef: shortlistCardRef, triggerFly } = useShortlistFly();
@@ -393,6 +396,22 @@ export default function DashboardPage() {
     }));
 
     setMatches(enriched);
+
+    // Check for missed matches (happened since last visit)
+    const lastVisit = typeof window !== 'undefined' ? localStorage.getItem('ctc_last_visit') : null;
+    if (lastVisit) {
+      const lastVisitDate = new Date(lastVisit);
+      const newMatches = enriched.filter(m => new Date(m.matched_at) > lastVisitDate);
+      // Only count matches not already seen via realtime
+      const unseenNew = newMatches.filter(m => !localStorage.getItem(`match_seen_${m.id}`));
+      if (unseenNew.length > 0) {
+        setMissedMatchCount(unseenNew.length);
+      }
+    }
+    // Update last visit timestamp
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('ctc_last_visit', new Date().toISOString());
+    }
 
     // Fetch verdict summaries in parallel — best-effort; ignore failures
     try {
@@ -894,7 +913,18 @@ export default function DashboardPage() {
         <MatchMoment
           candidateNumber={queue.length + 1}
           roleTitle={selectedRole.title}
-          onDismiss={dismissMatch}
+          onDismiss={() => {
+            dismissMatch();
+            // Glow the matches panel when a real match is confirmed
+            const panel = document.getElementById('matches-panel');
+            if (panel) {
+              panel.animate([
+                { boxShadow: 'inset 0 0 0 0 rgba(15,155,142,0)', backgroundColor: 'white' },
+                { boxShadow: 'inset 0 0 0 3px rgba(15,155,142,0.4)', backgroundColor: 'rgba(225,245,238,0.6)' },
+                { boxShadow: 'inset 0 0 0 0 rgba(15,155,142,0)', backgroundColor: 'white' },
+              ], { duration: 800, easing: 'ease-out' });
+            }
+          }}
         />
       )}
       <header className="h-[52px] bg-white flex items-center justify-between px-6 sticky top-0 z-40" style={{ borderBottom: '0.5px solid var(--border)' }}>
@@ -1287,6 +1317,22 @@ export default function DashboardPage() {
               </button>
             )}
           </div>
+
+          {/* Missed matches banner */}
+          {missedMatchCount > 0 && (
+            <div className="rounded-[var(--radius-md)] p-3 mb-3" style={{ background: 'var(--teal-light)', border: '0.5px solid var(--teal)' }}>
+              <p className="text-xs font-semibold m-0" style={{ color: 'var(--teal-dark)' }}>
+                🎉 {missedMatchCount} new match{missedMatchCount > 1 ? 'es' : ''} since your last visit!
+              </p>
+              <button
+                className="text-[10px] mt-1 bg-transparent border-none cursor-pointer p-0 underline"
+                style={{ color: 'var(--teal)' }}
+                onClick={() => setMissedMatchCount(0)}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
           {matches.length === 0 ? (
             <p className="text-xs text-gray-400">No matches yet. Keep reviewing.</p>
