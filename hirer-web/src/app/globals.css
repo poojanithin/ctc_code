@@ -24,3 +24,19 @@ body {
 .font-figtree {
   font-family: 'Figtree', sans-serif;
 }
+
+@keyframes ghostPulse {
+  from { border-color: var(--border); }
+  to { border-color: rgba(15, 155, 142, 0.4); border-width: 1px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ghost-nudge-pulse {
+    animation: none !important;
+    border-color: rgba(245, 158, 11, 0.5) !important;
+  }
+}
+
+.ghost-nudge-pulse {
+  animation: ghostPulse 3s ease-in-out infinite alternate;
+}
