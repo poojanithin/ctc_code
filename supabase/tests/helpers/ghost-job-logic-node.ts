@@ -66,6 +66,46 @@ export interface AccountabilityMetrics {
   avg_response_days: number;
 }
 
+/**
+ * Compute the effective ghost job flag count with time-based decay.
+ *
+ * Decay rules:
+ *   - Flag < 90 days old → counts fully (weight 1.0)
+ *   - Flag 90-180 days old → counts as half (weight 0.5)
+ *   - Flag > 180 days old → counts as zero (weight 0.0)
+ */
+export function computeEffectiveGhostFlagCount(
+  flagEvents: Array<{ flagged_at: Date }>,
+  now: Date
+): number {
+  const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
+  const ONE_EIGHTY_DAYS_MS = 180 * 24 * 60 * 60 * 1000;
+
+  let effective = 0;
+  for (const event of flagEvents) {
+    const ageMs = now.getTime() - event.flagged_at.getTime();
+    if (ageMs < NINETY_DAYS_MS) {
+      effective += 1.0;
+    } else if (ageMs < ONE_EIGHTY_DAYS_MS) {
+      effective += 0.5;
+    }
+  }
+  return effective;
+}
+
+/**
+ * Compute accountability score.
+ *
+ * Formula:
+ *   score = 100
+ *     - ghost_job_flag_count * 20    (unbounded; each flag costs 20 points)
+ *     - repost_without_review_count * 10  (unbounded; each bad repost costs 10)
+ *     - (1 - review_rate) * 30       (max -30 when review_rate = 0)
+ *     - min(avg_response_days, 7) * 5  (max -35 when response >= 7 days)
+ *
+ * Worst case: score goes below 0, clamped to 0.
+ * Result clamped to [0, 100].
+ */
 export function computeAccountabilityScore(metrics: AccountabilityMetrics): number {
   const raw = 100 - metrics.ghost_job_flag_count * 20 - metrics.repost_without_review_count * 10 - (1 - metrics.review_rate) * 30 - Math.min(metrics.avg_response_days, 7) * 5;
   return Math.max(0, Math.min(100, Math.round(raw * 100) / 100));

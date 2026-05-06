@@ -3,9 +3,12 @@
  * Role Posting page — structured form, MCQ attachment, no free text.
  * Requirements: 10.1–10.5
  */
-import { useState, useCallback, FormEvent } from 'react';
+import { useState, useCallback, useEffect, FormEvent } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 import SkillTagSelect from '@/components/SkillTagSelect';
+import FilterSensitivity from '@/components/FilterSensitivity';
+import QuestionPicker from '@/components/QuestionPicker';
+import { Question } from '@/components/QuestionPickerList';
 
 const supabase = createClient();
 
@@ -61,6 +64,8 @@ interface MCQQuestion {
   option_d: string;
   correct_answer: 'A' | 'B' | 'C' | 'D';
   tag: string;
+  tags?: string[];
+  source?: 'platform' | 'hirer_custom';
 }
 
 interface VoiceQuestion {
@@ -90,18 +95,43 @@ export default function NewRolePage() {
     required_skills: [] as string[],
     nice_to_have_skills: [] as string[],
     private_job_context: '',
+    similarity_threshold: 0.60,
   });
 
   const [mcqQuestions, setMcqQuestions] = useState<MCQQuestion[]>([]);
   const [voiceQuestion, setVoiceQuestion] = useState<VoiceQuestion | null>(null);
   const [weightOrder, setWeightOrder] = useState<WeightCriterion['key'][]>(PRESETS[0].order);
   const [formulaConfirmed, setFormulaConfirmed] = useState(false);
+  const [scoringRubric, setScoringRubric] = useState({
+    seniority: 'mid',
+    leadership: 'individual',
+    trajectory: 'ic_lead',
+    scale: 'growth',
+  });
+
+  // MCQ Picker state
+  const [showQuestionPicker, setShowQuestionPicker] = useState(false);
+  const [hirerId, setHirerId] = useState<string>('');
 
   const [extracting, setExtracting] = useState(false);
   const [extractionDone, setExtractionDone] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+
+  // Fetch hirer ID on mount for QuestionPicker
+  useEffect(() => {
+    (async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const { data: hirerData } = await supabase
+        .from('hirers')
+        .select('id')
+        .eq('auth_user_id', session.user.id)
+        .single();
+      if (hirerData) setHirerId(hirerData.id);
+    })();
+  }, []);
 
   // -------------------------------------------------------------------------
   // JD extraction handler
@@ -168,11 +198,70 @@ export default function NewRolePage() {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    // Frontend validation: minimum 3 MCQ questions
+    if (mcqQuestions.length < 3) {
+      setError('A minimum of 3 MCQ questions is required to post a role.');
+      return;
+    }
+
+    // Frontend validation: matching formula must be confirmed
+    if (!formulaConfirmed) {
+      setError('Please confirm the matching formula before posting.');
+      return;
+    }
+
+    // Frontend validation: voice question is mandatory
+    if (!voiceQuestion || !voiceQuestion.question_text.trim()) {
+      setError('A voice question is required before posting.');
+      return;
+    }
+
     setSubmitting(true);
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { setError('Not authenticated.'); return; }
+
+      // Get hirer ID for question ownership
+      const { data: hirerData } = await supabase
+        .from('hirers')
+        .select('id')
+        .eq('auth_user_id', session.user.id)
+        .single();
+
+      if (!hirerData) { setError('Hirer account not found.'); return; }
+
+      // Save new MCQ questions to question_bank and collect IDs
+      const mcqIds: string[] = [];
+      for (const q of mcqQuestions) {
+        if (q.id) {
+          // Already saved (e.g. from question bank)
+          mcqIds.push(q.id);
+        } else {
+          // New question — insert into question_bank
+          const { data: inserted, error: insertErr } = await supabase
+            .from('question_bank')
+            .insert({
+              hirer_id: hirerData.id,
+              question_text: q.question_text.trim(),
+              option_a: q.option_a.trim(),
+              option_b: q.option_b.trim(),
+              option_c: q.option_c.trim(),
+              option_d: q.option_d.trim(),
+              correct_answer: q.correct_answer,
+              tag: q.tag.trim(),
+            })
+            .select('id')
+            .single();
+
+          if (insertErr || !inserted) {
+            setError(`Failed to save MCQ question: ${q.question_text.slice(0, 40)}...`);
+            return;
+          }
+          mcqIds.push(inserted.id);
+        }
+      }
 
       // Build matching weights from rank order
       const weights = rankToWeights(weightOrder);
@@ -194,15 +283,17 @@ export default function NewRolePage() {
         team_size: form.team_size,
         required_skills: form.required_skills,
         nice_to_have_skills: form.nice_to_have_skills,
-        mcq_question_ids: mcqQuestions.filter(q => q.id).map(q => q.id!),
-        ...(voiceQuestion ? { voice_question_id: (voiceQuestion as VoiceQuestion & { id?: string }).id } : {}),
+        mcq_question_ids: mcqIds,
+        voice_question: voiceQuestion?.question_text?.trim() ?? '',
         ...(form.private_job_context.trim() ? { private_job_context: form.private_job_context } : {}),
+        similarity_threshold: form.similarity_threshold,
         weight_domain_relevance: weights.domain_relevance,
         weight_scale_match: weights.scale_match,
         weight_skills_depth: weights.skills_depth,
         weight_seniority_signals: weights.seniority_signals,
         weight_trajectory: weights.trajectory,
         matching_formula_confirmed: formulaConfirmed,
+        scoring_rubric: scoringRubric,
       };
 
       const res = await fetch(edgeFunctionUrl('role-post'), {
@@ -246,25 +337,27 @@ export default function NewRolePage() {
 
   if (success) {
     return (
-      <div className="max-w-2xl mx-auto p-8 text-center">
-        <h1 className="text-2xl font-bold text-green-700 mb-4">Role posted!</h1>
+      <div className="max-w-4xl mx-auto px-6 py-10 text-center">
+        <div className="bg-green-50 border border-green-200 text-green-700 rounded-lg px-4 py-3 text-sm mb-6">Role posted successfully!</div>
+        <h1 className="text-2xl font-bold text-gray-900 mb-4">Role posted!</h1>
         <p className="text-gray-600">Your role is now live and will expire in 7 days.</p>
+        <a href="/dashboard" className="inline-block mt-6 bg-gray-900 text-white hover:bg-gray-800 rounded-lg px-5 py-2.5 text-sm font-semibold no-underline">Back to dashboard</a>
       </div>
     );
   }
 
   return (
-    <div className="max-w-3xl mx-auto p-6">
-      <h1 className="text-2xl font-bold mb-6">Post a new role</h1>
+    <div className="max-w-4xl mx-auto px-6 py-10">
+      <h1 className="text-2xl font-bold text-gray-900 mb-6">Post a new role</h1>
 
       {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded mb-4">
+        <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm mb-4">
           {error}
         </div>
       )}
 
       {extractionDone && (
-        <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded mb-4">
+        <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-lg px-4 py-3 text-sm mb-4">
           Fields auto-filled from your JD. Review everything carefully before submitting.
         </div>
       )}
@@ -273,14 +366,14 @@ export default function NewRolePage() {
         {/* ----------------------------------------------------------------- */}
         {/* JD Upload Zone */}
         {/* ----------------------------------------------------------------- */}
-        <div className="border-2 border-dashed border-gray-300 rounded-lg p-6 text-center">
+        <div className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center">
           {extracting ? (
             <div className="flex items-center justify-center gap-2">
-              <svg className="animate-spin h-5 w-5 text-blue-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+              <svg className="animate-spin h-5 w-5 text-gray-900" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
               </svg>
-              <span className="text-blue-600 font-medium">Reading your JD...</span>
+              <span className="text-gray-900 font-medium">Reading your JD...</span>
             </div>
           ) : (
             <>
@@ -302,13 +395,13 @@ export default function NewRolePage() {
         {/* Role title */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Role title *</label>
+          <label className="block text-sm font-medium text-gray-700 mb-1.5">Role title *</label>
           <input
             type="text"
             required
             value={form.title}
             onChange={(e) => updateField('title', e.target.value)}
-            className="w-full border border-gray-300 rounded px-3 py-2"
+            className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
             placeholder="e.g. Senior Backend Engineer"
           />
         </div>
@@ -317,12 +410,12 @@ export default function NewRolePage() {
         {/* Category */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Category *</label>
+          <label className="block text-sm font-medium text-gray-700 mb-1.5">Category *</label>
           <select
             required
             value={form.category}
             onChange={(e) => updateField('category', e.target.value)}
-            className="w-full border border-gray-300 rounded px-3 py-2"
+            className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
           >
             <option value="">Select category</option>
             {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
@@ -333,7 +426,7 @@ export default function NewRolePage() {
         {/* Week one */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
+          <label className="block text-sm font-medium text-gray-700 mb-1.5">
             What does week one look like? * <span className="text-gray-400">({form.week_one.length}/280)</span>
           </label>
           <textarea
@@ -341,7 +434,7 @@ export default function NewRolePage() {
             maxLength={280}
             value={form.week_one}
             onChange={(e) => updateField('week_one', e.target.value)}
-            className="w-full border border-gray-300 rounded px-3 py-2"
+            className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
             rows={3}
             placeholder="Describe what the first week looks like for this hire..."
           />
@@ -351,13 +444,13 @@ export default function NewRolePage() {
         {/* Private job context */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
+          <label className="block text-sm font-medium text-gray-700 mb-1.5">
             Private job context <span className="text-gray-400">(500–1000 chars, optional)</span>
           </label>
           <textarea
             value={form.private_job_context}
             onChange={(e) => updateField('private_job_context', e.target.value)}
-            className="w-full border border-gray-300 rounded px-3 py-2"
+            className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
             rows={4}
             placeholder="Internal context for AI matching — not shown to candidates..."
           />
@@ -367,12 +460,12 @@ export default function NewRolePage() {
         {/* Experience needed */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Experience needed *</label>
+          <label className="block text-sm font-medium text-gray-700 mb-1.5">Experience needed *</label>
           <select
             required
             value={form.experience_needed}
             onChange={(e) => updateField('experience_needed', e.target.value)}
-            className="w-full border border-gray-300 rounded px-3 py-2"
+            className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
           >
             <option value="">Select range</option>
             {EXPERIENCE_OPTIONS.map(o => <option key={o} value={o}>{o} years</option>)}
@@ -383,12 +476,12 @@ export default function NewRolePage() {
         {/* Work preference */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Work preference *</label>
+          <label className="block text-sm font-medium text-gray-700 mb-1.5">Work preference *</label>
           <select
             required
             value={form.work_preference}
             onChange={(e) => updateField('work_preference', e.target.value)}
-            className="w-full border border-gray-300 rounded px-3 py-2"
+            className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
           >
             <option value="">Select preference</option>
             {WORK_PREFS.map(w => <option key={w} value={w}>{w}</option>)}
@@ -399,13 +492,13 @@ export default function NewRolePage() {
         {/* City */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">City *</label>
+          <label className="block text-sm font-medium text-gray-700 mb-1.5">City *</label>
           <input
             type="text"
             required
             value={form.city}
             onChange={(e) => updateField('city', e.target.value)}
-            className="w-full border border-gray-300 rounded px-3 py-2"
+            className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
             placeholder="e.g. Dubai"
           />
         </div>
@@ -414,13 +507,13 @@ export default function NewRolePage() {
         {/* Country */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Country *</label>
+          <label className="block text-sm font-medium text-gray-700 mb-1.5">Country *</label>
           <input
             type="text"
             required
             value={form.country}
             onChange={(e) => updateField('country', e.target.value)}
-            className="w-full border border-gray-300 rounded px-3 py-2"
+            className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
             placeholder="e.g. United Arab Emirates"
           />
         </div>
@@ -451,12 +544,12 @@ export default function NewRolePage() {
         {/* Currency */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Currency *</label>
+          <label className="block text-sm font-medium text-gray-700 mb-1.5">Currency *</label>
           <select
             required
             value={form.currency}
             onChange={(e) => updateField('currency', e.target.value)}
-            className="w-full border border-gray-300 rounded px-3 py-2"
+            className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
           >
             {CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
@@ -467,26 +560,26 @@ export default function NewRolePage() {
         {/* ----------------------------------------------------------------- */}
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Salary min ({form.currency}) *</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">Salary min ({form.currency}) *</label>
             <input
               type="number"
               required
               min={1}
               value={form.salary_min}
               onChange={(e) => updateField('salary_min', e.target.value)}
-              className="w-full border border-gray-300 rounded px-3 py-2"
+              className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
               placeholder="e.g. 30000"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Salary max ({form.currency}) *</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">Salary max ({form.currency}) *</label>
             <input
               type="number"
               required
               min={1}
               value={form.salary_max}
               onChange={(e) => updateField('salary_max', e.target.value)}
-              className="w-full border border-gray-300 rounded px-3 py-2"
+              className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
               placeholder="e.g. 50000"
             />
           </div>
@@ -496,12 +589,12 @@ export default function NewRolePage() {
         {/* Team size */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Team size *</label>
+          <label className="block text-sm font-medium text-gray-700 mb-1.5">Team size *</label>
           <select
             required
             value={form.team_size}
             onChange={(e) => updateField('team_size', e.target.value)}
-            className="w-full border border-gray-300 rounded px-3 py-2"
+            className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
           >
             <option value="">Select team size</option>
             {TEAM_SIZES.map(t => <option key={t} value={t}>{t}</option>)}
@@ -575,57 +668,115 @@ export default function NewRolePage() {
         {/* MCQ Questions section */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">MCQ Questions * (minimum 3)</label>
-          <p className="text-xs text-gray-500 mb-2">
-            Add questions from your question bank or create new ones.
+          <label className="block text-lg font-semibold text-gray-900 mb-2">MCQ Questions * (minimum 3)</label>
+          <p className="text-xs text-gray-500 mb-3">
+            Add questions from the CutTheCrap bank or create your own.
           </p>
-          {mcqQuestions.map((q, i) => (
-            <div key={i} className="border border-gray-200 rounded p-3 mb-2">
-              <p className="text-sm font-medium">{q.question_text}</p>
-              <p className="text-xs text-gray-400">Tag: {q.tag}</p>
+          {mcqQuestions.length > 0 && (
+            <div className="space-y-3 mb-4">
+              {/* Custom questions first */}
+              {mcqQuestions
+                .filter(q => q.source === 'hirer_custom')
+                .map((q, i) => (
+                  <div key={`custom-${i}`} className="bg-white border border-gray-200 rounded-xl p-6 shadow-sm">
+                    <div className="flex justify-between items-start">
+                      <div className="flex-1">
+                        <p className="text-sm font-medium text-gray-900 mb-1">{q.question_text}</p>
+                        <div className="flex items-center gap-2">
+                          <span className="inline-block bg-blue-50 text-blue-700 rounded-full px-2.5 py-0.5 text-xs font-semibold">{q.tags?.[0] || q.tag}</span>
+                          <span className="text-xs text-amber-600 font-medium">★ Custom</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setMcqQuestions(mcqQuestions.filter(mq => mq !== q))}
+                        className="bg-white text-red-600 border border-red-200 hover:bg-red-50 rounded-lg px-4 py-2 text-sm font-medium"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              {/* Platform questions */}
+              {mcqQuestions
+                .filter(q => q.source !== 'hirer_custom')
+                .map((q, i) => (
+                  <div key={`platform-${i}`} className="bg-white border border-gray-200 rounded-xl p-6 shadow-sm">
+                    <div className="flex justify-between items-start">
+                      <div className="flex-1">
+                        <p className="text-sm font-medium text-gray-900 mb-1">{q.question_text}</p>
+                        <div className="flex items-center gap-2">
+                          <span className="inline-block bg-blue-50 text-blue-700 rounded-full px-2.5 py-0.5 text-xs font-semibold">{q.tags?.[0] || q.tag}</span>
+                          <span className="text-xs text-gray-400">CutTheCrap bank</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setMcqQuestions(mcqQuestions.filter(mq => mq !== q))}
+                        className="bg-white text-red-600 border border-red-200 hover:bg-red-50 rounded-lg px-4 py-2 text-sm font-medium"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
             </div>
-          ))}
+          )}
           <button
             type="button"
-            onClick={() => setMcqQuestions([...mcqQuestions, { question_text: '', option_a: '', option_b: '', option_c: '', option_d: '', correct_answer: 'A', tag: '' }])}
-            className="text-sm text-blue-600 hover:underline"
+            onClick={() => setShowQuestionPicker(true)}
+            className="text-gray-900 font-semibold hover:underline text-sm"
           >
             + Add MCQ question
           </button>
         </div>
 
         {/* ----------------------------------------------------------------- */}
-        {/* Voice Question section */}
+        {/* Voice Question section — MANDATORY */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">Voice Question (optional)</label>
-          {voiceQuestion ? (
-            <div className="border border-gray-200 rounded p-3">
-              <p className="text-sm">{voiceQuestion.question_text}</p>
-              <button
-                type="button"
-                onClick={() => setVoiceQuestion(null)}
-                className="text-xs text-red-500 mt-1"
-              >
-                Remove
-              </button>
+          <label className="block text-lg font-semibold text-gray-900 mb-1">Voice Question</label>
+          <p className="text-xs text-gray-500 mb-3">
+            Write one question. Candidates record a 60-second voice response. You will read the transcript — not hear the audio.
+          </p>
+          <textarea
+            value={voiceQuestion?.question_text ?? ''}
+            onChange={(e) => {
+              const text = e.target.value.slice(0, 150);
+              setVoiceQuestion(text ? { question_text: text, tag: 'voice' } : null);
+            }}
+            className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
+            rows={3}
+            placeholder="Enter your voice question..."
+            maxLength={150}
+          />
+          <div className="flex justify-between items-center mt-1.5">
+            <span className="text-xs text-gray-400">You will read the transcript — not hear the audio.</span>
+            <span className={`text-xs font-medium ${(voiceQuestion?.question_text?.length ?? 0) >= 150 ? 'text-red-500' : (voiceQuestion?.question_text?.length ?? 0) >= 120 ? 'text-amber-600' : 'text-gray-400'}`}>
+              {voiceQuestion?.question_text?.length ?? 0} / 150
+            </span>
+          </div>
+          <div className="mt-3 bg-gray-50 rounded-lg p-3">
+            <p className="text-[11px] uppercase tracking-wider text-gray-400 font-medium mb-2">Need inspiration? Try one of these:</p>
+            <div className="space-y-1.5">
+              <p className="text-xs text-gray-500 m-0 italic">"Walk me through the most complex system you've built."</p>
+              <p className="text-xs text-gray-500 m-0 italic">"Describe a time your team disagreed on direction. What happened?"</p>
+              <p className="text-xs text-gray-500 m-0 italic">"What's something you've changed your mind about in your field?"</p>
+              <p className="text-xs text-gray-500 m-0 italic">"Tell me about a project that didn't go as planned. What did you do?"</p>
             </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setVoiceQuestion({ question_text: '', tag: '' })}
-              className="text-sm text-blue-600 hover:underline"
-            >
-              + Add voice question
-            </button>
-          )}
+          </div>
         </div>
+
+        {/* ----------------------------------------------------------------- */}
+        {/* Candidate filter sensitivity — Vector pre-filter threshold */}
+        {/* ----------------------------------------------------------------- */}
+        <FilterSensitivity value={form.similarity_threshold} onChange={(v) => updateField('similarity_threshold', v)} />
 
         {/* ----------------------------------------------------------------- */}
         {/* Matching Weights — Requirement 36 */}
         {/* ----------------------------------------------------------------- */}
-        <div className="border border-gray-200 rounded-lg p-4">
-          <h2 className="text-lg font-semibold mb-2">Matching Formula</h2>
+        <div className="bg-white border border-gray-200 rounded-xl p-6 shadow-sm">
+          <h2 className="text-lg font-semibold text-gray-900 mb-2">Matching Formula</h2>
           <p className="text-sm text-gray-500 mb-4">
             Drag to reorder priorities. The top criterion gets the highest weight.
           </p>
@@ -637,7 +788,7 @@ export default function NewRolePage() {
                 key={preset.name}
                 type="button"
                 onClick={() => { setWeightOrder(preset.order); setFormulaConfirmed(false); }}
-                className="text-xs border border-gray-300 rounded px-2 py-1 hover:bg-gray-50"
+                className="bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 rounded-lg px-4 py-2 text-sm font-medium"
               >
                 {preset.name}
               </button>
@@ -649,20 +800,110 @@ export default function NewRolePage() {
             {weightOrder.map((key, index) => {
               const criterion = CRITERIA.find(c => c.key === key)!;
               return (
-                <div key={key} className="flex items-center gap-3 bg-gray-50 rounded px-3 py-2">
-                  <span className="text-sm font-bold text-gray-400 w-6">{index + 1}</span>
-                  <div className="flex-1">
-                    <p className="text-sm font-medium">{criterion.label}</p>
-                    <p className="text-xs text-gray-400">{criterion.helper}</p>
+                <div key={key}>
+                  <div className="flex items-center gap-3 bg-gray-50 rounded-lg px-3 py-2 cursor-grab active:cursor-grabbing" draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', String(index)); }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const from = parseInt(e.dataTransfer.getData('text/plain')); if (from !== index) { const newOrder = [...weightOrder]; const [moved] = newOrder.splice(from, 1); newOrder.splice(index, 0, moved); setWeightOrder(newOrder); setFormulaConfirmed(false); } }}>
+                    <span className="text-base text-gray-300 select-none" title="Drag to reorder">⠿</span>
+                    <span className="text-sm font-bold text-gray-400 w-5">{index + 1}</span>
+                    <div className="flex-1">
+                      <p className="text-sm font-medium text-gray-900">{criterion.label}</p>
+                      <p className="text-xs text-gray-400">{criterion.helper}</p>
+                    </div>
+                    <span className="text-[13px] font-medium text-gray-400 w-9 text-right">{RANK_WEIGHTS[index]}%</span>
                   </div>
-                  <span className="text-sm font-semibold text-blue-600">{RANK_WEIGHTS[index]}%</span>
-                  <div className="flex flex-col gap-0.5">
-                    <button type="button" onClick={() => moveWeight(index, 'up')} disabled={index === 0} className="text-xs disabled:opacity-30">▲</button>
-                    <button type="button" onClick={() => moveWeight(index, 'down')} disabled={index === weightOrder.length - 1} className="text-xs disabled:opacity-30">▼</button>
-                  </div>
+                  {/* Rubric selector for seniority_signals */}
+                  {key === 'seniority_signals' && (
+                    <div className="ml-9 mt-1 mb-2">
+                      <span className="text-[10px] uppercase tracking-wider text-gray-400 block mb-1">Ideal level:</span>
+                      <div className="flex gap-1">
+                        {[
+                          { value: 'junior', label: 'Junior 0-2yr' },
+                          { value: 'mid', label: 'Mid 3-5yr' },
+                          { value: 'senior', label: 'Senior 6-9yr' },
+                          { value: 'principal', label: 'Principal 10+yr' },
+                        ].map(opt => (
+                          <button key={opt.value} type="button"
+                            className="px-2.5 py-1 text-xs rounded-full border-none cursor-pointer"
+                            style={{
+                              background: scoringRubric.seniority === opt.value ? 'var(--teal)' : '#F3F4F6',
+                              color: scoringRubric.seniority === opt.value ? 'white' : '#6B7280',
+                            }}
+                            onClick={() => setScoringRubric(prev => ({ ...prev, seniority: opt.value }))}
+                          >{opt.label}</button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {/* Rubric selector for scale_match */}
+                  {key === 'scale_match' && (
+                    <div className="ml-9 mt-1 mb-2">
+                      <span className="text-[10px] uppercase tracking-wider text-gray-400 block mb-1">Ideal scale:</span>
+                      <div className="flex gap-1">
+                        {[
+                          { value: 'early', label: 'Early stage' },
+                          { value: 'growth', label: 'Growth / Series A' },
+                          { value: 'series_b', label: 'Series B/C' },
+                          { value: 'enterprise', label: 'Enterprise' },
+                        ].map(opt => (
+                          <button key={opt.value} type="button"
+                            className="px-2.5 py-1 text-xs rounded-full border-none cursor-pointer"
+                            style={{
+                              background: scoringRubric.scale === opt.value ? 'var(--teal)' : '#F3F4F6',
+                              color: scoringRubric.scale === opt.value ? 'white' : '#6B7280',
+                            }}
+                            onClick={() => setScoringRubric(prev => ({ ...prev, scale: opt.value }))}
+                          >{opt.label}</button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {/* Rubric selector for trajectory */}
+                  {key === 'trajectory' && (
+                    <div className="ml-9 mt-1 mb-2">
+                      <span className="text-[10px] uppercase tracking-wider text-gray-400 block mb-1">Ideal trajectory:</span>
+                      <div className="flex gap-1">
+                        {[
+                          { value: 'ic_only', label: 'IC only' },
+                          { value: 'ic_lead', label: 'IC → Lead' },
+                          { value: 'ic_lead_head', label: 'IC → Lead → Head' },
+                          { value: 'founder', label: 'Founder' },
+                        ].map(opt => (
+                          <button key={opt.value} type="button"
+                            className="px-2.5 py-1 text-xs rounded-full border-none cursor-pointer"
+                            style={{
+                              background: scoringRubric.trajectory === opt.value ? 'var(--teal)' : '#F3F4F6',
+                              color: scoringRubric.trajectory === opt.value ? 'white' : '#6B7280',
+                            }}
+                            onClick={() => setScoringRubric(prev => ({ ...prev, trajectory: opt.value }))}
+                          >{opt.label}</button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
+          </div>
+
+          {/* Leadership rubric selector (separate — not in weight system yet) */}
+          <div className="mb-4 bg-gray-50 rounded-lg px-3 py-3">
+            <span className="text-[10px] uppercase tracking-wider text-gray-400 block mb-1">Leadership ideal:</span>
+            <div className="flex gap-1 flex-wrap">
+              {[
+                { value: 'individual', label: 'Individual' },
+                { value: 'tech_lead', label: 'Tech lead 1-3' },
+                { value: 'manager', label: 'Manager 4-8' },
+                { value: 'senior_leader', label: 'Senior leader 8+' },
+              ].map(opt => (
+                <button key={opt.value} type="button"
+                  className="px-2.5 py-1 text-xs rounded-full border-none cursor-pointer"
+                  style={{
+                    background: scoringRubric.leadership === opt.value ? 'var(--teal)' : '#F3F4F6',
+                    color: scoringRubric.leadership === opt.value ? 'white' : '#6B7280',
+                  }}
+                  onClick={() => setScoringRubric(prev => ({ ...prev, leadership: opt.value }))}
+                >{opt.label}</button>
+              ))}
+            </div>
           </div>
 
           {/* Formula confirmation */}
@@ -679,14 +920,49 @@ export default function NewRolePage() {
         {/* ----------------------------------------------------------------- */}
         {/* Submit */}
         {/* ----------------------------------------------------------------- */}
+        {mcqQuestions.length < 3 && (
+          <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5">
+            You need at least 3 MCQ questions to post a role. Currently: {mcqQuestions.length}
+          </p>
+        )}
+        {mcqQuestions.length >= 3 && !formulaConfirmed && (
+          <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5">
+            Please confirm the matching formula above before posting.
+          </p>
+        )}
         <button
           type="submit"
-          disabled={submitting}
-          className="w-full bg-blue-600 text-white font-medium py-3 rounded hover:bg-blue-700 disabled:opacity-50"
+          disabled={submitting || mcqQuestions.length < 3 || !formulaConfirmed || !voiceQuestion?.question_text?.trim()}
+          className="w-full bg-gray-900 text-white hover:bg-gray-800 rounded-lg px-5 py-2.5 text-sm font-semibold disabled:opacity-50"
         >
           {submitting ? 'Posting...' : 'Post Role'}
         </button>
       </form>
+
+      {/* Question Picker */}
+      <QuestionPicker
+        open={showQuestionPicker}
+        onClose={() => setShowQuestionPicker(false)}
+        onAdd={(questions: Question[]) => {
+          const newMcqs: MCQQuestion[] = questions.map(q => ({
+            id: q.id,
+            question_text: q.text,
+            option_a: q.option_a,
+            option_b: q.option_b,
+            option_c: q.option_c,
+            option_d: q.option_d,
+            correct_answer: q.correct_answer,
+            tag: q.tags[0] || '',
+            tags: q.tags,
+            source: q.source,
+          }));
+          setMcqQuestions([...mcqQuestions, ...newMcqs]);
+        }}
+        initialTags={form.required_skills}
+        alreadySelected={mcqQuestions.filter(q => q.id).map(q => q.id!)}
+        hirerId={hirerId}
+      />
+
     </div>
   );
 }

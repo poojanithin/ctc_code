@@ -75,16 +75,16 @@ export default function OnboardingPage() {
         <form onSubmit={handleSubmit} noValidate>
           {error && <p className="text-red-600 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5 mb-4 text-sm" role="alert">{error}</p>}
           <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900">Company name *
-            <input className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-[15px] text-gray-900 outline-none w-full box-border" value={companyName} onChange={(e) => setCompanyName(e.target.value)} required aria-label="Company name" />
+            <input className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none w-full box-border focus:border-gray-900 focus:ring-1 focus:ring-gray-900" value={companyName} onChange={(e) => setCompanyName(e.target.value)} required aria-label="Company name" />
           </label>
           <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900">Company size *
-            <select className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-[15px] text-gray-900 outline-none w-full box-border" value={companySize} onChange={(e) => setCompanySize(e.target.value)} required aria-label="Company size">
+            <select className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none w-full box-border focus:border-gray-900 focus:ring-1 focus:ring-gray-900" value={companySize} onChange={(e) => setCompanySize(e.target.value)} required aria-label="Company size">
               <option value="">Select size</option>
               {COMPANY_SIZES.map((sz) => <option key={sz} value={sz}>{sz}</option>)}
             </select>
           </label>
           <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900">Industry *
-            <select className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-[15px] text-gray-900 outline-none w-full box-border" value={industry} onChange={(e) => setIndustry(e.target.value)} required aria-label="Industry">
+            <select className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none w-full box-border focus:border-gray-900 focus:ring-1 focus:ring-gray-900" value={industry} onChange={(e) => setIndustry(e.target.value)} required aria-label="Industry">
               <option value="">Select industry</option>
               {INDUSTRIES.map((ind) => <option key={ind} value={ind}>{ind}</option>)}
             </select>

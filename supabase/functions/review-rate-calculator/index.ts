@@ -8,7 +8,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { computeAccountabilityScore } from "../_shared/ghost-job-logic.ts";
+import { computeAccountabilityScore, computeEffectiveGhostFlagCount } from "../_shared/ghost-job-logic.ts";
 import { appendAuditLog, createAuditEntry } from "../_shared/audit-logger.ts";
 import { captureException } from "../_shared/sentry.ts";
 import { securityHeaders } from "../_shared/security-headers.ts";
@@ -85,13 +85,26 @@ Deno.serve(async (_req: Request): Promise<Response> => {
   )];
 
   for (const hirerId of uniqueHirerIds) {
+    // Fetch flag events for decay calculation
+    const { data: flagEvents } = await serviceClient
+      .from("ghost_job_flag_events")
+      .select("flagged_at")
+      .eq("hirer_id", hirerId);
+
+    const now = new Date();
+    const effectiveFlagCount = computeEffectiveGhostFlagCount(
+      ((flagEvents ?? []) as Array<{ flagged_at: string }>).map(e => ({ flagged_at: new Date(e.flagged_at) })),
+      now
+    );
+
+    // Keep raw count for audit (read from hirers table)
     const { data: hirerData } = await serviceClient
       .from("hirers")
       .select("ghost_job_flag_count")
       .eq("id", hirerId)
       .single();
 
-    const ghostJobFlagCount = ((hirerData?.ghost_job_flag_count as number) ?? 0);
+    const rawGhostJobFlagCount = ((hirerData?.ghost_job_flag_count as number) ?? 0);
 
     // Count reposts without review (roles where reposted_from is set and the original had 0 decisions)
     const { data: hirerRoles } = await serviceClient
@@ -156,15 +169,28 @@ Deno.serve(async (_req: Request): Promise<Response> => {
     }
 
     const score = computeAccountabilityScore({
-      ghost_job_flag_count: ghostJobFlagCount,
+      ghost_job_flag_count: effectiveFlagCount,
       repost_without_review_count: repostWithoutReviewCount,
       review_rate: avgReviewRate,
       avg_response_days: avgResponseDays,
     });
 
+    // Apply consequence tiers
+    const updatePayload: Record<string, unknown> = { accountability_score: score };
+
+    if (score < 20) {
+      updatePayload.roles_suspended = true;
+    } else {
+      updatePayload.roles_suspended = false;
+    }
+
+    if (score === 0) {
+      updatePayload.account_review_required = true;
+    }
+
     const { error: scoreErr } = await serviceClient
       .from("hirers")
-      .update({ accountability_score: score })
+      .update(updatePayload)
       .eq("id", hirerId);
 
     if (!scoreErr) {
@@ -172,12 +198,34 @@ Deno.serve(async (_req: Request): Promise<Response> => {
 
       await appendAuditLog(serviceClient, createAuditEntry(
         "system", "accountability_score_updated", hirerId,
-        { hirer_id: hirerId, score, ghost_job_flag_count: ghostJobFlagCount, repost_without_review_count: repostWithoutReviewCount, review_rate: avgReviewRate, avg_response_days: avgResponseDays }
+        { hirer_id: hirerId, score, ghost_job_flag_count: rawGhostJobFlagCount, effective_flag_count: effectiveFlagCount, repost_without_review_count: repostWithoutReviewCount, review_rate: avgReviewRate, avg_response_days: avgResponseDays }
       ));
     }
 
-    // Trigger notification for hirers below score 60
-    if (score < 60) {
+    // Consequence tier notifications
+    if (score < 40 && score >= 20) {
+      // Warning notification (new tier)
+      try {
+        await fetch(NOTIFICATION_WORKER_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+          body: JSON.stringify({
+            event: "accountability_warning",
+            hirer_id: hirerId,
+            score,
+          }),
+        });
+        summary.low_score_notifications++;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`review-rate-calculator: warning notification failed for hirer ${hirerId}:`, msg);
+        captureException(err, { functionName: 'review-rate-calculator' });
+      }
+    } else if (score < 60) {
+      // Nudge notification (existing tier)
       try {
         await fetch(NOTIFICATION_WORKER_URL, {
           method: "POST",

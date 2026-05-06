@@ -9,21 +9,19 @@
  *   2.  Immediately set voice_score_jobs.status = 'processing' and started_at = now()
  *       — prevents double-pickup if the webhook fires twice
  *   3.  Fetch the job row to get audio_storage_path, candidate_id, role_id, attempt_count
- *   4.  Fetch the voice question for this role from role_voice_questions JOIN voice_questions
- *   5.  Download audio from Supabase Storage
- *   6.  Call Whisper API to transcribe (with 25-second timeout on the entire Whisper+Claude chain)
- *   7.  Call Claude API with the anti-bias prompt
- *   8.  Validate Claude response against VoiceScoreOutput JSON schema (retry up to 3 times on schema mismatch)
- *   9.  Store score + summary in assessments table
- *   10. Delete audio file from storage
- *   11. Set voice_score_jobs.status = 'completed', completed_at = now()
- *   12. Update assessments: voice_completed_at, voice_score, voice_summary, voice_red_flags
- *   13. Check if MCQ is also done — if so, set is_complete = true, is_valid = true
- *   14. If timeout exceeded (25s): set status = 'failed', increment attempt_count,
+ *   4.  Download audio from Supabase Storage
+ *   5.  Call Deepgram STT to transcribe (with retry up to 3 attempts)
+ *   6.  Store raw transcript as-is (no filler word cleaning)
+ *   7.  Calculate filler_word_ratio = filler_word_count / total_word_count
+ *   8.  Delete audio file from storage
+ *   9.  Set voice_score_jobs.status = 'completed', completed_at = now()
+ *   10. Update assessments: voice_completed_at, raw_transcript, filler_word_ratio
+ *   11. Check if MCQ is also done — if so, set is_complete = true, is_valid = true
+ *   12. If failure: set status = 'failed', increment attempt_count,
  *       re-queue (set back to 'queued') if attempt_count < 3;
  *       if attempt_count >= 3, set status = 'failed' permanently and notify candidate
  *
- * Requirements: 4.4, 4.5, 4.6, 4.7, 4.8, 4.9, 4.10, 16.4, 22.1, 22.2
+ * Requirements: 4.4, 4.7, 4.10, 5.1
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -44,9 +42,6 @@ if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
 if (!DEEPGRAM_API_KEY) {
   console.error("Missing required environment variable: DEEPGRAM_API_KEY");
 }
-if (!ANTHROPIC_API_KEY) {
-  console.error("Missing required environment variable: ANTHROPIC_API_KEY");
-}
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -56,16 +51,9 @@ if (!ANTHROPIC_API_KEY) {
 const VOICE_RECORDINGS_BUCKET = "voice-recordings";
 
 /**
- * Wall-clock timeout in milliseconds for the combined Whisper + Claude chain.
- * Requirement 4.9, 23.6
+ * Maximum number of retries for Deepgram transcription failures.
  */
-const PIPELINE_TIMEOUT_MS = 25_000;
-
-/**
- * Maximum number of retries for Claude schema validation failures.
- * Requirement 22.2
- */
-const CLAUDE_SCHEMA_RETRY_LIMIT = 3;
+const DEEPGRAM_RETRY_LIMIT = 3;
 
 /**
  * Maximum number of job-level retry attempts before permanently failing.
@@ -73,21 +61,13 @@ const CLAUDE_SCHEMA_RETRY_LIMIT = 3;
  */
 const JOB_MAX_ATTEMPTS = 3;
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
 /**
- * The expected JSON output from Claude. Requirement 22.1
+ * Common filler words to detect in transcripts.
  */
-interface VoiceScoreOutput {
-  relevance: number;      // 1-10
-  clarity: number;        // 1-10
-  specificity: number;    // 1-10
-  overall_score: number;  // 1-10
-  summary: string;        // 2-3 plain English sentences
-  red_flags: string[];
-}
+const FILLER_WORDS = [
+  'um', 'uh', 'er', 'ah', 'like', 'you know', 'basically',
+  'actually', 'literally', 'right', 'so', 'well', 'I mean',
+];
 
 // ---------------------------------------------------------------------------
 // Client factory
@@ -116,70 +96,56 @@ function jsonResponse(body: unknown, status: number): Response {
 }
 
 // ---------------------------------------------------------------------------
-// VoiceScoreOutput schema validation
-// Requirement 22.1, 22.2
+// Filler word ratio calculation
 // ---------------------------------------------------------------------------
 
 /**
- * Validate that a parsed object conforms to the VoiceScoreOutput schema.
- * Returns the typed object on success, or null on failure.
+ * Calculate the ratio of filler words to total words in a transcript.
+ * Returns a number between 0 and 1.
  */
-function validateVoiceScoreOutput(raw: unknown): VoiceScoreOutput | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return null;
-  }
+function calculateFillerWordRatio(transcript: string): number {
+  if (!transcript || transcript.trim().length === 0) return 0;
 
-  const obj = raw as Record<string, unknown>;
+  const words = transcript.toLowerCase().split(/\s+/).filter(w => w.length > 0);
+  const totalWords = words.length;
+  if (totalWords === 0) return 0;
 
-  // All four numeric scores must be numbers in the range [1, 10]
-  for (const field of ["relevance", "clarity", "specificity", "overall_score"] as const) {
-    const val = obj[field];
-    if (typeof val !== "number" || !Number.isFinite(val) || val < 1 || val > 10) {
-      return null;
+  let fillerCount = 0;
+  const text = transcript.toLowerCase();
+
+  for (const filler of FILLER_WORDS) {
+    // Count occurrences of multi-word fillers
+    if (filler.includes(' ')) {
+      const regex = new RegExp(`\\b${filler}\\b`, 'gi');
+      const matches = text.match(regex);
+      if (matches) fillerCount += matches.length;
+    } else {
+      // Single-word fillers
+      for (const word of words) {
+        // Strip punctuation for comparison
+        const clean = word.replace(/[^a-z]/g, '');
+        if (clean === filler) fillerCount++;
+      }
     }
   }
 
-  // summary must be a non-empty string
-  if (typeof obj.summary !== "string" || obj.summary.trim().length === 0) {
-    return null;
-  }
-
-  // red_flags must be an array of strings
-  if (!Array.isArray(obj.red_flags)) {
-    return null;
-  }
-  for (const flag of obj.red_flags) {
-    if (typeof flag !== "string") {
-      return null;
-    }
-  }
-
-  return {
-    relevance: obj.relevance as number,
-    clarity: obj.clarity as number,
-    specificity: obj.specificity as number,
-    overall_score: obj.overall_score as number,
-    summary: obj.summary as string,
-    red_flags: obj.red_flags as string[],
-  };
+  return Math.min(fillerCount / totalWords, 1.0);
 }
 
 // ---------------------------------------------------------------------------
-// Deepgram transcription (replaces Whisper)
-// Requirement 4.4
+// Deepgram transcription with retry
 // ---------------------------------------------------------------------------
 
 /**
  * Transcribe audio bytes using the Deepgram Nova-2 API.
- * Deepgram has a generous free tier ($200 credit on signup).
+ * Retries up to DEEPGRAM_RETRY_LIMIT times on failure.
  *
  * POST https://api.deepgram.com/v1/listen
  * model: nova-2, smart_format: true
  */
-async function transcribeAudio(
+async function transcribeAudioWithRetry(
   audioBytes: Uint8Array,
-  filename: string,
-  signal: AbortSignal
+  filename: string
 ): Promise<string> {
   // Derive content type from filename extension
   const ext = filename.split('.').pop()?.toLowerCase() ?? 'webm';
@@ -195,181 +161,61 @@ async function transcribeAudio(
 
   console.info(`Transcribing audio: filename=${filename}, ext=${ext}, contentType=${contentType}, bytes=${audioBytes.length}`);
 
-  const response = await fetch(
-    "https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&punctuate=true",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Token ${DEEPGRAM_API_KEY}`,
-        "Content-Type": contentType,
-      },
-      body: audioBytes,
-      signal,
-    }
-  );
+  let lastError: Error | null = null;
 
-  if (!response.ok) {
-    const errorText = await response.text().catch(() => "(no body)");
-    throw new Error(`Deepgram API error ${response.status}: ${errorText}`);
-  }
-
-  const data = await response.json() as {
-    results?: {
-      channels?: Array<{
-        alternatives?: Array<{ transcript?: string }>;
-      }>;
-    };
-  };
-
-  console.info(`Deepgram raw response: ${JSON.stringify(data).slice(0, 500)}`);
-
-  const transcript =
-    data?.results?.channels?.[0]?.alternatives?.[0]?.transcript ?? "";
-
-  console.info(`Deepgram transcript: "${transcript.slice(0, 200)}" (length: ${transcript.length})`);
-
-  if (!transcript.trim()) {
-    // Deepgram returned empty — use a placeholder so the pipeline can complete.
-    // This can happen with very quiet recordings or background-only audio.
-    console.warn(`Deepgram returned empty transcript for ${filename} — using placeholder for scoring.`);
-    return "[No speech detected in recording]";
-  }
-
-  return transcript.trim();
-}
-
-// ---------------------------------------------------------------------------
-// Claude scoring
-// Requirement 4.4, 4.5, 4.6, 16.4
-// ---------------------------------------------------------------------------
-
-/**
- * Build the anti-bias Claude prompt for a given question and transcript.
- * Requirement 4.6, 16.4
- */
-function buildClaudePrompt(question: string, transcript: string): string {
-  return `You are a hiring signal extractor. Transcript of a 60-second voice note answering: "${question}"
-
-Score on these criteria only:
-1. Relevance (1-10): Did they answer the question?
-2. Clarity (1-10): Coherent and structured?
-3. Specificity (1-10): Real example or vague fluff?
-4. Red flags: Contradiction, evasiveness, incoherence
-
-Return JSON only:
-{
-  "relevance": 0,
-  "clarity": 0,
-  "specificity": 0,
-  "overall_score": 0,
-  "summary": "2-3 plain English sentences",
-  "red_flags": []
-}
-
-Score content only. Do not infer gender, accent, nationality, or background.
-
-Transcript:
-${transcript}`;
-}
-
-/**
- * Call the Claude API and return the raw response text.
- * Uses model claude-3-5-haiku-20241022.
- *
- * POST https://api.anthropic.com/v1/messages
- */
-async function callClaude(
-  prompt: string,
-  signal: AbortSignal
-): Promise<string> {
-  const response = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": ANTHROPIC_API_KEY,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({
-      model: "claude-haiku-4-5",
-      temperature: 0, // Requirement 36.14: deterministic output for all Claude calls
-      top_k: 1,       // Requirement 36.14: deterministic output for all Claude calls
-      max_tokens: 1024,
-      messages: [
-        {
-          role: "user",
-          content: prompt,
-        },
-      ],
-    }),
-    signal,
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text().catch(() => "(no body)");
-    throw new Error(`Claude API error ${response.status}: ${errorText}`);
-  }
-
-  const data = await response.json() as {
-    content: Array<{ type: string; text: string }>;
-  };
-
-  if (!data.content || data.content.length === 0) {
-    throw new Error("Claude API returned empty content array.");
-  }
-
-  const textBlock = data.content.find((block) => block.type === "text");
-  if (!textBlock) {
-    throw new Error("Claude API returned no text block in content.");
-  }
-
-  return textBlock.text;
-}
-
-/**
- * Score a transcript using Claude, retrying up to CLAUDE_SCHEMA_RETRY_LIMIT
- * times if the response does not conform to the VoiceScoreOutput schema.
- * Requirement 22.2
- */
-async function scoreTranscriptWithClaude(
-  question: string,
-  transcript: string,
-  signal: AbortSignal
-): Promise<VoiceScoreOutput> {
-  const prompt = buildClaudePrompt(question, transcript);
-  let lastError: string = "";
-
-  for (let attempt = 1; attempt <= CLAUDE_SCHEMA_RETRY_LIMIT; attempt++) {
-    const rawText = await callClaude(prompt, signal);
-
-    // Extract JSON from the response — Claude may wrap it in markdown code fences
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      lastError = `Attempt ${attempt}: Claude response contained no JSON object.`;
-      console.warn(lastError, "Raw response:", rawText.slice(0, 200));
-      continue;
-    }
-
-    let parsed: unknown;
+  for (let attempt = 1; attempt <= DEEPGRAM_RETRY_LIMIT; attempt++) {
     try {
-      parsed = JSON.parse(jsonMatch[0]);
-    } catch (e) {
-      lastError = `Attempt ${attempt}: Failed to parse Claude JSON: ${e}`;
-      console.warn(lastError);
-      continue;
-    }
+      const response = await fetch(
+        "https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&punctuate=true",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Token ${DEEPGRAM_API_KEY}`,
+            "Content-Type": contentType,
+          },
+          body: audioBytes,
+        }
+      );
 
-    const validated = validateVoiceScoreOutput(parsed);
-    if (validated) {
-      return validated;
-    }
+      if (!response.ok) {
+        const errorText = await response.text().catch(() => "(no body)");
+        throw new Error(`Deepgram API error ${response.status}: ${errorText}`);
+      }
 
-    lastError = `Attempt ${attempt}: Claude response failed schema validation. Got: ${JSON.stringify(parsed).slice(0, 200)}`;
-    console.warn(lastError);
+      const data = await response.json() as {
+        results?: {
+          channels?: Array<{
+            alternatives?: Array<{ transcript?: string }>;
+          }>;
+        };
+      };
+
+      console.info(`Deepgram raw response (attempt ${attempt}): ${JSON.stringify(data).slice(0, 500)}`);
+
+      const transcript =
+        data?.results?.channels?.[0]?.alternatives?.[0]?.transcript ?? "";
+
+      console.info(`Deepgram transcript: "${transcript.slice(0, 200)}" (length: ${transcript.length})`);
+
+      if (!transcript.trim()) {
+        // Deepgram returned empty — use a placeholder.
+        console.warn(`Deepgram returned empty transcript for ${filename} — using placeholder.`);
+        return "[No speech detected in recording]";
+      }
+
+      return transcript.trim();
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+      console.warn(`Deepgram attempt ${attempt}/${DEEPGRAM_RETRY_LIMIT} failed: ${lastError.message}`);
+
+      if (attempt < DEEPGRAM_RETRY_LIMIT) {
+        // Wait before retrying (exponential backoff: 1s, 2s)
+        await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+      }
+    }
   }
 
-  throw new Error(
-    `Claude schema validation failed after ${CLAUDE_SCHEMA_RETRY_LIMIT} attempts. Last error: ${lastError}`
-  );
+  throw lastError ?? new Error(`Deepgram transcription failed after ${DEEPGRAM_RETRY_LIMIT} attempts.`);
 }
 
 // ---------------------------------------------------------------------------
@@ -502,52 +348,12 @@ async function handleJobFailure(
 }
 
 // ---------------------------------------------------------------------------
-// Core processing pipeline
-// ---------------------------------------------------------------------------
-
-/**
- * Run the full Deepgram + Claude pipeline with a 25-second wall-clock timeout.
- * Returns the VoiceScoreOutput on success, or throws on failure/timeout.
- *
- * Requirements: 4.4, 4.5, 4.9
- */
-async function runScoringPipeline(
-  audioBytes: Uint8Array,
-  audioFilename: string,
-  questionText: string
-): Promise<VoiceScoreOutput> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), PIPELINE_TIMEOUT_MS);
-
-  try {
-    // Step 1: Transcribe audio with Whisper
-    const transcript = await transcribeAudio(audioBytes, audioFilename, controller.signal);
-
-    if (!transcript || transcript.trim().length === 0) {
-      throw new Error("Whisper returned an empty transcript.");
-    }
-
-    console.info(`Transcription complete. Length: ${transcript.length} chars.`);
-
-    // Step 2: Score transcript with Claude (with schema retry)
-    const scoreOutput = await scoreTranscriptWithClaude(
-      questionText,
-      transcript,
-      controller.signal
-    );
-
-    return scoreOutput;
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Main processing function
 // ---------------------------------------------------------------------------
 
 /**
  * Process a single voice scoring job end-to-end.
+ * Pure STT + store: transcribe, calculate filler ratio, store, delete audio.
  */
 async function processJob(jobId: string): Promise<Response> {
   const serviceClient = getServiceClient();
@@ -556,7 +362,6 @@ async function processJob(jobId: string): Promise<Response> {
   // 2. Immediately claim the job by setting status = 'processing'.
   //    Use a conditional update to prevent double-pickup if the webhook fires
   //    twice — only update if the current status is 'queued'.
-  //    Requirement: prevents duplicate processing
   // -------------------------------------------------------------------------
   const { data: claimData, error: claimError } = await serviceClient
     .from("voice_score_jobs")
@@ -571,7 +376,6 @@ async function processJob(jobId: string): Promise<Response> {
 
   if (claimError || !claimData) {
     // Job was already claimed by another invocation, or does not exist.
-    // This is not an error — it's the expected double-pickup prevention.
     console.info(`Job ${jobId} could not be claimed (already processing or not found). Skipping.`);
     return jsonResponse({ message: "Job already claimed or not found." }, 200);
   }
@@ -591,32 +395,7 @@ async function processJob(jobId: string): Promise<Response> {
   console.info(`Processing job ${jobId} for candidate ${candidateId}, role ${roleId}.`);
 
   // -------------------------------------------------------------------------
-  // 3. Fetch the voice question for this role.
-  //    role_voice_questions JOIN voice_questions
-  //    Requirement 4.1
-  // -------------------------------------------------------------------------
-  const { data: voiceQuestionData, error: voiceQuestionError } = await serviceClient
-    .from("role_voice_questions")
-    .select("voice_questions!inner(question_text)")
-    .eq("role_id", roleId)
-    .limit(1)
-    .single();
-
-  if (voiceQuestionError || !voiceQuestionData) {
-    const errMsg = `Failed to fetch voice question for role ${roleId}: ${voiceQuestionError?.message ?? "not found"}`;
-    console.error(errMsg);
-    captureException(voiceQuestionError ?? new Error(errMsg), { functionName: 'voice-scorer' });
-    await handleJobFailure(serviceClient, jobId, candidateId, roleId, attemptCount, errMsg);
-    return jsonResponse({ error: errMsg }, 500);
-  }
-
-  const questionText = (voiceQuestionData as {
-    voice_questions: { question_text: string };
-  }).voice_questions.question_text;
-
-  // -------------------------------------------------------------------------
-  // 4. Download audio from Supabase Storage.
-  //    Requirement 4.3
+  // 3. Download audio from Supabase Storage.
   // -------------------------------------------------------------------------
   const { data: audioData, error: downloadError } = await serviceClient.storage
     .from(VOICE_RECORDINGS_BUCKET)
@@ -631,40 +410,41 @@ async function processJob(jobId: string): Promise<Response> {
   }
 
   const audioBytes = new Uint8Array(await audioData.arrayBuffer());
-  // Extract filename from storage path for Whisper (it uses the filename extension)
   const audioFilename = audioStoragePath.split("/").pop() ?? "audio.webm";
 
   // -------------------------------------------------------------------------
-  // 5. Run the Whisper + Claude pipeline with a 25-second timeout.
-  //    Requirements 4.4, 4.5, 4.9, 23.6
+  // 4. Transcribe audio with Deepgram (with retry up to 3 attempts).
   // -------------------------------------------------------------------------
-  let scoreOutput: VoiceScoreOutput;
+  let transcript: string;
 
   try {
-    scoreOutput = await runScoringPipeline(audioBytes, audioFilename, questionText);
+    transcript = await transcribeAudioWithRetry(audioBytes, audioFilename);
   } catch (err) {
-    const isTimeout = err instanceof Error && err.name === "AbortError";
-    const errMsg = isTimeout
-      ? `Pipeline timeout exceeded (${PIPELINE_TIMEOUT_MS}ms) for job ${jobId}.`
-      : `Pipeline error for job ${jobId}: ${err instanceof Error ? err.message : String(err)}`;
-
+    const errMsg = `Deepgram transcription failed for job ${jobId}: ${err instanceof Error ? err.message : String(err)}`;
     console.error(errMsg);
     captureException(err, { functionName: 'voice-scorer' });
     await handleJobFailure(serviceClient, jobId, candidateId, roleId, attemptCount, errMsg);
     return jsonResponse({ error: errMsg }, 500);
   }
 
+  console.info(`Transcription complete. Length: ${transcript.length} chars.`);
+
+  // -------------------------------------------------------------------------
+  // 5. Calculate filler word ratio.
+  // -------------------------------------------------------------------------
+  const fillerWordRatio = calculateFillerWordRatio(transcript);
+  console.info(`Filler word ratio: ${fillerWordRatio.toFixed(4)}`);
+
   // -------------------------------------------------------------------------
   // 6. Delete audio file from storage.
-  //    Requirement 4.7 — delete raw audio within 1 hour of transcription.
-  //    We delete immediately after scoring (well within the 1-hour window).
+  //    Requirement 4.7 — delete raw audio after transcription.
   // -------------------------------------------------------------------------
   const { error: deleteError } = await serviceClient.storage
     .from(VOICE_RECORDINGS_BUCKET)
     .remove([audioStoragePath]);
 
   if (deleteError) {
-    // Non-fatal: log the error but continue — the score is more important.
+    // Non-fatal: log the error but continue — the transcript is more important.
     console.error(`Failed to delete audio file "${audioStoragePath}":`, deleteError.message);
   } else {
     console.info(`Audio file "${audioStoragePath}" deleted from storage.`);
@@ -672,7 +452,6 @@ async function processJob(jobId: string): Promise<Response> {
 
   // -------------------------------------------------------------------------
   // 7. Mark job as completed.
-  //    Requirement 4.4
   // -------------------------------------------------------------------------
   const now = new Date().toISOString();
 
@@ -686,7 +465,7 @@ async function processJob(jobId: string): Promise<Response> {
 
   if (jobCompleteError) {
     console.error(`Failed to mark job ${jobId} as completed:`, jobCompleteError.message);
-    // Continue — the score is already computed; we still want to store it.
+    // Continue — the transcript is already computed; we still want to store it.
   }
 
   // -------------------------------------------------------------------------
@@ -705,23 +484,15 @@ async function processJob(jobId: string): Promise<Response> {
       `Failed to fetch assessment for candidate ${candidateId}, role ${roleId}:`,
       assessmentFetchError?.message ?? "not found"
     );
-    // Non-fatal: the score is computed; we'll store what we can.
   }
 
   // -------------------------------------------------------------------------
-  // 9. Update assessments with voice score results.
-  //    Requirements 4.5, 4.7, 4.8, 5.1
-  //
-  //    - voice_score: overall_score from Claude output
-  //    - voice_summary: summary from Claude output
-  //    - voice_red_flags: red_flags array from Claude output
+  // 9. Update assessments with transcript results.
+  //    - raw_transcript: the full transcript as-is
+  //    - filler_word_ratio: calculated ratio
   //    - voice_completed_at: now
   //    - is_complete: true if MCQ is also done and valid
   //    - is_valid: true if is_complete and MCQ not invalidated
-  //
-  //    The voice score and summary are exposed to the hirer but NOT to the
-  //    candidate (enforced by RLS — assessments SELECT policy excludes score
-  //    fields for candidates). Requirement 4.8
   // -------------------------------------------------------------------------
   const mcqAlsoDone = assessmentData?.mcq_completed_at != null;
   const mcqInvalidated = assessmentData?.mcq_invalidated === true;
@@ -729,9 +500,8 @@ async function processJob(jobId: string): Promise<Response> {
   const isValid = isComplete && !mcqInvalidated;
 
   const assessmentUpdate: Record<string, unknown> = {
-    voice_score: scoreOutput.overall_score,
-    voice_summary: scoreOutput.summary,
-    voice_red_flags: scoreOutput.red_flags,
+    raw_transcript: transcript,
+    filler_word_ratio: fillerWordRatio,
     voice_completed_at: now,
     voice_job_id: jobId,
     updated_at: now,
@@ -753,19 +523,19 @@ async function processJob(jobId: string): Promise<Response> {
       `Failed to update assessment for candidate ${candidateId}, role ${roleId}:`,
       assessmentUpdateError.message
     );
-    // Non-fatal: job is marked completed; log and return partial success.
     return jsonResponse(
       {
         job_id: jobId,
         status: "completed",
-        warning: "Score computed but assessment update failed.",
+        warning: "Transcript computed but assessment update failed.",
       },
       200
     );
   }
 
   console.info(
-    `Job ${jobId} completed. overall_score=${scoreOutput.overall_score}, ` +
+    `Job ${jobId} completed. transcript_length=${transcript.length}, ` +
+    `filler_word_ratio=${fillerWordRatio.toFixed(4)}, ` +
     `is_complete=${isComplete}, is_valid=${isValid}.`
   );
 
@@ -798,7 +568,8 @@ async function processJob(jobId: string): Promise<Response> {
     {
       job_id: jobId,
       status: "completed",
-      overall_score: scoreOutput.overall_score,
+      transcript_length: transcript.length,
+      filler_word_ratio: fillerWordRatio,
       is_complete: isComplete,
     },
     200

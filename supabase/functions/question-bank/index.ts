@@ -1,9 +1,8 @@
 /**
  * question-bank Edge Function
  *
- * Handles CRUD operations for MCQ questions (question_bank table) and
- * voice questions (voice_questions table). All operations require hirer
- * authentication via JWT.
+ * Handles CRUD operations for MCQ questions (question_bank table).
+ * All operations require hirer authentication via JWT.
  *
  * Routes (determined by HTTP method + URL path):
  *
@@ -11,11 +10,6 @@
  *   PUT    /question-bank/mcq/:id      — update MCQ question
  *   DELETE /question-bank/mcq/:id      — delete MCQ question
  *   GET    /question-bank/mcq          — list MCQ questions (?tag= optional)
- *
- *   POST   /question-bank/voice        — create voice question
- *   PUT    /question-bank/voice/:id    — update voice question
- *   DELETE /question-bank/voice/:id    — delete voice question
- *   GET    /question-bank/voice        — list voice questions (?tag= optional)
  *
  * Requirements: 11.1, 11.2, 11.3, 11.4, 11.5
  */
@@ -49,7 +43,7 @@ type CorrectAnswer = (typeof VALID_CORRECT_ANSWERS)[number];
 
 /**
  * Hirer-scoped client — uses the anon key + the caller's JWT.
- * RLS policies on question_bank and voice_questions enforce that the hirer
+ * RLS policies on question_bank enforce that the hirer
  * can only read/write their own rows.
  */
 function getHirerClient(authHeader: string) {
@@ -61,8 +55,8 @@ function getHirerClient(authHeader: string) {
 
 /**
  * Service-role client — bypasses RLS.
- * Used only for the active-role check (needs to join role_questions/
- * role_voice_questions → roles) and for looking up the hirer record.
+ * Used only for the active-role check (needs to join role_questions → roles)
+ * and for looking up the hirer record.
  */
 function getServiceClient() {
   return createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
@@ -384,226 +378,6 @@ async function handleListMcq(
 }
 
 // ---------------------------------------------------------------------------
-// Voice question handlers
-// ---------------------------------------------------------------------------
-
-interface VoiceBody {
-  question_text: string;
-  tag: string;
-}
-
-/**
- * Validate voice question body — question_text and tag required.
- */
-function validateVoiceBody(raw: unknown): { valid: true; body: VoiceBody } | { valid: false; error: string } {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { valid: false, error: "Request body must be a JSON object." };
-  }
-
-  const body = raw as Record<string, unknown>;
-
-  if (!isNonEmptyString(body.question_text)) {
-    return { valid: false, error: "question_text must be a non-empty string." };
-  }
-
-  if (!isNonEmptyString(body.tag)) {
-    return { valid: false, error: "tag must be a non-empty string." };
-  }
-
-  return { valid: true, body: body as unknown as VoiceBody };
-}
-
-/**
- * POST /question-bank/voice — create voice question
- */
-async function handleCreateVoice(
-  req: Request,
-  hirerId: string,
-  hirerClient: ReturnType<typeof getHirerClient>
-): Promise<Response> {
-  let rawBody: unknown;
-  try {
-    rawBody = await req.json();
-  } catch {
-    return jsonResponse({ error: "Invalid JSON body." }, 400);
-  }
-
-  const validation = validateVoiceBody(rawBody);
-  if (!validation.valid) {
-    return jsonResponse({ error: validation.error }, 400);
-  }
-
-  const body = validation.body;
-
-  const { data, error } = await hirerClient
-    .from("voice_questions")
-    .insert({
-      hirer_id: hirerId,
-      question_text: body.question_text.trim(),
-      tag: body.tag.trim(),
-    })
-    .select("id")
-    .single();
-
-  if (error || !data) {
-    console.error("voice_questions insert error:", error?.message);
-    captureException(error, { functionName: 'question-bank' });
-    return jsonResponse({ error: "Failed to save voice question." }, 500);
-  }
-
-  return jsonResponse({ question_id: data.id, message: "Voice question saved." }, 201);
-}
-
-/**
- * PUT /question-bank/voice/:id — update voice question
- */
-async function handleUpdateVoice(
-  req: Request,
-  questionId: string,
-  hirerId: string,
-  hirerClient: ReturnType<typeof getHirerClient>
-): Promise<Response> {
-  let rawBody: unknown;
-  try {
-    rawBody = await req.json();
-  } catch {
-    return jsonResponse({ error: "Invalid JSON body." }, 400);
-  }
-
-  const validation = validateVoiceBody(rawBody);
-  if (!validation.valid) {
-    return jsonResponse({ error: validation.error }, 400);
-  }
-
-  const body = validation.body;
-
-  // Verify ownership
-  const serviceClient = getServiceClient();
-  const { data: existing, error: lookupError } = await serviceClient
-    .from("voice_questions")
-    .select("id")
-    .eq("id", questionId)
-    .eq("hirer_id", hirerId)
-    .single();
-
-  if (lookupError || !existing) {
-    return jsonResponse({ error: "Voice question not found." }, 404);
-  }
-
-  const { error: updateError } = await hirerClient
-    .from("voice_questions")
-    .update({
-      question_text: body.question_text.trim(),
-      tag: body.tag.trim(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", questionId);
-
-  if (updateError) {
-    console.error("voice_questions update error:", updateError.message);
-    captureException(updateError, { functionName: 'question-bank' });
-    return jsonResponse({ error: "Failed to update voice question." }, 500);
-  }
-
-  return jsonResponse({ message: "Voice question updated." }, 200);
-}
-
-/**
- * DELETE /question-bank/voice/:id — delete voice question
- * Blocks deletion if attached to an active role.
- */
-async function handleDeleteVoice(
-  questionId: string,
-  hirerId: string,
-  hirerClient: ReturnType<typeof getHirerClient>
-): Promise<Response> {
-  const serviceClient = getServiceClient();
-
-  // Verify ownership
-  const { data: existing, error: lookupError } = await serviceClient
-    .from("voice_questions")
-    .select("id")
-    .eq("id", questionId)
-    .eq("hirer_id", hirerId)
-    .single();
-
-  if (lookupError || !existing) {
-    return jsonResponse({ error: "Voice question not found." }, 404);
-  }
-
-  // Check if attached to any active role
-  const { data: activeRoleLinks, error: activeRoleError } = await serviceClient
-    .from("role_voice_questions")
-    .select("role_id, roles!inner(id, is_active)")
-    .eq("voice_question_id", questionId)
-    .eq("roles.is_active", true);
-
-  if (activeRoleError) {
-    console.error("active role check error (voice):", activeRoleError.message);
-    captureException(activeRoleError, { functionName: 'question-bank' });
-    return jsonResponse({ error: "Failed to check active roles." }, 500);
-  }
-
-  if (activeRoleLinks && activeRoleLinks.length > 0) {
-    const activeRoleIds = activeRoleLinks.map(
-      (row: { role_id: string }) => row.role_id
-    );
-    return jsonResponse(
-      {
-        error:
-          "This question is attached to an active role. Remove it from the role before deleting.",
-        active_role_ids: activeRoleIds,
-      },
-      409
-    );
-  }
-
-  // Safe to delete
-  const { error: deleteError } = await hirerClient
-    .from("voice_questions")
-    .delete()
-    .eq("id", questionId);
-
-  if (deleteError) {
-    console.error("voice_questions delete error:", deleteError.message);
-    captureException(deleteError, { functionName: 'question-bank' });
-    return jsonResponse({ error: "Failed to delete voice question." }, 500);
-  }
-
-  return jsonResponse({ message: "Voice question deleted." }, 200);
-}
-
-/**
- * GET /question-bank/voice — list voice questions for this hirer
- * Optional ?tag= filter.
- */
-async function handleListVoice(
-  url: URL,
-  hirerClient: ReturnType<typeof getHirerClient>
-): Promise<Response> {
-  const tag = url.searchParams.get("tag");
-
-  let query = hirerClient
-    .from("voice_questions")
-    .select("id, question_text, tag, created_at, updated_at")
-    .order("created_at", { ascending: false });
-
-  if (tag && tag.trim().length > 0) {
-    query = query.eq("tag", tag.trim());
-  }
-
-  const { data, error } = await query;
-
-  if (error) {
-    console.error("voice_questions list error:", error.message);
-    captureException(error, { functionName: 'question-bank' });
-    return jsonResponse({ error: "Failed to fetch voice questions." }, 500);
-  }
-
-  return jsonResponse(data ?? [], 200);
-}
-
-// ---------------------------------------------------------------------------
 // Route parser
 // ---------------------------------------------------------------------------
 
@@ -613,25 +387,21 @@ async function handleListVoice(
  * Expected path patterns (Supabase Edge Functions strip the function name prefix):
  *   /mcq          → { type: "mcq", id: null }
  *   /mcq/:id      → { type: "mcq", id: "<uuid>" }
- *   /voice        → { type: "voice", id: null }
- *   /voice/:id    → { type: "voice", id: "<uuid>" }
  *
  * The full URL path will be something like:
  *   /question-bank/mcq
  *   /question-bank/mcq/some-uuid
- *   /question-bank/voice
- *   /question-bank/voice/some-uuid
  */
-function parsePath(pathname: string): { type: "mcq" | "voice"; id: string | null } | null {
+function parsePath(pathname: string): { type: "mcq"; id: string | null } | null {
   // Normalise: strip leading slash and split
   const parts = pathname.replace(/^\/+/, "").split("/");
 
   // Find the segment after "question-bank" (or treat the path as relative)
   // Supabase may invoke the function with the full path or just the suffix.
-  // We look for "mcq" or "voice" anywhere in the path segments.
+  // We look for "mcq" anywhere in the path segments.
   let typeIndex = -1;
   for (let i = 0; i < parts.length; i++) {
-    if (parts[i] === "mcq" || parts[i] === "voice") {
+    if (parts[i] === "mcq") {
       typeIndex = i;
       break;
     }
@@ -641,10 +411,9 @@ function parsePath(pathname: string): { type: "mcq" | "voice"; id: string | null
     return null;
   }
 
-  const type = parts[typeIndex] as "mcq" | "voice";
   const id = parts[typeIndex + 1] ?? null;
 
-  return { type, id: id && id.length > 0 ? id : null };
+  return { type: "mcq", id: id && id.length > 0 ? id : null };
 }
 
 // ---------------------------------------------------------------------------
@@ -696,33 +465,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
           return jsonResponse({ error: "Question ID is required for DELETE." }, 400);
         }
         return handleDeleteMcq(route.id, hirerId, hirerClient);
-      }
-
-      default:
-        return jsonResponse({ error: "Method not allowed." }, 405);
-    }
-  }
-
-  if (route.type === "voice") {
-    switch (req.method) {
-      case "GET":
-        return handleListVoice(url, hirerClient);
-
-      case "POST":
-        return handleCreateVoice(req, hirerId, hirerClient);
-
-      case "PUT": {
-        if (!route.id) {
-          return jsonResponse({ error: "Question ID is required for PUT." }, 400);
-        }
-        return handleUpdateVoice(req, route.id, hirerId, hirerClient);
-      }
-
-      case "DELETE": {
-        if (!route.id) {
-          return jsonResponse({ error: "Question ID is required for DELETE." }, 400);
-        }
-        return handleDeleteVoice(route.id, hirerId, hirerClient);
       }
 
       default:

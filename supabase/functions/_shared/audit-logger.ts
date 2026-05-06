@@ -87,6 +87,7 @@ export async function appendAuditLog(
  * Create an AuditLogEntry with the current timestamp.
  *
  * Saves callers from constructing the timestamp manually.
+ * Generates a decision_id in format `ctc_ev_{uuid}` for every audit entry.
  *
  * @param actorId        UUID of the user performing the action.
  * @param actionType     Action identifier, e.g. "candidate_swipe_yes".
@@ -100,11 +101,15 @@ export function createAuditEntry(
   targetEntityId: string,
   metadata: Record<string, unknown>
 ): AuditLogEntry {
+  const decisionId = `ctc_ev_${crypto.randomUUID()}`;
   return {
     timestamp: new Date().toISOString(),
     actor_id: actorId,
     action_type: actionType,
     target_entity_id: targetEntityId,
-    metadata,
+    metadata: {
+      ...metadata,
+      decision_id: decisionId,
+    },
   };
 }

@@ -38,7 +38,7 @@ export interface RolePostBody {
   salary_max: number;
   team_size: string;
   mcq_question_ids: string[];
-  voice_question_id?: string;
+  voice_question?: string;
   private_job_context?: string;
   reposted_from?: string;
   repost_count?: number;
@@ -51,6 +51,8 @@ export interface RolePostBody {
   weight_seniority_signals?: number;
   weight_trajectory?: number;
   matching_formula_confirmed?: boolean;
+  similarity_threshold?: number;
+  scoring_rubric?: Record<string, string>;
 }
 
 export interface ValidationResult {
@@ -316,16 +318,13 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
   }
 
   // -------------------------------------------------------------------------
-  // voice_question_id — optional; if provided, must be a valid UUID
+  // voice_question — required; must be non-empty string, max 150 chars
   // -------------------------------------------------------------------------
-  if (body.voice_question_id !== undefined && body.voice_question_id !== null) {
-    if (!isValidUuid(body.voice_question_id)) {
-      return {
-        valid: false,
-        status: 400,
-        error: "voice_question_id must be a valid UUID.",
-      };
-    }
+  if (!isNonEmptyString(body.voice_question)) {
+    return { valid: false, status: 400, error: "voice_question is required." };
+  }
+  if ((body.voice_question as string).trim().length > 150) {
+    return { valid: false, status: 400, error: "voice_question must not exceed 150 characters." };
   }
 
   // -------------------------------------------------------------------------
@@ -427,6 +426,32 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
   if (body.gate_override !== undefined && body.gate_override !== null) {
     if (typeof body.gate_override !== "boolean") {
       return { valid: false, status: 400, error: "gate_override must be a boolean." };
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // similarity_threshold — optional; if provided, must be a number between 0.0 and 1.0
+  // -------------------------------------------------------------------------
+  if (body.similarity_threshold !== undefined && body.similarity_threshold !== null) {
+    if (typeof body.similarity_threshold !== "number" || !Number.isFinite(body.similarity_threshold)) {
+      return { valid: false, status: 400, error: "similarity_threshold must be a number." };
+    }
+    if (body.similarity_threshold < 0.0 || body.similarity_threshold > 1.0) {
+      return { valid: false, status: 400, error: "similarity_threshold must be between 0.0 and 1.0." };
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // scoring_rubric — optional; if provided, must be an object with string values
+  // -------------------------------------------------------------------------
+  if (body.scoring_rubric !== undefined && body.scoring_rubric !== null) {
+    if (typeof body.scoring_rubric !== "object" || Array.isArray(body.scoring_rubric)) {
+      return { valid: false, status: 400, error: "scoring_rubric must be an object." };
+    }
+    for (const [key, val] of Object.entries(body.scoring_rubric as Record<string, unknown>)) {
+      if (typeof val !== "string") {
+        return { valid: false, status: 400, error: `scoring_rubric.${key} must be a string.` };
+      }
     }
   }
 

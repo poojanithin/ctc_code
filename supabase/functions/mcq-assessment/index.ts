@@ -476,7 +476,7 @@ async function handlePostSubmission(
   // -------------------------------------------------------------------------
   const { data: questionRows, error: questionsError } = await serviceClient
     .from("role_questions")
-    .select("question_bank!inner(id, correct_answer)")
+    .select("question_bank!inner(id, correct_answer, question_text, option_a, option_b, option_c, option_d)")
     .eq("role_id", body.role_id)
     .limit(MAX_QUESTIONS);
 
@@ -498,7 +498,7 @@ async function handlePostSubmission(
   let correctCount = 0;
 
   for (const row of questionRows as Array<{
-    question_bank: { id: string; correct_answer: string };
+    question_bank: { id: string; correct_answer: string; question_text: string; option_a: string; option_b: string; option_c: string; option_d: string };
   }>) {
     const questionId = row.question_bank.id;
     const correctAnswer = row.question_bank.correct_answer;
@@ -510,6 +510,30 @@ async function handlePostSubmission(
   }
 
   const mcqScore = (correctCount / totalQuestions) * 100;
+
+  // Build MCQ breakdown for per-question audit trail
+  const pointsPerQuestion = Math.round(100 / totalQuestions);
+  const mcqBreakdown = (questionRows as Array<{
+    question_bank: { id: string; correct_answer: string; question_text: string; option_a: string; option_b: string; option_c: string; option_d: string };
+  }>).map(row => {
+    const questionId = row.question_bank.id;
+    const correctAnswer = row.question_bank.correct_answer;
+    const candidateAnswer = body.answers[questionId] ?? null;
+    const isCorrect = candidateAnswer === correctAnswer;
+    return {
+      question_id: questionId,
+      question_text: row.question_bank.question_text,
+      option_a: row.question_bank.option_a,
+      option_b: row.question_bank.option_b,
+      option_c: row.question_bank.option_c,
+      option_d: row.question_bank.option_d,
+      correct_answer: correctAnswer,
+      candidate_answer: candidateAnswer,
+      is_correct: isCorrect,
+      points_awarded: isCorrect ? pointsPerQuestion : 0,
+      points_possible: pointsPerQuestion,
+    };
+  });
 
   // -------------------------------------------------------------------------
   // 5. Determine speed_flagged.
@@ -582,6 +606,7 @@ async function handlePostSubmission(
   const updatePayload: Record<string, unknown> = {
     mcq_score: mcqScore,
     mcq_answers: body.answers,
+    mcq_breakdown: mcqBreakdown,
     mcq_completed_at: now,
     speed_flagged: speedFlagged,
     screenshot_attempts: screenshotAttempts,

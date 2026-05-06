@@ -33,7 +33,7 @@ import {
   type EligibilityResult,
 } from "./eligibility.ts";
 import { computeRankScore, computeSelectivityScore, type RankingInputs, type RankingResult } from "./ranking.ts";
-import { scoreCvRelevanceWithCriteria, DEFAULT_WEIGHTS, type CvRelevanceResult, type WeightConfig } from "./cv-relevance-scorer.ts";
+import { scoreCandidate, computeMatchPct, DEFAULT_WEIGHTS, type WeightConfig, type DimensionScores, type DimensionWeights, type CandidateData, type RoleData, type ScoringRubric } from "./cv-relevance-scorer.ts";
 import { captureException } from "../_shared/sentry.ts";
 import { securityHeaders } from "../_shared/security-headers.ts";
 
@@ -141,7 +141,7 @@ async function fetchRole(
 ): Promise<RoleEligibilityData | null> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory")
+    .select("id, category, required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, similarity_threshold, scoring_rubric")
     .eq("id", roleId)
     .eq("is_active", true)
     .single();
@@ -156,7 +156,7 @@ async function fetchActiveRoles(
 ): Promise<RoleEligibilityData[]> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory")
+    .select("id, category, required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, similarity_threshold, scoring_rubric")
     .eq("is_active", true);
 
   if (error || !data) return [];
@@ -171,7 +171,7 @@ async function fetchCandidate(
   const { data, error } = await serviceClient
     .from("candidates")
     .select(
-      "id, role_category, skills, work_preference, city, country, region, location_flexibility, requires_visa_sponsorship, years_experience, profile_complete, last_active_at, selectivity_score, cv_cooldown_until, extracted_projects, extracted_scale, extracted_experience_timeline"
+      "id, role_category, skills, work_preference, city, country, region, location_flexibility, requires_visa_sponsorship, years_experience, profile_complete, last_active_at, selectivity_score, cv_cooldown_until, extracted_projects, extracted_scale, extracted_experience_timeline, embedding, leadership_signals"
     )
     .eq("id", candidateId)
     .eq("is_active", true)
@@ -197,7 +197,7 @@ async function fetchActiveCandidates(
   const { data, error } = await serviceClient
     .from("candidates")
     .select(
-      "id, role_category, skills, work_preference, city, country, region, location_flexibility, requires_visa_sponsorship, years_experience, profile_complete, last_active_at, selectivity_score"
+      "id, role_category, skills, work_preference, city, country, region, location_flexibility, requires_visa_sponsorship, years_experience, profile_complete, last_active_at, selectivity_score, embedding"
     )
     .eq("is_active", true)
     // Exclude candidates in CV cooldown (Req 23.6)
@@ -417,108 +417,6 @@ async function reRankQueue(
 }
 
 // ---------------------------------------------------------------------------
-// CV relevance scoring via Claude — Requirement 27.6, 27.7
-// ---------------------------------------------------------------------------
-
-const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
-
-/**
- * Call Claude to score how well a candidate's CV extracted data aligns
- * with the role's private job context.
- *
- * Returns a score 0.0-1.0. Returns 0.5 (neutral) on any failure.
- * Never logs the content of private_job_context — only that it was used.
- * Requirement 27.6, 27.10
- */
-async function scoreCvRelevance(
-  candidate: CandidateEligibilityData & {
-    extracted_projects?: unknown;
-    extracted_scale?: string | null;
-    extracted_experience_timeline?: unknown;
-  },
-  role: RoleEligibilityData & {
-    private_job_context?: string | null;
-    week_one?: string;
-  }
-): Promise<number> {
-  // Default to neutral if no private context or no CV data
-  const hasPrivateContext = role.private_job_context && role.private_job_context.trim().length > 0;
-  const hasCvData = candidate.extracted_projects || candidate.extracted_scale || candidate.extracted_experience_timeline;
-
-  if (!hasPrivateContext || !hasCvData) {
-    return 0.5;
-  }
-
-  if (!ANTHROPIC_API_KEY) {
-    console.warn("ANTHROPIC_API_KEY not set — cv_relevance_score defaulting to 0.5");
-    return 0.5;
-  }
-
-  const prompt = `You are a hiring signal evaluator. Compare this candidate's experience against this role's requirements.
-
-Role requirements: ${role.private_job_context}
-Required skills: ${(role.required_skills ?? []).join(", ")}
-Week one: ${role.week_one ?? ""}
-
-Candidate experience:
-Projects: ${JSON.stringify(candidate.extracted_projects ?? [])}
-Largest scale: ${candidate.extracted_scale ?? "not provided"}
-Experience timeline: ${JSON.stringify(candidate.extracted_experience_timeline ?? [])}
-
-Return a single JSON object:
-{
-  "cv_relevance_score": 0.0,
-  "reasoning": "one sentence explanation"
-}
-
-Score from 0.0 to 1.0.
-0.0 = no relevant experience at all
-0.5 = some relevant experience
-1.0 = highly relevant experience
-
-Score objectively on experience relevance only. Do not infer or factor in gender, nationality, age, accent, name, or any demographic signal.`;
-
-  try {
-    const response = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": ANTHROPIC_API_KEY,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model: "claude-haiku-4-5",
-        temperature: 0, // Requirement 36.14: deterministic output for all Claude calls
-        top_k: 1,       // Requirement 36.14: deterministic output for all Claude calls
-        max_tokens: 256,
-        messages: [{ role: "user", content: prompt }],
-      }),
-    });
-
-    if (!response.ok) {
-      console.warn(`cv_relevance Claude API error ${response.status} — defaulting to 0.5`);
-      return 0.5;
-    }
-
-    const data = await response.json() as { content: Array<{ type: string; text: string }> };
-    const textBlock = data.content?.find((b) => b.type === "text");
-    if (!textBlock) return 0.5;
-
-    const jsonMatch = textBlock.text.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) return 0.5;
-
-    const parsed = JSON.parse(jsonMatch[0]) as { cv_relevance_score?: number };
-    const score = parsed.cv_relevance_score;
-
-    if (typeof score !== "number" || !Number.isFinite(score)) return 0.5;
-    return Math.min(Math.max(score, 0.0), 1.0);
-  } catch (err) {
-    console.warn("cv_relevance scoring failed (non-fatal):", err instanceof Error ? err.message : String(err));
-    return 0.5;
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Core: process a single candidate-role pair
 // ---------------------------------------------------------------------------
 
@@ -536,6 +434,64 @@ async function processPair(
   // Fetch assessment for this pair
   const assessment = await fetchAssessment(serviceClient, candidate.id, role.id);
 
+  // ---------------------------------------------------------------------------
+  // Vector similarity pre-filter
+  // If both embeddings exist, compute cosine similarity and reject if below threshold
+  // ---------------------------------------------------------------------------
+  const roleWithEmbedding = role as RoleEligibilityData & { jd_embedding?: unknown; similarity_threshold?: number };
+  const candidateWithEmbedding = candidate as CandidateEligibilityData & { embedding?: unknown };
+
+  if (roleWithEmbedding.jd_embedding && candidateWithEmbedding.embedding) {
+    // Use pgvector's cosine distance operator via RPC or raw query
+    const { data: simResult, error: simError } = await serviceClient
+      .rpc("compute_cosine_similarity", {
+        candidate_id_input: candidate.id,
+        role_id_input: role.id,
+      });
+
+    if (!simError && simResult !== null && simResult !== undefined) {
+      const similarityScore = typeof simResult === "number" ? simResult : (simResult as Array<{ similarity: number }>)?.[0]?.similarity;
+      const threshold = roleWithEmbedding.similarity_threshold ?? 0.60;
+
+      if (typeof similarityScore === "number") {
+        // Store similarity_score on the application record
+        await serviceClient
+          .from("applications")
+          .update({ similarity_score: similarityScore })
+          .eq("candidate_id", candidate.id)
+          .eq("role_id", role.id);
+
+        if (similarityScore < threshold) {
+          // Generate decision_id and store on application
+          const decisionId = `ctc_ev_${crypto.randomUUID()}`;
+          await serviceClient
+            .from("applications")
+            .update({ decision_id: decisionId })
+            .eq("candidate_id", candidate.id)
+            .eq("role_id", role.id);
+
+          // Log rejection via vector pre-filter
+          await appendAuditLog(
+            serviceClient,
+            MATCHING_ENGINE_ACTOR_ID,
+            "vector_prefilter_rejection",
+            role.id,
+            {
+              candidate_id: candidate.id,
+              role_id: role.id,
+              similarity_score: similarityScore,
+              threshold,
+              decision_id: decisionId,
+            }
+          );
+
+          return { eligible: false };
+        }
+      }
+    }
+    // If similarity computation fails, fall through to rules (non-fatal)
+  }
+
   // Run eligibility check
   const eligibility = checkEligibility(candidate, role, assessment);
 
@@ -543,28 +499,36 @@ async function processPair(
   const { yesCount, totalSeen } = await fetchSelectivityData(serviceClient, candidate.id);
   const selectivityScore = computeSelectivityScore(yesCount, totalSeen);
 
-  // Compute CV relevance score via Claude with five-criterion rubric (Requirement 36.6)
-  // Uses private_job_context from role — never logged, never exposed to candidates
-  const roleWeights: WeightConfig = {
-    weight_domain_relevance: (role as unknown as Record<string, number>).weight_domain_relevance ?? DEFAULT_WEIGHTS.weight_domain_relevance,
-    weight_scale_match: (role as unknown as Record<string, number>).weight_scale_match ?? DEFAULT_WEIGHTS.weight_scale_match,
-    weight_skills_depth: (role as unknown as Record<string, number>).weight_skills_depth ?? DEFAULT_WEIGHTS.weight_skills_depth,
-    weight_seniority_signals: (role as unknown as Record<string, number>).weight_seniority_signals ?? DEFAULT_WEIGHTS.weight_seniority_signals,
-    weight_trajectory: (role as unknown as Record<string, number>).weight_trajectory ?? DEFAULT_WEIGHTS.weight_trajectory,
+  // Compute CV relevance score via deterministic rules engine (Requirement 36.6)
+  // Uses scoring_rubric from role and structured candidate data
+  const roleWeights: DimensionWeights = {
+    domain_relevance: (role as unknown as Record<string, number>).weight_domain_relevance ?? DEFAULT_WEIGHTS.weight_domain_relevance,
+    skills_depth: (role as unknown as Record<string, number>).weight_skills_depth ?? DEFAULT_WEIGHTS.weight_skills_depth,
+    seniority_signals: (role as unknown as Record<string, number>).weight_seniority_signals ?? DEFAULT_WEIGHTS.weight_seniority_signals,
+    scale_match: (role as unknown as Record<string, number>).weight_scale_match ?? DEFAULT_WEIGHTS.weight_scale_match,
+    trajectory: (role as unknown as Record<string, number>).weight_trajectory ?? DEFAULT_WEIGHTS.weight_trajectory,
   };
 
-  const cvRelevanceResult: CvRelevanceResult = await scoreCvRelevanceWithCriteria({
-    privateJobContext: (role as RoleEligibilityData & { private_job_context?: string | null }).private_job_context,
-    requiredSkills: role.required_skills ?? [],
-    weekOne: (role as RoleEligibilityData & { week_one?: string }).week_one ?? "",
-    extractedProjects: (candidate as CandidateEligibilityData & { extracted_projects?: unknown }).extracted_projects,
-    extractedScale: (candidate as CandidateEligibilityData & { extracted_scale?: string | null }).extracted_scale ?? null,
-    extractedExperienceTimeline: (candidate as CandidateEligibilityData & { extracted_experience_timeline?: unknown }).extracted_experience_timeline,
-    weights: roleWeights,
-    anthropicApiKey: ANTHROPIC_API_KEY,
-  });
+  const candidateData: CandidateData = {
+    skills: candidate.skills ?? [],
+    years_experience: candidate.years_experience ?? '',
+    extracted_scale: (candidate as CandidateEligibilityData & { extracted_scale?: string | null }).extracted_scale ?? null,
+    extracted_experience_timeline: ((candidate as CandidateEligibilityData & { extracted_experience_timeline?: unknown }).extracted_experience_timeline as Array<{ domain: string; years: number }>) ?? [],
+    leadership_signals: (candidate as CandidateEligibilityData & { leadership_signals?: CandidateData['leadership_signals'] }).leadership_signals ?? {
+      team_size_managed: 0, hired_team: false, cross_functional: false,
+      budget_ownership: false, mentoring: false, stakeholder_management: false,
+    },
+  };
 
-  const cvRelevanceScore = cvRelevanceResult.cv_relevance_score;
+  const roleData: RoleData = {
+    required_skills: role.required_skills ?? [],
+    scoring_rubric: ((role as unknown as Record<string, unknown>).scoring_rubric as ScoringRubric) ?? { seniority: 'mid', leadership: 'individual', trajectory: 'ic_lead', scale: 'growth' },
+  };
+
+  const dimensionScores = scoreCandidate(candidateData, roleData);
+  const matchPct = computeMatchPct(dimensionScores, roleWeights);
+  // Normalize to 0-1 for the ranking formula
+  const cvRelevanceScore = matchPct / 100;
 
   // Compute experience match score (1.0 = exact, 0.5 = within 1 band, 0.0 = outside)
   const { experienceBandIndex } = await import("./eligibility.ts");
@@ -610,23 +574,29 @@ async function processPair(
     // Upsert into review_queue (selectivity_score stored via ranking.components)
     await upsertReviewQueueEntry(serviceClient, eligibility, ranking, rankingInputs, candidate.last_active_at);
 
-    // Store raw criterion scores on review_queue row — Requirement 36.6
-    if (cvRelevanceResult.criterion_scores) {
-      const { error: criterionUpdateError } = await serviceClient
-        .from("review_queue")
-        .update({
-          score_domain_relevance: cvRelevanceResult.criterion_scores.domain_relevance,
-          score_scale_match: cvRelevanceResult.criterion_scores.scale_match,
-          score_skills_depth: cvRelevanceResult.criterion_scores.skills_depth,
-          score_seniority_signals: cvRelevanceResult.criterion_scores.seniority_signals,
-          score_trajectory: cvRelevanceResult.criterion_scores.trajectory,
-        })
-        .eq("role_id", eligibility.role_id)
-        .eq("candidate_id", eligibility.candidate_id);
+    // Generate decision_id and store on application record
+    const decisionId = `ctc_ev_${crypto.randomUUID()}`;
+    await serviceClient
+      .from("applications")
+      .update({ decision_id: decisionId })
+      .eq("candidate_id", candidate.id)
+      .eq("role_id", role.id);
 
-      if (criterionUpdateError) {
-        console.error("review_queue criterion scores update failed:", criterionUpdateError.message);
-      }
+    // Store dimension scores on review_queue row — Requirement 36.6
+    const { error: criterionUpdateError } = await serviceClient
+      .from("review_queue")
+      .update({
+        score_domain_relevance: dimensionScores.domain_relevance,
+        score_scale_match: dimensionScores.scale_match,
+        score_skills_depth: dimensionScores.skills_depth,
+        score_seniority_signals: dimensionScores.seniority_signals,
+        score_trajectory: dimensionScores.trajectory,
+      })
+      .eq("role_id", eligibility.role_id)
+      .eq("candidate_id", eligibility.candidate_id);
+
+    if (criterionUpdateError) {
+      console.error("review_queue criterion scores update failed:", criterionUpdateError.message);
     }
   }
 
@@ -657,18 +627,11 @@ async function processPair(
       },
       // CV relevance breakdown — Requirement 36.9
       cv_relevance_breakdown: {
-        criterion_scores: cvRelevanceResult.criterion_scores,
+        dimension_scores: dimensionScores,
         weights_used: roleWeights,
-        cv_relevance_score: cvRelevanceResult.cv_relevance_score,
-        used_fallback: cvRelevanceResult.used_fallback,
-        fallback_reason: cvRelevanceResult.fallback_reason ?? null,
-        used_custom_weights: (
-          roleWeights.weight_domain_relevance !== DEFAULT_WEIGHTS.weight_domain_relevance ||
-          roleWeights.weight_scale_match !== DEFAULT_WEIGHTS.weight_scale_match ||
-          roleWeights.weight_skills_depth !== DEFAULT_WEIGHTS.weight_skills_depth ||
-          roleWeights.weight_seniority_signals !== DEFAULT_WEIGHTS.weight_seniority_signals ||
-          roleWeights.weight_trajectory !== DEFAULT_WEIGHTS.weight_trajectory
-        ),
+        match_pct: matchPct,
+        claude_used: false,
+        scoring_rubric: roleData.scoring_rubric,
       },
       ranking_result: ranking
         ? {

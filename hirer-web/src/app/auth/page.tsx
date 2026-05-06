@@ -209,19 +209,19 @@ export default function AuthPage() {
   );
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-gray-50 p-6">
-      <div className="bg-white rounded-2xl p-10 w-full max-w-md shadow-lg">
-        <h1 className="text-2xl font-bold text-gray-900 text-center m-0 mb-1">CutTheCrap</h1>
-        <p className="text-sm text-gray-500 text-center mb-7">Hire without the noise.</p>
+    <main className="min-h-screen flex items-center justify-center p-6" style={{ background: 'var(--bg-tertiary)' }}>
+      <div className="bg-white rounded-[var(--radius-lg)] p-10 w-full max-w-md" style={{ border: '0.5px solid var(--border)' }}>
+        <h1 className="font-syne text-2xl font-extrabold text-gray-900 text-center m-0 mb-1">Cut<span style={{ color: 'var(--teal)' }}>The</span>Crap</h1>
+        <p className="text-sm text-gray-500 text-center mb-7 font-figtree">Hire without the noise.</p>
 
         {/* Tab switcher */}
-        <div className="flex bg-gray-100 rounded-lg p-1 mb-6" role="tablist">
+        <div className="flex bg-gray-100 rounded-[var(--radius-md)] p-1 mb-6" role="tablist">
           {(['signup', 'login'] as Tab[]).map((t) => (
             <button
               key={t}
               role="tab"
               aria-selected={tab === t}
-              className={`flex-1 py-2.5 border-none rounded-md cursor-pointer text-[15px] font-medium ${tab === t ? 'bg-white text-gray-900 font-semibold shadow-sm' : 'text-gray-500 bg-transparent'}`}
+              className={`flex-1 py-2.5 border-none rounded-md cursor-pointer text-[15px] font-medium font-figtree ${tab === t ? 'bg-white text-gray-900 font-semibold' : 'text-gray-500 bg-transparent'}`}
               onClick={() => { setTab(t); setError(null); setSuccess(null); }}
               type="button"
             >
@@ -244,7 +244,8 @@ export default function AuthPage() {
           {showResendButton && (
             <button
               type="button"
-              className="w-full border border-gray-300 rounded-lg py-3 text-sm font-medium cursor-pointer bg-white flex items-center justify-center mb-4"
+              className="w-full rounded-[var(--radius-md)] py-3 text-sm font-medium cursor-pointer bg-white flex items-center justify-center mb-4 font-figtree"
+              style={{ border: '0.5px solid var(--teal)', color: 'var(--teal)' }}
               onClick={handleResendConfirmation}
               disabled={loading}
             >
@@ -252,10 +253,11 @@ export default function AuthPage() {
             </button>
           )}
 
-          <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900">
+          <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900 font-figtree">
             Email *
             <input
-              className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-[15px] text-gray-900 outline-none w-full box-border"
+              className="border rounded-[var(--radius-md)] px-3.5 py-2.5 text-sm text-gray-900 outline-none w-full box-border font-figtree"
+              style={{ borderColor: 'var(--border)' }}
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -265,10 +267,11 @@ export default function AuthPage() {
             />
           </label>
 
-          <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900">
+          <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900 font-figtree">
             Password *
             <input
-              className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-[15px] text-gray-900 outline-none w-full box-border"
+              className="border rounded-[var(--radius-md)] px-3.5 py-2.5 text-sm text-gray-900 outline-none w-full box-border font-figtree"
+              style={{ borderColor: 'var(--border)' }}
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -281,7 +284,8 @@ export default function AuthPage() {
 
           <button
             type="submit"
-            className={`w-full bg-gray-900 text-white border-none rounded-lg py-3.5 text-base font-semibold cursor-pointer mt-2 mb-4 ${loading ? 'opacity-60 cursor-not-allowed' : ''}`}
+            className={`w-full text-white border-none rounded-[var(--radius-md)] py-3.5 text-base font-semibold cursor-pointer mt-2 mb-4 font-figtree ${loading ? 'opacity-60 cursor-not-allowed' : ''}`}
+            style={{ background: 'var(--teal)' }}
             disabled={loading}
             aria-busy={loading}
           >
@@ -293,25 +297,27 @@ export default function AuthPage() {
           </button>
         </form>
 
-        <div className="text-center relative border-t border-gray-200 pt-4 mb-4">
+        <div className="text-center relative border-t pt-4 mb-4" style={{ borderColor: 'var(--border)' }}>
           <span className="bg-white px-3 text-gray-400 text-[13px] absolute -top-2.5 left-1/2 -translate-x-1/2">or</span>
         </div>
 
         <button
           type="button"
-          className="w-full border border-gray-300 rounded-lg py-3 text-[15px] font-medium cursor-pointer bg-white flex items-center justify-center mb-5"
+          className="w-full rounded-[var(--radius-md)] py-3 text-[15px] font-medium cursor-pointer bg-white flex items-center justify-center mb-5 font-figtree"
+          style={{ border: '0.5px solid var(--border)' }}
           onClick={handleGoogleOAuth}
           aria-label={tab === 'signup' ? 'Sign up with Google' : 'Log in with Google'}
         >
-          <span aria-hidden className="text-red-500 font-bold mr-2">G</span>
+          <span aria-hidden className="font-bold mr-2" style={{ color: 'var(--teal)' }}>G</span>
           {tab === 'signup' ? 'Sign up with Google' : 'Log in with Google'}
         </button>
 
-        <p className="text-center text-sm text-gray-500 m-0">
+        <p className="text-center text-sm text-gray-500 m-0 font-figtree">
           {tab === 'signup' ? 'Already have an account? ' : "Don't have an account? "}
           <button
             type="button"
-            className="bg-transparent border-none text-blue-600 font-semibold cursor-pointer text-sm p-0"
+            className="bg-transparent border-none font-semibold cursor-pointer text-sm p-0 hover:underline font-figtree"
+            style={{ color: 'var(--teal)' }}
             onClick={() => { setTab(tab === 'signup' ? 'login' : 'signup'); setError(null); setSuccess(null); }}
           >
             {tab === 'signup' ? 'Log In' : 'Sign Up'}

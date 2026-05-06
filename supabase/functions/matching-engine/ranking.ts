@@ -5,39 +5,39 @@
  * weighted formula defined in the design document.
  *
  * rank_score = (
- *   skills_overlap_count * 0.35 +
- *   mcq_score_normalized * 0.25 +
- *   voice_score_normalized * 0.20 +
- *   selectivity_score * 0.10 +
- *   profile_completeness * 0.05 +
- *   recency_score * 0.05
+ *   skills_overlap_count * 0.44 +
+ *   mcq_score_normalized * 0.31 +
+ *   cv_relevance_score * 0.12 +
+ *   selectivity_score * 0.06 +
+ *   profile_completeness * 0.04 +
+ *   recency_score * 0.03
  * )
  *
  * Where:
  *   - skills_overlap_count: overlapping skills / max(required_skills.length, 1), 0-1
  *   - mcq_score_normalized: mcq_score / 100
- *   - voice_score_normalized: voice_score / 10
+ *   - cv_relevance_score: from Claude CV analysis (0-1), defaults to 0.5
  *   - selectivity_score: from candidates.selectivity_score (already 0-1)
  *   - profile_completeness: 1.0 if profile_complete = true, else 0.5
  *   - recency_score: 1.0 if last_active_at within 7 days,
  *                    0.5 if within 30 days, 0.0 otherwise
  *
- * No demographic inputs. All inputs are logged. Requirements: 13.2, 13.3, 13.4.
+ * No demographic inputs. No voice score (removed for bias-free ranking).
+ * All inputs are logged. Requirements: 13.2, 13.3, 13.4.
  */
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Weights must sum to 1.0. Requirement 36.8 */
+/** Weights must sum to 1.0. Voice score removed — redistributed proportionally. */
 export const RANKING_WEIGHTS = {
-  skills_overlap: 0.35,
-  mcq_score: 0.25,
-  voice_score: 0.20,
-  cv_relevance: 0.10,
-  selectivity: 0.05,
-  profile_completeness: 0.03,
-  recency: 0.02,
+  skills_overlap: 0.44,
+  mcq_score: 0.31,
+  cv_relevance: 0.12,
+  selectivity: 0.06,
+  profile_completeness: 0.04,
+  recency: 0.03,
 } as const;
 
 /** Days thresholds for recency scoring. */
@@ -57,7 +57,7 @@ export interface RankingInputs {
   required_skills_count: number;
   /** MCQ score as a percentage 0-100, or null if not yet scored. */
   mcq_score: number | null;
-  /** Voice overall score 1-10, or null if not yet scored. */
+  /** Voice overall score 1-10, or null if not yet scored. Kept for data compatibility but not used in ranking. */
   voice_score: number | null;
   /** Selectivity score 0-1 from candidates table, or null if not computed. */
   selectivity_score: number | null;
@@ -125,6 +125,7 @@ export function normaliseMcqScore(mcqScore: number | null): number {
 /**
  * Normalise voice score (1-10) to [0, 1].
  * Defaults to 0.0 if null (assessment not yet scored).
+ * Kept for data compatibility but NOT used in rank_score calculation.
  */
 export function normaliseVoiceScore(voiceScore: number | null): number {
   if (voiceScore === null || voiceScore === undefined) return 0.0;
@@ -189,22 +190,21 @@ export function computeRecencyScore(lastActiveAt: string, now: Date = new Date()
 /**
  * Compute the rank_score and all component values for a candidate-role pair.
  *
- * Formula (Requirement 36.8):
+ * Formula (voice_score removed for bias-free deterministic ranking):
  *   rank_score = (
- *     skills_overlap_score * 0.35 +
- *     mcq_score_normalized * 0.25 +
- *     voice_score_normalized * 0.20 +
- *     cv_relevance_score * 0.10 +
- *     selectivity_score * 0.05 +
- *     profile_completeness * 0.03 +
- *     recency_score * 0.02
+ *     skills_overlap_score * 0.44 +
+ *     mcq_score_normalized * 0.31 +
+ *     cv_relevance_score * 0.12 +
+ *     selectivity_score * 0.06 +
+ *     profile_completeness * 0.04 +
+ *     recency_score * 0.03
  *   )
  *
  * cv_relevance_score defaults to 0.5 (neutral) when private_job_context
  * or candidate CV data is absent — no penalty for missing data.
  *
  * This function is pure — it does not perform any database operations.
- * Requirements: 13.2, 13.3, 36.8
+ * Requirements: 13.2, 13.3
  */
 export function computeRankScore(inputs: RankingInputs, now: Date = new Date()): RankingResult {
   const skillsOverlapNormalized = normaliseSkillsOverlap(
@@ -217,7 +217,7 @@ export function computeRankScore(inputs: RankingInputs, now: Date = new Date()):
   const profileCompleteness = computeProfileCompleteness(inputs.profile_complete);
   const recencyScore = computeRecencyScore(inputs.last_active_at, now);
 
-  // cv_relevance_score defaults to 0.5 (neutral) — Requirement 36.10
+  // cv_relevance_score defaults to 0.5 (neutral)
   const cvRelevanceScore = (inputs.cv_relevance_score != null && inputs.cv_relevance_score !== undefined)
     ? Math.min(Math.max(inputs.cv_relevance_score, 0.0), 1.0)
     : 0.5;
@@ -228,11 +228,10 @@ export function computeRankScore(inputs: RankingInputs, now: Date = new Date()):
   // category_match_score: 1.0 if category matches, 0.0 otherwise
   const categoryMatchScore = inputs.category_match_score ?? 0.0;
 
-  // New formula — Requirement 36.8
+  // New formula — voice_score removed from rank_score calculation
   const rankScore =
     skillsOverlapNormalized * RANKING_WEIGHTS.skills_overlap +
     mcqScoreNormalized * RANKING_WEIGHTS.mcq_score +
-    voiceScoreNormalized * RANKING_WEIGHTS.voice_score +
     cvRelevanceScore * RANKING_WEIGHTS.cv_relevance +
     selectivityScore * RANKING_WEIGHTS.selectivity +
     profileCompleteness * RANKING_WEIGHTS.profile_completeness +

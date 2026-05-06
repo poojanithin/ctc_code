@@ -13,15 +13,14 @@
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Weights must sum to 1.0. Requirement 36.8 */
+/** Weights must sum to 1.0. Voice score removed — redistributed proportionally. */
 export const RANKING_WEIGHTS = {
-  skills_overlap: 0.35,
-  mcq_score: 0.25,
-  voice_score: 0.20,
-  cv_relevance: 0.10,
-  selectivity: 0.05,
-  profile_completeness: 0.03,
-  recency: 0.02,
+  skills_overlap: 0.44,
+  mcq_score: 0.31,
+  cv_relevance: 0.12,
+  selectivity: 0.06,
+  profile_completeness: 0.04,
+  recency: 0.03,
 } as const;
 
 // ---------------------------------------------------------------------------

@@ -308,21 +308,6 @@ export async function seedTestRole(
 
   const mcqQuestionIds = mcqData.map((q: { id: string }) => q.id);
 
-  // Create a voice question owned by this hirer
-  const { data: voiceData, error: voiceError } = await serviceClient
-    .from('voice_questions')
-    .insert({
-      hirer_id: hirerId,
-      question_text: 'E2E: Tell us about a challenging project.',
-      tag: 'Problem Solving',
-    })
-    .select('id')
-    .single();
-
-  if (voiceError || !voiceData) {
-    throw new Error(`Failed to create voice question: ${voiceError?.message}`);
-  }
-
   // Post the role via edge function
   const response = await fetch(edgeFunctionUrl('role-post'), {
     method: 'POST',
@@ -348,7 +333,7 @@ export async function seedTestRole(
       salary_max: 90000,
       team_size: '5-10',
       mcq_question_ids: mcqQuestionIds,
-      voice_question_id: voiceData.id,
+      voice_question: 'Describe a technical challenge you solved.',
       private_job_context:
         'We need a senior full-stack engineer who has experience building real-time collaborative features at scale. ' +
         'The ideal candidate has shipped production TypeScript services handling 10k+ concurrent users. ' +
@@ -444,22 +429,12 @@ export async function cleanupTestData(
       await serviceClient.from('assessments').delete().eq('candidate_id', candidateId);
     }
 
-    // 6. role_voice_questions (depends on roles)
-    if (roleId) {
-      await serviceClient.from('role_voice_questions').delete().eq('role_id', roleId);
-    }
-
-    // 7. role_questions (depends on roles)
+    // 6. role_questions (depends on roles)
     if (roleId) {
       await serviceClient.from('role_questions').delete().eq('role_id', roleId);
     }
 
-    // 8. voice_questions (depends on hirers)
-    if (hirerId) {
-      await serviceClient.from('voice_questions').delete().eq('hirer_id', hirerId);
-    }
-
-    // 9. question_bank (depends on hirers)
+    // 7. question_bank (depends on hirers)
     if (hirerId) {
       await serviceClient.from('question_bank').delete().eq('hirer_id', hirerId);
     }

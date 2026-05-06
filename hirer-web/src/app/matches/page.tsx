@@ -121,7 +121,7 @@ export default function MatchesPage() {
   if (error) return <div className="flex flex-col items-center justify-center min-h-[50vh] gap-3"><p className="text-red-600" role="alert">{error}</p><button onClick={fetchMatches}>Retry</button></div>;
 
   return (
-    <main className="max-w-3xl mx-auto px-6 py-12">
+    <main className="max-w-4xl mx-auto px-6 py-10">
       <div className="flex justify-between items-center mb-7">
         <h1 className="text-2xl font-bold text-gray-900 m-0">Matches</h1>
         <a href="/dashboard" className="text-gray-500 no-underline text-sm">← Dashboard</a>

@@ -65,7 +65,7 @@ export interface RolePostBody {
   salary_max: number;
   team_size: string;
   mcq_question_ids: string[];
-  voice_question_id?: string;
+  voice_question: string;
 }
 
 export interface ValidationResult {
@@ -259,15 +259,12 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
     }
   }
 
-  // voice_question_id — optional; if provided, must be a valid UUID
-  if (body.voice_question_id !== undefined && body.voice_question_id !== null) {
-    if (!isValidUuid(body.voice_question_id)) {
-      return {
-        valid: false,
-        status: 400,
-        error: "voice_question_id must be a valid UUID.",
-      };
-    }
+  // voice_question — required; must be non-empty string, max 150 chars
+  if (!isNonEmptyString(body.voice_question)) {
+    return { valid: false, status: 400, error: "voice_question is required." };
+  }
+  if ((body.voice_question as string).trim().length > 150) {
+    return { valid: false, status: 400, error: "voice_question must not exceed 150 characters." };
   }
 
   // All checks passed

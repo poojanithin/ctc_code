@@ -1,202 +1,265 @@
 'use client';
 /**
- * Active Roles Dashboard — list roles with stats, Repost and Archive actions.
+ * CutTheCrap Hirer Dashboard — UI Spec v1.1
  *
- * If the authenticated user has no hirers row yet (e.g. first Google OAuth login),
- * renders an inline onboarding form to collect company details before showing
- * the dashboard. This avoids redirect loops and keeps the flow in one place.
+ * Three-column layout: Roles | Review Feed | Matches
+ * Focus/Scan mode toggle. Candidate detail on click.
+ * Pass / Skip / Shortlist actions.
  *
- * Requirements: 20.1, 20.2, 20.3, 38 (Ghost Job Prevention)
+ * Requirements: 12.1-12.7, 14.3, 20.1-20.3, 38
  */
 import { useState, useEffect, useCallback } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 
 const supabase = createClient();
 
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
 interface Role {
   id: string;
   title: string;
   posted_at: string;
   expires_at: string;
   is_active: boolean;
-  _reviewed_count?: number;
-  _match_count?: number;
-  // Matching weight configuration
-  weight_domain_relevance?: number;
-  weight_scale_match?: number;
-  weight_skills_depth?: number;
-  weight_seniority_signals?: number;
-  weight_trajectory?: number;
-  matching_formula_confirmed?: boolean;
-  matching_formula_confirmed_at?: string | null;
-  // Ghost Job Prevention fields
-  review_rate?: number | null;
-  repost_count?: number;
-  ghost_job_suspected?: boolean;
-  repost_cooldown_until?: string | null;
+  _waiting_count: number;
+  _match_count: number;
+  _shortlisted_count: number;
+  _skipped_count: number;
 }
 
-const MAX_REPOSTS = 3;
+interface ReviewCandidate {
+  queue_id: string;
+  candidate_id: string;
+  application_id: string;
+  skills_overlap_count: number;
+  skills: string[];
+  years_experience: string;
+  city: string;
+  work_preference: string;
+  mcq_score: number | null;
+  voice_summary: string | null;
+  voice_score: number | null;
+  raw_transcript: string | null;
+  filler_word_ratio: number | null;
+  profile_completeness: number | null;
+  extracted_projects: Array<{ description: string; scale: string | null }>;
+  extracted_scale: string | null;
+  integrity_score: string | null;
+  cv_relevance_score: number | null;
+  score_domain_relevance: number | null;
+  score_scale_match: number | null;
+  score_skills_depth: number | null;
+  score_seniority_signals: number | null;
+  score_trajectory: number | null;
+  status: 'unreviewed' | 'skipped' | 'shortlisted' | 'passed';
+  mcq_breakdown: Array<{question_text: string; option_a: string; option_b: string; option_c: string; option_d: string; correct_answer: string; candidate_answer: string | null; is_correct: boolean; points_awarded: number; points_possible: number}> | null;
+  decision_id: string | null;
+}
+
+interface MatchRecord {
+  id: string;
+  matched_at: string;
+  candidate_first_name: string;
+  candidate_last_initial: string;
+  relay_email: string | null;
+  role_title: string;
+  skills: string[];
+  outreach_status: 'not_contacted' | 'outreach_sent' | 'replied';
+  outreach_sent_at: string | null;
+  replied_at: string | null;
+}
+
+type ViewMode = 'focus' | 'scan';
+type ScanFilter = 'all' | 'skipped' | 'shortlisted';
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function computeExpiryCountdown(expiresAt: string): string {
-  const diffMs = new Date(expiresAt).getTime() - Date.now();
-  if (diffMs <= 0) {
-    const sinceDiffMs = Date.now() - new Date(expiresAt).getTime();
-    const days = Math.floor(sinceDiffMs / (24 * 60 * 60 * 1000));
-    const hours = Math.floor((sinceDiffMs % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));
-    if (days > 0) return `Expired ${days} day${days !== 1 ? 's' : ''} ago`;
-    return `Expired ${hours} hour${hours !== 1 ? 's' : ''} ago`;
-  }
-  const days = Math.floor(diffMs / (24 * 60 * 60 * 1000));
-  const hours = Math.floor((diffMs % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));
-  if (days > 0) return `Expires in ${days}d ${hours}h`;
-  return `Expires in ${hours}h`;
+function computeMatchScore(c: ReviewCandidate, maxSkills = 8): number {
+  const skillsNorm = Math.min(c.skills_overlap_count / maxSkills, 1);
+  const mcqNorm = c.mcq_score != null ? c.mcq_score / 100 : 0;
+  const profileNorm = c.profile_completeness ?? 0;
+  return Math.round((skillsNorm * 0.44 + mcqNorm * 0.31 + profileNorm * 0.12 + 0.06) * 100);
 }
 
-function computeCooldownCountdown(cooldownUntil: string): string {
-  const diffMs = new Date(cooldownUntil).getTime() - Date.now();
-  if (diffMs <= 0) return '';
-  const hours = Math.ceil(diffMs / (60 * 60 * 1000));
-  return `Repost available in ${hours} hour${hours !== 1 ? 's' : ''}`;
+function expiryText(expiresAt: string): string {
+  const diff = new Date(expiresAt).getTime() - Date.now();
+  if (diff <= 0) return 'Expired';
+  const days = Math.floor(diff / (24 * 60 * 60 * 1000));
+  const hours = Math.floor((diff % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));
+  return `${days}d ${hours}h remaining`;
 }
 
-// ---------------------------------------------------------------------------
-// RepostGateModal
-// ---------------------------------------------------------------------------
-interface RepostGateModalProps {
-  roleId: string;
-  roleTitle: string;
-  ghostJobSuspected: boolean;
-  onConfirm: (gateConfirmed: boolean, gateOverride: boolean) => void;
-  onCancel: () => void;
+function expiryProgress(postedAt: string, expiresAt: string): number {
+  const total = new Date(expiresAt).getTime() - new Date(postedAt).getTime();
+  const elapsed = Date.now() - new Date(postedAt).getTime();
+  return Math.min(Math.max(elapsed / total, 0), 1);
 }
 
-function RepostGateModal({ roleId, roleTitle, ghostJobSuspected, onConfirm, onCancel }: RepostGateModalProps) {
-  const [step, setStep] = useState<'gate' | 'secondary' | 'no_review'>('gate');
-  const [unreviewedCount, setUnreviewedCount] = useState<number | null>(null);
-  const [ghostCheckbox, setGhostCheckbox] = useState(false);
+function isUnder2Days(expiresAt: string): boolean {
+  return (new Date(expiresAt).getTime() - Date.now()) < 2 * 24 * 60 * 60 * 1000;
+}
 
-  useEffect(() => {
-    // Fetch unreviewed count for context
-    (async () => {
-      const { count } = await supabase
-        .from('review_queue')
-        .select('id', { count: 'exact', head: true })
-        .eq('role_id', roleId)
-        .eq('hirer_reviewed', false);
-      setUnreviewedCount(count ?? 0);
-    })();
-  }, [roleId]);
-
-  const handleYes = async () => {
-    // Check for zero decisions on previous role
-    const { count: decisionCount } = await supabase
-      .from('applications')
-      .select('id', { count: 'exact', head: true })
-      .eq('role_id', roleId)
-      .not('hirer_yes', 'is', null);
-
-    if ((decisionCount ?? 0) === 0) {
-      setStep('secondary');
-    } else {
-      onConfirm(true, false);
-    }
-  };
-
-  const handleNo = () => {
-    setStep('no_review');
-  };
-
+// Score ring SVG component
+function ScoreRing({ score }: { score: number }) {
+  const radius = 38;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference - (score / 100) * circumference;
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" role="dialog" aria-modal="true" aria-label="Repost gate question">
-      <div className="bg-white rounded-2xl p-8 max-w-md w-[90%] shadow-xl">
-        {step === 'gate' && (
-          <>
-            <h2 className="text-xl font-bold text-gray-900 mt-0 mb-3">Before reposting</h2>
-            <p className="text-sm text-gray-700 leading-relaxed mb-5">Have you reviewed the candidates from the previous run of <strong>{roleTitle}</strong>?</p>
-            {ghostJobSuspected && (
-              <div className="bg-red-50 border border-red-200 rounded-lg p-3 mt-3 mb-2" role="alert">
-                <p className="m-0 text-[13px]">This role was flagged as potentially inactive. Please review candidates before reposting.</p>
-                <label className="flex items-center gap-2 mt-2 text-[13px] cursor-pointer">
-                  <input type="checkbox" checked={ghostCheckbox} onChange={(e) => setGhostCheckbox(e.target.checked)} />
-                  I confirm this role is actively open and I commit to reviewing candidates within 48 hours of matching.
-                </label>
-              </div>
-            )}
-            <div className="flex flex-col gap-2.5">
-              <button className="bg-gray-900 text-white border-none rounded-lg py-3 px-5 text-sm font-semibold cursor-pointer" onClick={handleYes} disabled={ghostJobSuspected && !ghostCheckbox}>Yes, I have reviewed</button>
-              <button className="bg-white text-gray-700 border border-gray-300 rounded-lg py-3 px-5 text-sm font-medium cursor-pointer" onClick={handleNo}>No, not yet</button>
-            </div>
-          </>
-        )}
-
-        {step === 'secondary' && (
-          <>
-            <h2 className="text-xl font-bold text-gray-900 mt-0 mb-3">No decisions recorded</h2>
-            <p className="text-sm text-gray-700 leading-relaxed mb-5">We noticed you have not made any decisions on candidates from the previous run. Would you like to review them first?</p>
-            <div className="flex flex-col gap-2.5">
-              <a href={`/roles/${roleId}/review`} className="bg-gray-900 text-white border-none rounded-lg py-3 px-5 text-sm font-semibold cursor-pointer no-underline text-center">Review candidates now</a>
-              <button className="bg-white text-gray-700 border border-gray-300 rounded-lg py-3 px-5 text-sm font-medium cursor-pointer" onClick={() => onConfirm(true, true)}>
-                I confirm I have reviewed and none were suitable
-              </button>
-            </div>
-          </>
-        )}
-
-        {step === 'no_review' && (
-          <>
-            <h2 className="text-xl font-bold text-gray-900 mt-0 mb-3">Review candidates first</h2>
-            <p className="text-sm text-gray-700 leading-relaxed mb-5">
-              You have {unreviewedCount !== null ? unreviewedCount : 'some'} unreviewed candidate{unreviewedCount !== 1 ? 's' : ''} waiting.
-              Please review them before reposting.
-            </p>
-            <div className="flex flex-col gap-2.5">
-              <a href={`/roles/${roleId}/review`} className="bg-gray-900 text-white border-none rounded-lg py-3 px-5 text-sm font-semibold cursor-pointer no-underline text-center">Go to review page</a>
-              <button className="bg-white text-gray-700 border border-gray-300 rounded-lg py-3 px-5 text-sm font-medium cursor-pointer" onClick={onCancel}>Cancel repost</button>
-            </div>
-          </>
-        )}
+    <div className="relative w-[96px] h-[96px] flex-shrink-0">
+      <svg width="96" height="96" viewBox="0 0 96 96">
+        <circle cx="48" cy="48" r={radius} fill="none" stroke="var(--border)" strokeWidth="5" />
+        <circle cx="48" cy="48" r={radius} fill="none" stroke="var(--teal)" strokeWidth="5" strokeDasharray={circumference} strokeDashoffset={offset} strokeLinecap="round" transform="rotate(-90 48 48)" />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="font-syne text-2xl font-extrabold" style={{ color: 'var(--teal)' }}>{score}%</span>
+        <span className="text-[10px] uppercase tracking-wider text-gray-400">match</span>
       </div>
     </div>
   );
 }
 
-
 // ---------------------------------------------------------------------------
-// Dashboard
+// Main Component
 // ---------------------------------------------------------------------------
 export default function DashboardPage() {
   const [hirerId, setHirerId] = useState<string | null>(null);
   const [roles, setRoles] = useState<Role[]>([]);
+  const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null);
+  const [queue, setQueue] = useState<ReviewCandidate[]>([]);
+  const [queueIndex, setQueueIndex] = useState(0);
+  const [matches, setMatches] = useState<MatchRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [deciding, setDeciding] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const [gateModal, setGateModal] = useState<{ roleId: string; roleTitle: string; ghostJobSuspected: boolean } | null>(null);
+  const [roleSkills, setRoleSkills] = useState<{ required: string[]; niceToHave: string[] }>({ required: [], niceToHave: [] });
+  const [viewMode, setViewMode] = useState<ViewMode>('focus');
+  const [scanFilter, setScanFilter] = useState<ScanFilter>('all');
+  const [detailCandidate, setDetailCandidate] = useState<ReviewCandidate | null>(null);
 
+  // -------------------------------------------------------------------------
+  // Data fetching
+  // -------------------------------------------------------------------------
   const fetchRoles = useCallback(async (hId: string) => {
-    const { data: rolesData, error: rolesErr } = await supabase
+    const { data: rolesData } = await supabase
       .from('roles')
-      .select('id,title,posted_at,expires_at,is_active,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory,matching_formula_confirmed,matching_formula_confirmed_at,review_rate,repost_count,ghost_job_suspected,repost_cooldown_until')
+      .select('id,title,posted_at,expires_at,is_active')
       .eq('hirer_id', hId)
+      .eq('is_active', true)
       .order('posted_at', { ascending: false });
 
-    if (rolesErr) { setError('Failed to load roles.'); return; }
-
     const enriched = await Promise.all((rolesData ?? []).map(async (role) => {
-      const [{ count: reviewed }, { count: matched }] = await Promise.all([
-        supabase.from('review_queue').select('id', { count: 'exact', head: true }).eq('role_id', role.id).eq('hirer_reviewed', true),
+      const [{ count: waiting }, { count: matched }] = await Promise.all([
+        supabase.from('review_queue').select('id', { count: 'exact', head: true }).eq('role_id', role.id).eq('hirer_reviewed', false),
         supabase.from('matches').select('id', { count: 'exact', head: true }).eq('role_id', role.id),
       ]);
-      return { ...role, _reviewed_count: reviewed ?? 0, _match_count: matched ?? 0 };
+      return { ...role, _waiting_count: waiting ?? 0, _match_count: matched ?? 0, _shortlisted_count: 0, _skipped_count: 0 };
     }));
 
     setRoles(enriched as Role[]);
+    return enriched as Role[];
   }, []);
 
+  const fetchQueue = useCallback(async (roleId: string) => {
+    const { data: roleData } = await supabase
+      .from('roles')
+      .select('required_skills,nice_to_have_skills')
+      .eq('id', roleId)
+      .single();
+
+    if (roleData) {
+      setRoleSkills({
+        required: (roleData.required_skills ?? []) as string[],
+        niceToHave: (roleData.nice_to_have_skills ?? []) as string[],
+      });
+    }
+
+    const { data: queueData } = await supabase
+      .from('review_queue')
+      .select('id,candidate_id,skills_overlap_count,mcq_score,voice_score,profile_completeness,cv_relevance_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory,hirer_reviewed')
+      .eq('role_id', roleId)
+      .order('rank', { ascending: true })
+      .limit(50);
+
+    const enriched = await Promise.all((queueData ?? []).map(async (entry) => {
+      const [{ data: candidate }, { data: assessment }, { data: application }] = await Promise.all([
+        supabase.from('candidates').select('skills,years_experience,city,work_preference,extracted_projects,extracted_scale').eq('id', entry.candidate_id).single(),
+        supabase.from('assessments').select('voice_summary,integrity_score,raw_transcript,filler_word_ratio,mcq_breakdown').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
+        supabase.from('applications').select('id,decision_id').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
+      ]);
+      return {
+        queue_id: entry.id,
+        candidate_id: entry.candidate_id,
+        application_id: application?.id ?? '',
+        skills_overlap_count: entry.skills_overlap_count,
+        skills: (candidate?.skills ?? []) as string[],
+        years_experience: candidate?.years_experience ?? '',
+        city: candidate?.city ?? '',
+        work_preference: candidate?.work_preference ?? '',
+        mcq_score: entry.mcq_score,
+        voice_summary: assessment?.voice_summary ?? null,
+        voice_score: entry.voice_score,
+        raw_transcript: (assessment as { raw_transcript?: string | null } | null)?.raw_transcript ?? null,
+        filler_word_ratio: (assessment as { filler_word_ratio?: number | null } | null)?.filler_word_ratio ?? null,
+        profile_completeness: entry.profile_completeness,
+        extracted_projects: (candidate?.extracted_projects ?? []) as Array<{ description: string; scale: string | null }>,
+        extracted_scale: candidate?.extracted_scale ?? null,
+        integrity_score: (assessment as { integrity_score?: string | null } | null)?.integrity_score ?? null,
+        cv_relevance_score: (entry as Record<string, unknown>).cv_relevance_score as number | null ?? null,
+        score_domain_relevance: (entry as Record<string, unknown>).score_domain_relevance as number | null ?? null,
+        score_scale_match: (entry as Record<string, unknown>).score_scale_match as number | null ?? null,
+        score_skills_depth: (entry as Record<string, unknown>).score_skills_depth as number | null ?? null,
+        score_seniority_signals: (entry as Record<string, unknown>).score_seniority_signals as number | null ?? null,
+        score_trajectory: (entry as Record<string, unknown>).score_trajectory as number | null ?? null,
+        status: (entry.hirer_reviewed ? 'passed' : 'unreviewed') as ReviewCandidate['status'],
+        mcq_breakdown: (assessment as { mcq_breakdown?: ReviewCandidate['mcq_breakdown'] } | null)?.mcq_breakdown ?? null,
+        decision_id: (application as { decision_id?: string | null } | null)?.decision_id ?? null,
+      } as ReviewCandidate;
+    }));
+
+    // Sort by match score descending
+    enriched.sort((a, b) => computeMatchScore(b, roleSkills.required.length || 8) - computeMatchScore(a, roleSkills.required.length || 8));
+    setQueue(enriched);
+    setQueueIndex(0);
+  }, [roleSkills.required.length]);
+
+  const fetchMatches = useCallback(async (hId: string) => {
+    const { data: matchData } = await supabase
+      .from('matches')
+      .select('id,matched_at,candidate_id,role_id,outreach_status,outreach_sent_at,replied_at')
+      .eq('hirer_id', hId)
+      .is('anonymised_at', null)
+      .order('matched_at', { ascending: false })
+      .limit(20);
+
+    const enriched = await Promise.all((matchData ?? []).map(async (m) => {
+      const [{ data: candidate }, { data: role }, { data: relay }] = await Promise.all([
+        supabase.from('candidates').select('first_name').eq('id', m.candidate_id).single(),
+        supabase.from('roles').select('title').eq('id', m.role_id).single(),
+        supabase.from('match_relays').select('relay_address').eq('match_id', m.id).eq('is_active', true).maybeSingle(),
+      ]);
+      const firstName = candidate?.first_name ?? 'Candidate';
+      return {
+        id: m.id,
+        matched_at: m.matched_at,
+        candidate_first_name: firstName,
+        candidate_last_initial: '',
+        relay_email: relay?.relay_address ?? null,
+        role_title: role?.title ?? '',
+        skills: [],
+        outreach_status: (m.outreach_status ?? 'not_contacted') as MatchRecord['outreach_status'],
+        outreach_sent_at: m.outreach_sent_at ?? null,
+        replied_at: m.replied_at ?? null,
+      } as MatchRecord;
+    }));
+
+    setMatches(enriched);
+  }, []);
+
+  // -------------------------------------------------------------------------
+  // Init
+  // -------------------------------------------------------------------------
   const init = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -210,254 +273,660 @@ export default function DashboardPage() {
         .eq('auth_user_id', session.user.id)
         .single();
 
-      if (!hirerData) {
-        // No hirers row — redirect to onboarding to collect company details
-        window.location.href = '/onboarding';
-        return;
-      }
+      if (!hirerData) { window.location.href = '/onboarding'; return; }
 
       setHirerId(hirerData.id);
+      await supabase.from('hirers').update({ last_login_at: new Date().toISOString() }).eq('id', hirerData.id);
 
-      // Track last login — Ghost Job Prevention
-      await supabase
-        .from('hirers')
-        .update({ last_login_at: new Date().toISOString() })
-        .eq('id', hirerData.id);
+      const fetchedRoles = await fetchRoles(hirerData.id);
+      await fetchMatches(hirerData.id);
 
-      await fetchRoles(hirerData.id);
+      if (fetchedRoles.length > 0) {
+        const sorted = [...fetchedRoles].sort((a, b) => b._waiting_count - a._waiting_count);
+        setSelectedRoleId(sorted[0].id);
+        await fetchQueue(sorted[0].id);
+      }
     } catch {
-      setError('Network error. Please try again.');
+      setError('Something went wrong. Please try again.');
     } finally {
       setLoading(false);
     }
-  }, [fetchRoles]);
+  }, [fetchRoles, fetchQueue, fetchMatches]);
 
   useEffect(() => { init(); }, [init]);
 
-  if (loading) return <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4"><p>Loading...</p></div>;
-  if (error) return <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4"><p className="text-red-600" role="alert">{error}</p><button onClick={init}>Retry</button></div>;
-
-  // Calculate average review rate for nudge banner
-  const activeRoles = roles.filter((r) => r.is_active);
-  const avgReviewRate = activeRoles.length > 0
-    ? activeRoles.reduce((sum, r) => sum + (r.review_rate ?? 1), 0) / activeRoles.length
-    : 1;
-
-  const executeRepost = async (roleId: string, gateConfirmed: boolean, gateOverride: boolean) => {
-    setGateModal(null);
-    setActionLoading(roleId);
+  // -------------------------------------------------------------------------
+  // Actions: Pass / Skip / Shortlist
+  // -------------------------------------------------------------------------
+  const handleAction = useCallback(async (candidateOrNull: ReviewCandidate | null, action: 'pass' | 'skip' | 'shortlist') => {
+    const candidate = candidateOrNull ?? queue[queueIndex];
+    if (!candidate || deciding) return;
+    setDeciding(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      const { data: originalRole } = await supabase
-        .from('roles')
-        .select('title,category,week_one,required_skills,nice_to_have_skills,experience_needed,work_preference,city,salary_min,salary_max,team_size,private_job_context,repost_count,country,who_can_apply,visa_sponsorship_available,relocation_support_available,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory')
-        .eq('id', roleId)
-        .single();
+      if (action === 'skip') {
+        // Mark as skipped locally — stays in queue but moves to end
+        setQueue(prev => prev.map(c => c.queue_id === candidate.queue_id ? { ...c, status: 'skipped' } : c));
+        if (viewMode === 'focus') setQueueIndex(i => i + 1);
+      } else {
+        // Pass or Shortlist — mark as reviewed
+        await supabase.from('review_queue').update({ hirer_reviewed: true, updated_at: new Date().toISOString() }).eq('id', candidate.queue_id);
 
-      if (!originalRole) { alert('Failed to fetch role data.'); return; }
+        const decision = action === 'shortlist' ? 'yes' : 'no';
+        if (candidate.application_id) {
+          await fetch(edgeFunctionUrl('hirer-decision'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+            body: JSON.stringify({ application_id: candidate.application_id, decision }),
+          });
+        }
 
-      const { data: mcqLinks } = await supabase
-        .from('role_questions').select('question_id').eq('role_id', roleId);
-      const mcqQuestionIds = (mcqLinks ?? []).map((r: { question_id: string }) => r.question_id);
+        setQueue(prev => prev.map(c => c.queue_id === candidate.queue_id ? { ...c, status: action === 'shortlist' ? 'shortlisted' : 'passed' } : c));
+        if (viewMode === 'focus') setQueueIndex(i => i + 1);
 
-      const { data: voiceLink } = await supabase
-        .from('role_voice_questions').select('voice_question_id').eq('role_id', roleId).maybeSingle();
-      const voiceQuestionId = voiceLink?.voice_question_id ?? null;
+        // Update role counts
+        setRoles(prev => prev.map(r => r.id === selectedRoleId ? { ...r, _waiting_count: Math.max(0, r._waiting_count - 1) } : r));
+      }
+    } catch { /* non-fatal */ } finally {
+      setDeciding(false);
+      setDetailCandidate(null);
+    }
+  }, [queue, queueIndex, deciding, selectedRoleId, viewMode]);
 
-      const res = await fetch(edgeFunctionUrl('role-post'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-        body: JSON.stringify({
-          title: originalRole.title,
-          category: originalRole.category,
-          week_one: originalRole.week_one,
-          required_skills: originalRole.required_skills,
-          nice_to_have_skills: originalRole.nice_to_have_skills,
-          experience_needed: originalRole.experience_needed,
-          work_preference: originalRole.work_preference,
-          city: originalRole.city,
-          country: (originalRole as Record<string, unknown>).country ?? 'United Kingdom',
-          who_can_apply: (originalRole as Record<string, unknown>).who_can_apply ?? 'anyone',
-          visa_sponsorship_available: (originalRole as Record<string, unknown>).visa_sponsorship_available ?? false,
-          relocation_support_available: (originalRole as Record<string, unknown>).relocation_support_available ?? false,
-          salary_min: originalRole.salary_min,
-          salary_max: originalRole.salary_max,
-          team_size: originalRole.team_size,
-          private_job_context: originalRole.private_job_context,
-          mcq_question_ids: mcqQuestionIds,
-          voice_question_id: voiceQuestionId,
-          reposted_from: roleId,
-          repost_count: originalRole.repost_count ?? 0,
-          gate_confirmed: gateConfirmed,
-          gate_override: gateOverride,
-          weight_domain_relevance: (originalRole as Record<string, unknown>).weight_domain_relevance ?? 25,
-          weight_scale_match: (originalRole as Record<string, unknown>).weight_scale_match ?? 20,
-          weight_skills_depth: (originalRole as Record<string, unknown>).weight_skills_depth ?? 25,
-          weight_seniority_signals: (originalRole as Record<string, unknown>).weight_seniority_signals ?? 20,
-          weight_trajectory: (originalRole as Record<string, unknown>).weight_trajectory ?? 10,
-        }),
-      });
-
-      if (!res.ok) {
-        const data = await res.json() as { error?: string };
-        alert(data.error ?? 'Failed to repost role.');
+  // Keyboard navigation
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (detailCandidate) {
+        if (e.key === 'ArrowLeft') handleAction(detailCandidate, 'pass');
+        if (e.key === 'ArrowRight') handleAction(detailCandidate, 'shortlist');
         return;
       }
+      if (viewMode === 'focus') {
+        if (e.key === 'ArrowLeft') handleAction(null, 'pass');
+        if (e.key === ' ') { e.preventDefault(); handleAction(null, 'skip'); }
+        if (e.key === 'ArrowRight') handleAction(null, 'shortlist');
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [handleAction, viewMode, detailCandidate]);
 
-      if (hirerId) await fetchRoles(hirerId);
-    } finally { setActionLoading(null); }
+  const switchRole = async (roleId: string) => {
+    setSelectedRoleId(roleId);
+    setDetailCandidate(null);
+    await fetchQueue(roleId);
   };
 
-  const handleRepost = (roleId: string) => {
-    const role = roles.find((r) => r.id === roleId);
-    if (!role) return;
-
-    // Check cooldown
-    if (role.repost_cooldown_until && new Date(role.repost_cooldown_until) > new Date()) {
-      alert(computeCooldownCountdown(role.repost_cooldown_until));
-      return;
+  // -------------------------------------------------------------------------
+  // Role management actions
+  // -------------------------------------------------------------------------
+  const handleExportCsv = async (roleId: string, roleTitle: string) => {
+    const { data: queueData } = await supabase
+      .from('review_queue')
+      .select('candidate_id, skills_overlap_count, mcq_score, voice_score, rank_score, hirer_reviewed, cv_relevance_score')
+      .eq('role_id', roleId).order('rank_score', { ascending: false });
+    if (!queueData || queueData.length === 0) { alert('No candidates to export.'); return; }
+    const rows: string[][] = [['Candidate ID','Skills Overlap','MCQ Score','Voice Score','Rank Score','CV Relevance','Reviewed','City','Experience','Work Pref','Skills']];
+    for (const entry of queueData) {
+      const { data: c } = await supabase.from('candidates').select('city,years_experience,work_preference,skills').eq('id', entry.candidate_id).single();
+      rows.push([entry.candidate_id, String(entry.skills_overlap_count ?? ''), entry.mcq_score != null ? String(Math.round(entry.mcq_score)) : '', entry.voice_score != null ? String(entry.voice_score) : '', entry.rank_score != null ? String(Math.round(entry.rank_score * 100) / 100) : '', entry.cv_relevance_score != null ? String(Math.round(entry.cv_relevance_score * 100)) + '%' : '', entry.hirer_reviewed ? 'Yes' : 'No', c?.city ?? '', c?.years_experience ?? '', c?.work_preference ?? '', ((c?.skills ?? []) as string[]).join('; ')]);
     }
-
-    // Check repost limit
-    if ((role.repost_count ?? 0) >= MAX_REPOSTS) {
-      alert('This role has been reposted 3 times. Please create a new role.');
-      return;
-    }
-
-    // Show gate modal
-    setGateModal({
-      roleId: role.id,
-      roleTitle: role.title,
-      ghostJobSuspected: role.ghost_job_suspected ?? false,
-    });
+    const csv = rows.map(r => r.map(cell => `"${cell.replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url; link.download = `${roleTitle.replace(/[^a-zA-Z0-9]/g, '_')}_candidates.csv`;
+    document.body.appendChild(link); link.click(); document.body.removeChild(link); URL.revokeObjectURL(url);
   };
 
-  const handleArchive = async (roleId: string) => {
+  const handleArchiveRole = async (roleId: string) => {
     if (!confirm('Archive this role? It will be removed from candidate swipe stacks.')) return;
-    setActionLoading(roleId);
-    try {
-      await supabase.from('roles').update({ is_active: false }).eq('id', roleId);
-      await supabase.from('review_queue').delete().eq('role_id', roleId);
-      if (hirerId) await fetchRoles(hirerId);
-    } finally { setActionLoading(null); }
+    await supabase.from('roles').update({ is_active: false }).eq('id', roleId);
+    await supabase.from('review_queue').delete().eq('role_id', roleId);
+    if (hirerId) {
+      const updated = await fetchRoles(hirerId);
+      if (selectedRoleId === roleId) {
+        if (updated.length > 0) { setSelectedRoleId(updated[0].id); await fetchQueue(updated[0].id); }
+        else { setSelectedRoleId(null); setQueue([]); }
+      }
+    }
   };
 
-  return (
-    <main className="max-w-5xl mx-auto px-6 py-12">
-      <div className="flex justify-between items-center mb-8">
-        <h1 className="text-2xl font-bold text-gray-900 m-0">Active roles</h1>
-        <div className="flex gap-3 items-center">
-          <a href="/roles/new" className="bg-gray-900 text-white px-5 py-2.5 rounded-lg no-underline text-sm font-semibold">+ Post a role</a>
-          <button
-            className="border border-gray-300 rounded-md px-3 py-1.5 text-[13px] cursor-pointer bg-white font-medium text-gray-500"
-            onClick={async () => { await supabase.auth.signOut(); window.location.href = '/auth'; }}
-          >
-            Log out
-          </button>
-        </div>
-      </div>
+  const handleDeleteRole = async (roleId: string, roleTitle: string) => {
+    if (!confirm(`Permanently delete "${roleTitle}"? This cannot be undone.`)) return;
+    await supabase.from('review_queue').delete().eq('role_id', roleId);
+    await supabase.from('role_questions').delete().eq('role_id', roleId);
+    await supabase.from('applications').delete().eq('role_id', roleId);
+    await supabase.from('assessments').delete().eq('role_id', roleId);
+    await supabase.from('matches').delete().eq('role_id', roleId);
+    await supabase.from('roles').delete().eq('id', roleId);
+    if (hirerId) {
+      const updated = await fetchRoles(hirerId);
+      if (selectedRoleId === roleId) {
+        if (updated.length > 0) { setSelectedRoleId(updated[0].id); await fetchQueue(updated[0].id); }
+        else { setSelectedRoleId(null); setQueue([]); }
+      }
+    }
+  };
 
-      {/* Platform-level nudge when review rate < 20% */}
-      {avgReviewRate < 0.2 && activeRoles.length > 0 && (
-        <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 mb-6 text-sm text-amber-800" role="status">
-          You have unreviewed candidates waiting. Reviewing helps you find the right match faster.
-        </div>
-      )}
+  // -------------------------------------------------------------------------
+  // Derived state
+  // -------------------------------------------------------------------------
+  const unreviewedQueue = queue.filter(c => c.status === 'unreviewed' || c.status === 'skipped');
+  const skippedQueue = queue.filter(c => c.status === 'skipped');
+  const shortlistedQueue = queue.filter(c => c.status === 'shortlisted');
+  const focusCandidate = unreviewedQueue[queueIndex] ?? null;
+  const selectedRole = roles.find(r => r.id === selectedRoleId);
 
-      {/* Repost Gate Modal */}
-      {gateModal && (
-        <RepostGateModal
-          roleId={gateModal.roleId}
-          roleTitle={gateModal.roleTitle}
-          ghostJobSuspected={gateModal.ghostJobSuspected}
-          onConfirm={(gc, go) => executeRepost(gateModal.roleId, gc, go)}
-          onCancel={() => setGateModal(null)}
-        />
-      )}
+  const scanCandidates = (() => {
+    if (scanFilter === 'skipped') return skippedQueue;
+    if (scanFilter === 'shortlisted') return shortlistedQueue;
+    return queue.filter(c => c.status !== 'passed');
+  })();
 
-      {roles.length === 0 ? (
-        <div className="text-center py-20">
-          <p className="text-lg text-gray-500 mb-4">No roles yet.</p>
-          <a href="/roles/new" className="bg-gray-900 text-white px-5 py-2.5 rounded-lg no-underline text-sm font-semibold">Post your first role</a>
-        </div>
-      ) : (
-        <div className="border border-gray-200 rounded-xl overflow-hidden">
-          <div className="grid grid-cols-[2fr_1.5fr_1fr_1fr_1.5fr] px-5 py-3 bg-gray-50 border-b border-gray-200 text-xs font-semibold text-gray-500 uppercase tracking-wide">
-            <span>Role</span>
-            <span>Status</span>
-            <span>Reviewed</span>
-            <span>Matches</span>
-            <span>Actions</span>
+  // -------------------------------------------------------------------------
+  // Render
+  // -------------------------------------------------------------------------
+  if (loading) return <div className="flex items-center justify-center min-h-screen"><p className="text-gray-400 font-figtree">Loading...</p></div>;
+  if (error) return <div className="flex flex-col items-center justify-center min-h-screen gap-4"><p className="text-red-600">{error}</p><button onClick={init} className="rounded-[var(--radius-md)] px-4 py-2 text-sm font-medium" style={{ background: 'var(--teal)', color: 'white' }}>Retry</button></div>;
+
+  // -------------------------------------------------------------------------
+  // Candidate Detail View
+  // -------------------------------------------------------------------------
+  if (detailCandidate) {
+    const score = computeMatchScore(detailCandidate, roleSkills.required.length || 8);
+    return (
+      <div className="min-h-screen bg-white">
+        <header className="h-[52px] border-b flex items-center justify-between px-6" style={{ borderColor: 'var(--border)' }}>
+          <button className="text-sm text-gray-500 bg-transparent border-none cursor-pointer font-figtree" onClick={() => setDetailCandidate(null)}>← Back to review</button>
+          <span className="text-xs text-gray-400">{selectedRole?.title} · Candidate #{queue.indexOf(detailCandidate) + 1}</span>
+        </header>
+        <div className="max-w-5xl mx-auto px-6 py-8 grid grid-cols-1 md:grid-cols-2 gap-8">
+          {/* Left column */}
+          <div>
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="font-syne text-lg font-extrabold m-0">Candidate #{queue.indexOf(detailCandidate) + 1}</h2>
+              <span className="rounded-full px-3 py-1 text-sm font-bold text-white" style={{ background: 'var(--teal)' }}>{score}%</span>
+            </div>
+
+            {/* Bias banner */}
+            <div className="rounded-[var(--radius-md)] p-3 mb-6 text-xs" style={{ background: 'var(--teal-light)', border: '0.5px solid var(--teal)' }}>
+              <span style={{ color: 'var(--teal-dark)' }}>No name, photo, age, nationality or gender was used in this ranking. Score is based entirely on your questions, weights, and this candidate's responses.</span>
+            </div>
+
+            {/* Matching formula */}
+            <div className="mb-6">
+              <p className="text-[10px] uppercase tracking-wider font-semibold mb-3" style={{ color: 'var(--teal)' }}>Your Matching Formula</p>
+              {[
+                { label: 'Domain Relevance', score: detailCandidate.score_domain_relevance },
+                { label: 'Scale Match', score: detailCandidate.score_scale_match },
+                { label: 'Skills Depth', score: detailCandidate.score_skills_depth },
+                { label: 'Seniority Signals', score: detailCandidate.score_seniority_signals },
+                { label: 'Trajectory', score: detailCandidate.score_trajectory },
+              ].map(dim => (
+                <div key={dim.label} className="flex items-center gap-3 mb-2">
+                  <span className="text-xs text-gray-600 w-32 flex-shrink-0">{dim.label}</span>
+                  <div className="flex-1 h-2 rounded-full bg-gray-100 overflow-hidden">
+                    <div className="h-full rounded-full" style={{ background: 'var(--teal)', width: `${Math.min((dim.score ?? 0) * 33, 100)}%` }} />
+                  </div>
+                  <span className="font-syne text-sm font-bold w-6 text-right" style={{ color: 'var(--teal)' }}>{dim.score ?? 0}</span>
+                </div>
+              ))}
+            </div>
+
+            {/* Skills */}
+            <div className="mb-6">
+              <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-2">Skills</p>
+              <div className="flex flex-wrap gap-1.5">
+                {detailCandidate.skills.map(s => (
+                  <span key={s} className="rounded-full px-2.5 py-1 text-[11px] font-medium" style={{ background: 'var(--teal-light)', color: 'var(--teal-dark)', border: '0.5px solid var(--border)' }}>{s}</span>
+                ))}
+              </div>
+            </div>
+
+            {/* Meta */}
+            <div className="grid grid-cols-2 gap-3 mb-6">
+              <div><span className="text-[10px] uppercase text-gray-400 block">Experience</span><span className="text-sm font-medium">{detailCandidate.years_experience} yrs</span></div>
+              <div><span className="text-[10px] uppercase text-gray-400 block">City</span><span className="text-sm font-medium">{detailCandidate.city}</span></div>
+              <div><span className="text-[10px] uppercase text-gray-400 block">Work pref</span><span className="text-sm font-medium">{detailCandidate.work_preference}</span></div>
+              <div><span className="text-[10px] uppercase text-gray-400 block">MCQ</span><span className="text-sm font-medium">{detailCandidate.mcq_score != null ? `${Math.round(detailCandidate.mcq_score)}%` : '—'}</span></div>
+            </div>
           </div>
-          {roles.map((role) => {
-            const isExpired = new Date(role.expires_at) < new Date();
-            const busy = actionLoading === role.id;
-            const cooldownActive = role.repost_cooldown_until && new Date(role.repost_cooldown_until) > new Date();
-            const repostLimitReached = (role.repost_count ?? 0) >= MAX_REPOSTS;
-            const reviewRatePct = role.review_rate != null ? Math.round(role.review_rate * 100) : null;
 
-            return (
-              <div key={role.id} className={`grid grid-cols-[2fr_1.5fr_1fr_1fr_1.5fr] px-5 py-4 border-b border-gray-100 items-center text-sm text-gray-900 ${!role.is_active ? 'opacity-60' : ''}`}>
-                <span className="flex items-center gap-2 flex-wrap">
-                  <a href={`/roles/${role.id}/review`} className="text-gray-900 no-underline font-semibold">
-                    {role.title}
-                  </a>
-                  {!role.is_active && <span className="text-[11px] font-semibold bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full whitespace-nowrap">Archived</span>}
-                  {role.ghost_job_suspected && (
-                    <span className="text-[11px] font-semibold bg-red-50 text-red-600 px-2 py-0.5 rounded-full whitespace-nowrap" title="This role was flagged as potentially inactive">Ghost flagged</span>
-                  )}
-                  {role.matching_formula_confirmed && (
-                    <span className="text-[11px] font-semibold bg-green-100 text-green-600 px-2 py-0.5 rounded-full whitespace-nowrap" title={`Confirmed on ${role.matching_formula_confirmed_at ? new Date(role.matching_formula_confirmed_at).toLocaleDateString('en-GB') : ''}`}>
-                      Formula confirmed
-                    </span>
-                  )}
-                  {(role.repost_count ?? 0) > 0 && (
-                    <span className="text-[11px] font-semibold bg-blue-50 text-blue-600 px-2 py-0.5 rounded-full whitespace-nowrap">Repost {role.repost_count}</span>
-                  )}
-                </span>
-                <span className="text-sm text-gray-700">
-                  <span className="text-[13px]">{computeExpiryCountdown(role.expires_at)}</span>
-                  {reviewRatePct !== null && (
-                    <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ml-1 ${reviewRatePct >= 50 ? 'bg-green-100 text-green-600' : reviewRatePct >= 20 ? 'bg-amber-50 text-amber-800' : 'bg-red-50 text-red-600'}`}>
-                      {reviewRatePct}% reviewed
-                    </span>
-                  )}
-                  {cooldownActive && (
-                    <div className="text-[11px] text-gray-500 mt-0.5">
-                      {computeCooldownCountdown(role.repost_cooldown_until!)}
-                    </div>
-                  )}
-                </span>
-                <span className="text-sm text-gray-700">{role._reviewed_count}</span>
-                <span className="text-sm text-gray-700">{role._match_count}</span>
-                <span className="text-sm text-gray-700 flex gap-2 flex-wrap">
-                  {repostLimitReached ? (
-                    <a href={`/roles/new`} className="border border-blue-300 rounded-md px-3 py-1.5 text-[13px] cursor-pointer bg-blue-50 font-medium text-blue-600 no-underline text-center">
-                      Create fresh role
-                    </a>
-                  ) : (
-                    <button
-                      className={`border border-gray-300 rounded-md px-3 py-1.5 text-[13px] cursor-pointer bg-white font-medium ${cooldownActive ? 'opacity-50 cursor-not-allowed' : ''}`}
-                      onClick={() => handleRepost(role.id)}
-                      disabled={busy || !!cooldownActive}
-                      aria-label={`Repost ${role.title}`}
-                    >
-                      {busy ? '...' : 'Repost'}
-                    </button>
-                  )}
-                  {role.is_active && (
-                    <button className="border border-red-200 rounded-md px-3 py-1.5 text-[13px] cursor-pointer bg-white font-medium text-red-600" onClick={() => handleArchive(role.id)} disabled={busy} aria-label={`Archive ${role.title}`}>
-                      Archive
-                    </button>
-                  )}
+          {/* Right column */}
+          <div>
+            {/* Voice */}
+            {detailCandidate.raw_transcript && (
+              <div className="mb-6">
+                <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-2">VOICE RESPONSE (TRANSCRIPT)</p>
+                {detailCandidate.filler_word_ratio != null && (
+                  <span className="inline-block rounded-full px-2.5 py-0.5 text-xs font-bold mb-2 text-gray-600 bg-gray-100">Filler ratio: {(detailCandidate.filler_word_ratio * 100).toFixed(1)}%</span>
+                )}
+                <p className="text-sm text-gray-600 leading-relaxed m-0 whitespace-pre-wrap">{detailCandidate.raw_transcript}</p>
+              </div>
+            )}
+
+            {/* CV highlights */}
+            {detailCandidate.extracted_projects.length > 0 && (
+              <div className="mb-6">
+                <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-2">CV Highlights (AI Extracted)</p>
+                {detailCandidate.extracted_projects.slice(0, 5).map((p, i) => (
+                  <div key={i} className="flex items-start gap-2 mb-2">
+                    <span className="w-1.5 h-1.5 rounded-full mt-1.5 flex-shrink-0" style={{ background: 'var(--teal)' }} />
+                    <span className="text-xs text-gray-700">{p.description}{p.scale ? <strong> ({p.scale})</strong> : ''}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Integrity */}
+            {detailCandidate.integrity_score && (
+              <div className="mb-6">
+                <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-2">Assessment Integrity</p>
+                <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                  detailCandidate.integrity_score === 'high_integrity' ? 'text-green-700 bg-green-50'
+                    : detailCandidate.integrity_score === 'medium_integrity' ? 'text-amber-800 bg-amber-50'
+                    : 'text-red-700 bg-red-50'
+                }`}>
+                  {detailCandidate.integrity_score === 'high_integrity' ? '✓ High Integrity' : detailCandidate.integrity_score === 'medium_integrity' ? '~ Medium' : '⚠ Review'}
                 </span>
               </div>
-            );
-          })}
+            )}
+
+            {/* MCQ Breakdown */}
+            {detailCandidate.mcq_breakdown && detailCandidate.mcq_breakdown.length > 0 && (
+              <div className="mb-6">
+                <p className="text-[10px] uppercase tracking-wider font-semibold mb-3" style={{ color: 'var(--teal)' }}>MCQ RESULTS</p>
+                <div className="space-y-4">
+                  {detailCandidate.mcq_breakdown.map((q, i) => (
+                    <div key={i} className="border rounded-lg p-3" style={{ borderColor: 'var(--border)' }}>
+                      <p className="text-xs font-semibold text-gray-900 mb-2">{q.question_text}</p>
+                      <div className="space-y-1 mb-2">
+                        {(['A', 'B', 'C', 'D'] as const).map(letter => {
+                          const optionKey = `option_${letter.toLowerCase()}` as 'option_a' | 'option_b' | 'option_c' | 'option_d';
+                          const optionText = q[optionKey];
+                          const isCorrectAnswer = q.correct_answer === letter;
+                          const isCandidateWrongAnswer = q.candidate_answer === letter && !isCorrectAnswer;
+                          let bgColor = 'transparent';
+                          if (isCorrectAnswer) bgColor = '#DCFCE7';
+                          else if (isCandidateWrongAnswer) bgColor = '#FEE2E2';
+                          return (
+                            <div key={letter} className="flex items-center gap-2 rounded px-2 py-1 text-[11px]" style={{ background: bgColor }}>
+                              <span className="font-semibold text-gray-500 w-4">{letter}.</span>
+                              <span className="text-gray-700">{optionText}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${q.is_correct ? 'text-white' : 'text-white'}`} style={{ background: q.is_correct ? 'var(--teal)' : '#EF4444' }}>
+                          {q.is_correct ? 'Correct' : 'Incorrect'}
+                        </span>
+                        <span className="text-[10px] text-gray-400">{q.points_awarded} / {q.points_possible} pts</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
-      )}
-    </main>
+
+        {/* Audit log footer */}
+        {detailCandidate.decision_id && (
+          <div className="max-w-5xl mx-auto px-6 pb-24">
+            <div className="rounded-[var(--radius-md)] p-3" style={{ background: '#F9FAFB', borderTop: '1px solid var(--border)' }}>
+              <span className="text-[10px] uppercase tracking-wider font-semibold block mb-1" style={{ color: 'var(--teal)' }}>AUDIT LOG</span>
+              <span className="text-[11px] text-gray-500 font-mono">Decision ID: {detailCandidate.decision_id} · Scored {new Date().toISOString().replace('T', ' ').slice(0, 19)} UTC · 90-day retention</span>
+            </div>
+          </div>
+        )}
+
+        {/* Sticky action bar */}
+        <div className="fixed bottom-0 left-0 right-0 bg-white border-t px-6 py-3 flex justify-center gap-4" style={{ borderColor: 'var(--border)' }}>
+          <button className="rounded-[var(--radius-md)] px-6 py-2.5 text-sm font-medium border cursor-pointer bg-white text-gray-600" style={{ borderColor: 'var(--border)' }} onClick={() => handleAction(detailCandidate, 'pass')} disabled={deciding}>← Pass</button>
+          <button className="rounded-[var(--radius-md)] px-6 py-2.5 text-sm font-semibold text-white cursor-pointer border-none" style={{ background: 'var(--teal)' }} onClick={() => handleAction(detailCandidate, 'shortlist')} disabled={deciding}>Shortlist →</button>
+        </div>
+      </div>
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Main 3-column layout
+  // -------------------------------------------------------------------------
+  return (
+    <div className="min-h-screen" style={{ background: 'var(--bg-tertiary)' }}>
+      {/* Top bar */}
+      <header className="h-[52px] bg-white flex items-center justify-between px-6 sticky top-0 z-40" style={{ borderBottom: '0.5px solid var(--border)' }}>
+        <h1 className="font-syne text-base font-extrabold m-0">Cut<span style={{ color: 'var(--teal)' }}>The</span>Crap</h1>
+        <a href="/roles/new" className="rounded-[var(--radius-md)] px-4 py-2 text-sm font-semibold no-underline text-white" style={{ background: 'var(--teal)' }}>+ Post role</a>
+      </header>
+
+      <div className="grid grid-cols-[220px_1fr_220px] h-[calc(100vh-52px)]" style={{ borderLeft: '0.5px solid var(--border)', borderRight: '0.5px solid var(--border)' }}>
+        {/* ----------------------------------------------------------------- */}
+        {/* LEFT PANEL — Roles */}
+        {/* ----------------------------------------------------------------- */}
+        <aside className="bg-white p-4 overflow-y-auto" style={{ borderRight: '0.5px solid var(--border)' }}>
+          <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-3 m-0">Your Roles</p>
+
+          {roles.length === 0 ? (
+            <p className="text-xs text-gray-400">No roles yet.</p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {roles.map(role => {
+                const isActive = role.id === selectedRoleId;
+                const progress = expiryProgress(role.posted_at, role.expires_at);
+                const urgent = isUnder2Days(role.expires_at);
+                return (
+                  <div
+                    key={role.id}
+                    className="rounded-[var(--radius-lg)] p-3 cursor-pointer transition-all"
+                    style={{
+                      background: isActive ? 'var(--teal-light)' : 'white',
+                      border: isActive ? '0.5px solid var(--teal)' : '0.5px solid var(--border)',
+                    }}
+                    onClick={() => switchRole(role.id)}
+                  >
+                    <p className="text-[13px] font-semibold m-0 leading-tight" style={{ color: isActive ? 'var(--teal-dark)' : '#1a1a1a' }}>{role.title}</p>
+                    <div className="flex items-center gap-2 mt-1.5">
+                      <span className="text-[11px] font-semibold rounded-full px-2 py-0.5" style={{
+                        background: role._waiting_count > 15 ? '#FEF3C7' : role._waiting_count > 0 ? 'var(--teal-light)' : '#F3F4F6',
+                        color: role._waiting_count > 15 ? 'var(--amber-dark)' : role._waiting_count > 0 ? 'var(--teal)' : '#9CA3AF',
+                      }}>
+                        {role._waiting_count}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-gray-400 m-0 mt-1.5">{expiryText(role.expires_at)}</p>
+                    {/* Expiry progress bar */}
+                    <div className="h-[2px] rounded-full bg-gray-100 mt-1.5 overflow-hidden">
+                      <div className="h-full rounded-full transition-all" style={{ width: `${progress * 100}%`, background: urgent ? 'var(--amber)' : 'var(--teal)' }} />
+                    </div>
+                    {/* Role actions */}
+                    <div className="flex gap-1 mt-2">
+                      <a href={`/roles/${role.id}/edit`} className="text-[11px] text-gray-400 hover:text-gray-700 no-underline" title="Edit" onClick={(e) => e.stopPropagation()}>✏️</a>
+                      {role._waiting_count > 0 && (
+                        <button className="text-[11px] text-gray-400 hover:text-gray-700 bg-transparent border-none cursor-pointer p-0" title="Export CSV" onClick={(e) => { e.stopPropagation(); handleExportCsv(role.id, role.title); }}>📥</button>
+                      )}
+                      <button className="text-[11px] text-gray-400 hover:text-gray-700 bg-transparent border-none cursor-pointer p-0" title="Archive" onClick={(e) => { e.stopPropagation(); handleArchiveRole(role.id); }}>📦</button>
+                      <button className="text-[11px] text-gray-400 hover:text-red-600 bg-transparent border-none cursor-pointer p-0" title="Delete" onClick={(e) => { e.stopPropagation(); handleDeleteRole(role.id, role.title); }}>🗑️</button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <a href="/roles/new" className="flex items-center gap-2 mt-4 text-xs font-medium no-underline" style={{ color: 'var(--teal)' }}>
+            <span className="w-5 h-5 rounded-full flex items-center justify-center text-white text-xs" style={{ background: 'var(--teal)' }}>+</span>
+            Add another role
+          </a>
+        </aside>
+
+        {/* ----------------------------------------------------------------- */}
+        {/* CENTER — Review Feed */}
+        {/* ----------------------------------------------------------------- */}
+        <div className="p-6 overflow-y-auto">
+          {/* Toolbar */}
+          <div className="flex items-center justify-between mb-4">
+            {roles.length > 0 && (
+              <select
+                value={selectedRoleId ?? ''}
+                onChange={(e) => switchRole(e.target.value)}
+                className="rounded-[var(--radius-md)] px-3 py-2 text-sm font-medium bg-white outline-none flex-1 max-w-xs"
+                style={{ border: '0.5px solid var(--border)' }}
+              >
+                {roles.map(r => (
+                  <option key={r.id} value={r.id}>{r.title} — {r._waiting_count} waiting</option>
+                ))}
+              </select>
+            )}
+            <div className="flex rounded-[var(--radius-md)] overflow-hidden ml-3" style={{ border: '0.5px solid var(--border)' }}>
+              <button className={`px-3 py-1.5 text-xs font-medium border-none cursor-pointer ${viewMode === 'focus' ? 'text-white' : 'bg-white text-gray-600'}`} style={viewMode === 'focus' ? { background: 'var(--teal)' } : {}} onClick={() => setViewMode('focus')}>Focus</button>
+              <button className={`px-3 py-1.5 text-xs font-medium border-none cursor-pointer ${viewMode === 'scan' ? 'text-white' : 'bg-white text-gray-600'}`} style={viewMode === 'scan' ? { background: 'var(--teal)' } : {}} onClick={() => setViewMode('scan')}>Scan</button>
+            </div>
+          </div>
+
+          {/* No roles state */}
+          {roles.length === 0 ? (
+            <div className="text-center py-20">
+              <p className="font-syne text-xl font-bold mb-2">No roles yet</p>
+              <p className="text-sm text-gray-500 mb-6">Post your first role to start receiving candidates.</p>
+              <a href="/roles/new" className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-semibold no-underline text-white" style={{ background: 'var(--teal)' }}>+ Post a role</a>
+            </div>
+          ) : viewMode === 'focus' ? (
+            /* ---- FOCUS MODE ---- */
+            <>
+              {!focusCandidate ? (
+                /* Empty / all caught up */
+                <div className="text-center py-16 bg-white rounded-[var(--radius-lg)]" style={{ border: '0.5px solid var(--border)' }}>
+                  <div className="w-11 h-11 rounded-full mx-auto mb-3 flex items-center justify-center" style={{ background: 'var(--teal-light)' }}>
+                    <span style={{ color: 'var(--teal)' }} className="text-xl">✓</span>
+                  </div>
+                  <p className="font-syne text-base font-bold mb-1">All caught up</p>
+                  <p className="text-xs text-gray-500">{selectedRole?.title}</p>
+                  <div className="flex justify-center gap-4 mt-4 text-[11px] text-gray-400">
+                    <span>{shortlistedQueue.length} shortlisted</span>
+                    <span>{skippedQueue.length} skipped</span>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Header row */}
+                  <div className="flex justify-between items-center mb-3">
+                    <span className="font-syne text-[11px] uppercase tracking-wider text-gray-400">Candidate #{queueIndex + 1}</span>
+                    <span className="text-xs text-gray-400"><span className="font-semibold" style={{ color: 'var(--teal)' }}>{unreviewedQueue.length - queueIndex}</span> remaining</span>
+                  </div>
+
+                  {/* Candidate card */}
+                  <div className="bg-white rounded-[var(--radius-lg)] p-6 cursor-pointer" style={{ border: '0.5px solid var(--border)' }} onClick={() => setDetailCandidate(focusCandidate)}>
+                    {/* Score row */}
+                    <div className="flex items-center gap-5 mb-5">
+                      <ScoreRing score={computeMatchScore(focusCandidate, roleSkills.required.length || 8)} />
+                      <div className="flex-1 space-y-1.5">
+                        {[
+                          { label: 'Domain', score: focusCandidate.score_domain_relevance },
+                          { label: 'Skills', score: focusCandidate.score_skills_depth },
+                          { label: 'Scale', score: focusCandidate.score_scale_match },
+                        ].map(dim => (
+                          <div key={dim.label} className="flex items-center gap-2">
+                            <span className="text-[10px] text-gray-400 w-12">{dim.label}</span>
+                            <div className="flex-1 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+                              <div className="h-full rounded-full" style={{ background: 'var(--teal)', width: `${Math.min((dim.score ?? 0) * 33, 100)}%` }} />
+                            </div>
+                            <span className="text-[10px] font-bold" style={{ color: 'var(--teal)' }}>{dim.score ?? 0}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* AI Summary */}
+                    {focusCandidate.raw_transcript && (
+                      <div className="mb-4">
+                        <p className="text-[10px] uppercase tracking-wider font-semibold mb-1" style={{ color: 'var(--teal)' }}>VOICE RESPONSE (TRANSCRIPT)</p>
+                        <p className="text-xs text-gray-500 leading-relaxed m-0 line-clamp-3">{focusCandidate.raw_transcript}</p>
+                      </div>
+                    )}
+
+                    {/* Skill tags */}
+                    <div className="flex flex-wrap gap-1.5 mb-4">
+                      {focusCandidate.skills.map(s => (
+                        <span key={s} className="rounded-full px-2.5 py-0.5 text-[10px] font-medium bg-gray-50 text-gray-600" style={{ border: '0.5px solid var(--border)' }}>{s}</span>
+                      ))}
+                    </div>
+
+                    {/* Meta */}
+                    <div className="flex gap-4 text-[11px] text-gray-400">
+                      <span>{focusCandidate.years_experience} yrs exp</span>
+                      <span>{focusCandidate.city}</span>
+                      <span>{focusCandidate.work_preference}</span>
+                      {focusCandidate.mcq_score != null && <span>MCQ {Math.round(focusCandidate.mcq_score)}%</span>}
+                    </div>
+                  </div>
+
+                  {/* Action buttons */}
+                  <div className="flex justify-center gap-3 mt-5">
+                    <button className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-medium bg-white cursor-pointer" style={{ border: '0.5px solid var(--border)', color: '#6B7280' }} onClick={() => handleAction(null, 'pass')} disabled={deciding}>← Pass</button>
+                    <button className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-medium bg-white cursor-pointer" style={{ border: '0.5px solid var(--amber)', color: 'var(--amber-dark)' }} onClick={() => handleAction(null, 'skip')} disabled={deciding}>⟳ Skip</button>
+                    <button className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-semibold text-white cursor-pointer border-none" style={{ background: 'var(--teal)' }} onClick={() => handleAction(null, 'shortlist')} disabled={deciding}>Shortlist →</button>
+                  </div>
+                  <p className="text-center text-[11px] text-gray-400 mt-2">← Pass · Space Skip · → Shortlist</p>
+                </>
+              )}
+            </>
+          ) : (
+            /* ---- SCAN MODE ---- */
+            <>
+              {/* Filter tabs */}
+              <div className="flex items-center gap-3 mb-3">
+                {(['all', 'skipped', 'shortlisted'] as ScanFilter[]).map(f => (
+                  <button key={f} className={`text-xs font-medium px-3 py-1.5 rounded-full border-none cursor-pointer ${scanFilter === f ? 'text-white' : 'bg-white text-gray-600'}`} style={scanFilter === f ? { background: 'var(--teal)' } : { border: '0.5px solid var(--border)' }} onClick={() => setScanFilter(f)}>
+                    {f === 'all' ? `All (${queue.filter(c => c.status !== 'passed').length})` : f === 'skipped' ? `Skipped (${skippedQueue.length})` : `Shortlisted (${shortlistedQueue.length})`}
+                  </button>
+                ))}
+              </div>
+
+              {/* Queue meta */}
+              <p className="text-xs text-gray-400 mb-4">
+                {unreviewedQueue.length} to review · {shortlistedQueue.length} shortlisted · {skippedQueue.length > 0 && <span style={{ color: 'var(--amber-dark)' }}>{skippedQueue.length} skipped</span>}
+                {selectedRole && <span> — review before {expiryText(selectedRole.expires_at)}</span>}
+              </p>
+
+              {/* Card grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                {scanCandidates.map((c, i) => {
+                  const score = computeMatchScore(c, roleSkills.required.length || 8);
+                  const isSkipped = c.status === 'skipped';
+                  const isShortlisted = c.status === 'shortlisted';
+                  return (
+                    <div
+                      key={c.queue_id}
+                      className="rounded-[var(--radius-lg)] p-4 cursor-pointer transition-all"
+                      style={{
+                        background: isShortlisted ? 'var(--teal-light)' : 'white',
+                        border: isShortlisted ? '0.5px solid var(--teal)' : isSkipped ? '0.5px dashed var(--border)' : '0.5px solid var(--border)',
+                        opacity: isSkipped ? 0.7 : 1,
+                      }}
+                      onClick={() => setDetailCandidate(c)}
+                    >
+                      <div className="flex justify-between items-center mb-2">
+                        <span className="text-[11px] text-gray-400">Candidate #{i + 1}</span>
+                        <div className="text-right">
+                          <span className="font-syne text-lg font-extrabold" style={{ color: 'var(--teal)' }}>{score}%</span>
+                          <span className="block text-[9px] uppercase text-gray-400">match</span>
+                        </div>
+                      </div>
+                      {c.raw_transcript && <p className="text-[11px] text-gray-500 m-0 mb-2 line-clamp-2">{c.raw_transcript}</p>}
+                      <div className="flex flex-wrap gap-1 mb-3">
+                        {c.skills.slice(0, 3).map(s => (
+                          <span key={s} className="rounded-full px-2 py-0.5 text-[10px] bg-gray-50 text-gray-600" style={{ border: '0.5px solid var(--border)' }}>{s}</span>
+                        ))}
+                      </div>
+                      {/* Footer */}
+                      {isShortlisted ? (
+                        <div className="text-[11px] font-semibold flex items-center gap-1" style={{ color: 'var(--teal)' }}>● Shortlisted</div>
+                      ) : (
+                        <div className="flex gap-1.5">
+                          <button className="text-[10px] px-2 py-1 rounded bg-white cursor-pointer" style={{ border: '0.5px solid var(--border)', color: '#6B7280' }} onClick={(e) => { e.stopPropagation(); handleAction(c, 'pass'); }}>Pass</button>
+                          {isSkipped ? (
+                            <button className="text-[10px] px-2 py-1 rounded cursor-pointer border-none" style={{ background: 'var(--teal-light)', color: 'var(--teal)' }} onClick={(e) => { e.stopPropagation(); setQueue(prev => prev.map(q => q.queue_id === c.queue_id ? { ...q, status: 'unreviewed' } : q)); }}>↩ Unskip</button>
+                          ) : (
+                            <button className="text-[10px] px-2 py-1 rounded bg-white cursor-pointer" style={{ border: '0.5px solid var(--amber)', color: 'var(--amber-dark)' }} onClick={(e) => { e.stopPropagation(); handleAction(c, 'skip'); }}>Skip</button>
+                          )}
+                          <button className="text-[10px] px-2 py-1 rounded text-white cursor-pointer border-none" style={{ background: 'var(--teal)' }} onClick={(e) => { e.stopPropagation(); handleAction(c, 'shortlist'); }}>Shortlist</button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* ----------------------------------------------------------------- */}
+        {/* RIGHT PANEL — Matches */}
+        {/* ----------------------------------------------------------------- */}
+        <aside className="bg-white p-4 overflow-y-auto" style={{ borderLeft: '0.5px solid var(--border)' }}>
+          <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-3 m-0">Matches — {matches.length}</p>
+
+          {matches.length === 0 ? (
+            <p className="text-xs text-gray-400">No matches yet. Keep reviewing.</p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {matches.map(m => {
+                const isToday = new Date(m.matched_at).toDateString() === new Date().toDateString();
+                return (
+                  <div key={m.id} className="rounded-[var(--radius-lg)] p-3" style={{ border: '0.5px solid var(--border)' }}>
+                    <p className="text-[10px] text-gray-400 m-0 mb-0.5">{m.role_title}</p>
+                    <div className="flex items-center gap-1.5">
+                      {isToday && <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: 'var(--teal)' }} />}
+                      <span className="text-[13px] font-semibold">{m.candidate_first_name}{m.candidate_last_initial ? ` ${m.candidate_last_initial}.` : ''}</span>
+                    </div>
+                    {m.relay_email && (
+                      <p className="text-[10px] m-0 mt-1 truncate" style={{ color: 'var(--teal)' }}>{m.relay_email}</p>
+                    )}
+                    <div className="flex justify-between items-center mt-1.5">
+                      <span className="text-[10px] text-gray-400">{new Date(m.matched_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>
+                    </div>
+                    {m.outreach_status === 'not_contacted' && m.relay_email && (
+                      <button
+                        onClick={async () => {
+                          try {
+                            const { data: { session } } = await supabase.auth.getSession();
+                            if (!session) return;
+                            await fetch(edgeFunctionUrl('match-outreach'), {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+                              body: JSON.stringify({ match_id: m.id, action: 'outreach' }),
+                            });
+                            setMatches(prev => prev.map(match => match.id === m.id ? { ...match, outreach_status: 'outreach_sent', outreach_sent_at: new Date().toISOString() } : match));
+                            window.location.href = `mailto:${m.relay_email}`;
+                          } catch { /* non-fatal */ }
+                        }}
+                        className="block mt-2 w-full text-center rounded-[var(--radius-md)] py-1.5 text-[11px] font-medium cursor-pointer bg-white"
+                        style={{ border: '0.5px solid var(--teal)', color: 'var(--teal)' }}
+                      >
+                        Reach out
+                      </button>
+                    )}
+                    {m.outreach_status === 'outreach_sent' && (
+                      <div className="mt-1.5">
+                        <p className="text-[10px] text-gray-400 m-0">Outreach sent {m.outreach_sent_at ? new Date(m.outreach_sent_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''}</p>
+                        <button
+                          onClick={async () => {
+                            try {
+                              const { data: { session } } = await supabase.auth.getSession();
+                              if (!session) return;
+                              await fetch(edgeFunctionUrl('match-outreach'), {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+                                body: JSON.stringify({ match_id: m.id, action: 'replied' }),
+                              });
+                              setMatches(prev => prev.map(match => match.id === m.id ? { ...match, outreach_status: 'replied', replied_at: new Date().toISOString() } : match));
+                            } catch { /* non-fatal */ }
+                          }}
+                          className="text-[10px] mt-1 bg-transparent border-none cursor-pointer p-0 underline"
+                          style={{ color: 'var(--teal)' }}
+                        >
+                          Mark as replied
+                        </button>
+                      </div>
+                    )}
+                    {m.outreach_status === 'replied' && (
+                      <div className="flex items-center gap-1 mt-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-green-500" />
+                        <span className="text-[10px] text-green-700">Replied {m.replied_at ? new Date(m.replied_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
   );
 }

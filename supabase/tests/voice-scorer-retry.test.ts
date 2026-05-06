@@ -5,14 +5,14 @@
  * the logic in supabase/functions/voice-scorer/index.ts, without any Deno or
  * network dependencies.
  *
- * Requirements: 4.10, 22.2
+ * Requirements: 4.10
  */
 
 // ---------------------------------------------------------------------------
 // Constants — mirror the values in voice-scorer/index.ts
 // ---------------------------------------------------------------------------
 
-const CLAUDE_SCHEMA_RETRY_LIMIT = 3;
+const DEEPGRAM_RETRY_LIMIT = 3;
 const JOB_MAX_ATTEMPTS = 3;
 
 // ---------------------------------------------------------------------------
@@ -20,16 +20,16 @@ const JOB_MAX_ATTEMPTS = 3;
 // ---------------------------------------------------------------------------
 
 /**
- * Simulates the Claude schema retry loop.
+ * Simulates the Deepgram retry loop.
  * Iterates through `responses` up to `maxRetries` times.
- * Returns on the first valid response, or exhausts all retries.
+ * Returns on the first successful response, or exhausts all retries.
  */
-function simulateClaudeRetry(
-  responses: Array<{ valid: boolean }>,
+function simulateDeepgramRetry(
+  responses: Array<{ success: boolean }>,
   maxRetries: number
 ): { succeeded: boolean; attemptsUsed: number } {
   for (let i = 0; i < maxRetries; i++) {
-    if (responses[i]?.valid) {
+    if (responses[i]?.success) {
       return { succeeded: true, attemptsUsed: i + 1 };
     }
   }
@@ -54,41 +54,76 @@ function shouldNotifyCandidate(currentAttemptCount: number, maxAttempts: number)
   return currentAttemptCount + 1 >= maxAttempts;
 }
 
+/**
+ * Simulates filler word ratio calculation.
+ * Mirrors calculateFillerWordRatio from voice-scorer/index.ts.
+ */
+function calculateFillerWordRatio(transcript: string): number {
+  if (!transcript || transcript.trim().length === 0) return 0;
+
+  const FILLER_WORDS = [
+    'um', 'uh', 'er', 'ah', 'like', 'you know', 'basically',
+    'actually', 'literally', 'right', 'so', 'well', 'I mean',
+  ];
+
+  const words = transcript.toLowerCase().split(/\s+/).filter(w => w.length > 0);
+  const totalWords = words.length;
+  if (totalWords === 0) return 0;
+
+  let fillerCount = 0;
+  const text = transcript.toLowerCase();
+
+  for (const filler of FILLER_WORDS) {
+    if (filler.includes(' ')) {
+      const regex = new RegExp(`\\b${filler}\\b`, 'gi');
+      const matches = text.match(regex);
+      if (matches) fillerCount += matches.length;
+    } else {
+      for (const word of words) {
+        const clean = word.replace(/[^a-z]/g, '');
+        if (clean === filler) fillerCount++;
+      }
+    }
+  }
+
+  return Math.min(fillerCount / totalWords, 1.0);
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
-describe('Claude schema validation retry logic (Requirement 22.2)', () => {
-  it('succeeds on attempt 1 when the first response is valid', () => {
-    const responses = [{ valid: true }, { valid: false }, { valid: false }];
-    const result = simulateClaudeRetry(responses, CLAUDE_SCHEMA_RETRY_LIMIT);
+describe('Deepgram transcription retry logic', () => {
+  it('succeeds on attempt 1 when the first response is successful', () => {
+    const responses = [{ success: true }, { success: false }, { success: false }];
+    const result = simulateDeepgramRetry(responses, DEEPGRAM_RETRY_LIMIT);
     expect(result.succeeded).toBe(true);
     expect(result.attemptsUsed).toBe(1);
   });
 
-  it('succeeds on attempt 2 when the first response is invalid and the second is valid', () => {
-    const responses = [{ valid: false }, { valid: true }, { valid: false }];
-    const result = simulateClaudeRetry(responses, CLAUDE_SCHEMA_RETRY_LIMIT);
+  it('succeeds on attempt 2 when the first response fails and the second succeeds', () => {
+    const responses = [{ success: false }, { success: true }, { success: false }];
+    const result = simulateDeepgramRetry(responses, DEEPGRAM_RETRY_LIMIT);
     expect(result.succeeded).toBe(true);
     expect(result.attemptsUsed).toBe(2);
   });
 
-  it('succeeds on attempt 3 when the first two responses are invalid and the third is valid', () => {
-    const responses = [{ valid: false }, { valid: false }, { valid: true }];
-    const result = simulateClaudeRetry(responses, CLAUDE_SCHEMA_RETRY_LIMIT);
+  it('succeeds on attempt 3 when the first two responses fail and the third succeeds', () => {
+    const responses = [{ success: false }, { success: false }, { success: true }];
+    const result = simulateDeepgramRetry(responses, DEEPGRAM_RETRY_LIMIT);
     expect(result.succeeded).toBe(true);
     expect(result.attemptsUsed).toBe(3);
   });
 
-  it('fails after 3 attempts when all responses are invalid', () => {
-    const responses = [{ valid: false }, { valid: false }, { valid: false }];
-    const result = simulateClaudeRetry(responses, CLAUDE_SCHEMA_RETRY_LIMIT);
+  it('fails after 3 attempts when all responses fail', () => {
+    const responses = [{ success: false }, { success: false }, { success: false }];
+    const result = simulateDeepgramRetry(responses, DEEPGRAM_RETRY_LIMIT);
     expect(result.succeeded).toBe(false);
     expect(result.attemptsUsed).toBe(3);
   });
 
-  it('CLAUDE_SCHEMA_RETRY_LIMIT constant equals 3', () => {
-    expect(CLAUDE_SCHEMA_RETRY_LIMIT).toBe(3);
+  it('DEEPGRAM_RETRY_LIMIT constant equals 3', () => {
+    expect(DEEPGRAM_RETRY_LIMIT).toBe(3);
   });
 });
 
@@ -125,5 +160,38 @@ describe('Failure notification trigger (Requirement 4.10)', () => {
 
   it('shouldNotifyCandidate(attemptCount=0, maxAttempts=3) → false (still retrying)', () => {
     expect(shouldNotifyCandidate(0, 3)).toBe(false);
+  });
+});
+
+describe('Filler word ratio calculation', () => {
+  it('returns 0 for empty transcript', () => {
+    expect(calculateFillerWordRatio('')).toBe(0);
+    expect(calculateFillerWordRatio('   ')).toBe(0);
+  });
+
+  it('returns 0 for transcript with no filler words', () => {
+    const transcript = 'I built a distributed system that handled ten thousand requests per second';
+    expect(calculateFillerWordRatio(transcript)).toBe(0);
+  });
+
+  it('detects single-word fillers', () => {
+    const transcript = 'um I um built um a system';
+    const ratio = calculateFillerWordRatio(transcript);
+    expect(ratio).toBeGreaterThan(0);
+    // 3 fillers out of 7 words ≈ 0.43
+    expect(ratio).toBeCloseTo(3 / 7, 2);
+  });
+
+  it('ratio is always between 0 and 1', () => {
+    const transcript = 'um uh er ah like basically actually literally';
+    const ratio = calculateFillerWordRatio(transcript);
+    expect(ratio).toBeGreaterThanOrEqual(0);
+    expect(ratio).toBeLessThanOrEqual(1);
+  });
+
+  it('detects multi-word fillers like "you know"', () => {
+    const transcript = 'you know I think you know it works';
+    const ratio = calculateFillerWordRatio(transcript);
+    expect(ratio).toBeGreaterThan(0);
   });
 });

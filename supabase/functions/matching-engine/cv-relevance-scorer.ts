@@ -1,10 +1,10 @@
 /**
- * cv-relevance-scorer.ts — Structured five-criterion CV relevance scoring
+ * cv-relevance-scorer.ts — Deterministic rules-based dimension scoring
  *
- * Calls Claude (claude-sonnet-4-20250514, temperature 0, top_k 1) with a
- * five-criterion rubric. Returns discrete integer scores per criterion.
- * The weighted CV relevance score is computed in application code using
- * the role's configured weights.
+ * Replaces the previous Claude-based scoring with pure functions that
+ * score candidates against role rubrics using structured candidate data.
+ *
+ * No Claude. No AI. No non-determinism. Same inputs → same outputs, always.
  *
  * Requirements: 36.6, 36.7, 36.10, 36.14
  */
@@ -13,16 +13,217 @@
 // Types
 // ---------------------------------------------------------------------------
 
-/** Raw criterion scores returned by Claude. */
-export interface CriterionScores {
-  domain_relevance: number;  // 0, 1, or 2
-  scale_match: number;       // 0, 1, or 2
-  skills_depth: number;      // 0, 1, or 2
-  seniority_signals: number; // 0, 1, or 2
-  trajectory: number;        // 0 or 1
+export interface DimensionScores {
+  domain_relevance: number;  // 0-100
+  skills_depth: number;      // 0-100
+  seniority_signals: number; // 0-100
+  scale_match: number;       // 0-100
+  trajectory: number;        // 0-100
+  leadership: number;        // 0-100 (stored for audit, not in weight sum yet)
 }
 
-/** Weight configuration stored on the role. */
+export interface DimensionWeights {
+  domain_relevance: number;
+  skills_depth: number;
+  seniority_signals: number;
+  scale_match: number;
+  trajectory: number;
+}
+
+export interface ScoringRubric {
+  seniority: string;
+  leadership: string;
+  trajectory: string;
+  scale: string;
+}
+
+export interface CandidateData {
+  skills: string[];
+  years_experience: string;
+  extracted_scale: string | null;
+  extracted_experience_timeline: Array<{ domain: string; years: number }>;
+  leadership_signals: {
+    team_size_managed: number;
+    hired_team: boolean;
+    cross_functional: boolean;
+    budget_ownership: boolean;
+    mentoring: boolean;
+    stakeholder_management: boolean;
+  };
+}
+
+export interface RoleData {
+  required_skills: string[];
+  scoring_rubric: ScoringRubric;
+}
+
+// ---------------------------------------------------------------------------
+// Rubric definitions
+// ---------------------------------------------------------------------------
+
+const SENIORITY_RUBRIC: Record<string, { ideal: string[]; good: string[]; weak: string[] }> = {
+  junior:    { ideal: ["0-2"],        good: ["3-5"],         weak: ["6-10","10+"] },
+  mid:       { ideal: ["3-5"],        good: ["0-2","6-10"],  weak: ["10+"]        },
+  senior:    { ideal: ["6-10"],       good: ["3-5","10+"],   weak: ["0-2"]        },
+  principal: { ideal: ["10+"],        good: ["6-10"],        weak: ["0-2","3-5"]  },
+};
+
+const SCALE_RUBRIC: Record<string, { ideal: string[]; good: string[]; weak: string[] }> = {
+  early:      { ideal: ["early"],      good: ["growth"],              weak: ["series_b","enterprise"] },
+  growth:     { ideal: ["growth"],     good: ["early","series_b"],    weak: ["enterprise"]            },
+  series_b:   { ideal: ["series_b"],   good: ["growth","enterprise"], weak: ["early"]                 },
+  enterprise: { ideal: ["enterprise"], good: ["series_b"],            weak: ["early","growth"]        },
+};
+
+// ---------------------------------------------------------------------------
+// Scoring helpers
+// ---------------------------------------------------------------------------
+
+function scoreFromRubric(actual: string, rubric: { ideal: string[]; good: string[]; weak: string[] }): number {
+  if (rubric.ideal.includes(actual)) return 90;
+  if (rubric.good.includes(actual))  return 65;
+  return 30;
+}
+
+// extracted_scale is a curated summary from CV onboarding extraction
+// e.g. "Series B fintech, ~200 employees" — not raw CV text
+// regex matches are safe against this controlled input
+function normaliseScale(extracted_scale: string): string {
+  const s = (extracted_scale || "").toLowerCase();
+  if (s.includes("enterprise") || /[1-9]\d{3,}/.test(s)) return "enterprise";
+  if (s.includes("series b") || s.includes("series c") || /[1-9]\d{2}/.test(s)) return "series_b";
+  if (s.includes("series a") || s.includes("growth") || s.includes("startup") || /\d{2}/.test(s)) return "growth";
+  return "early";
+}
+
+function scoreDomainFit(candidate_skills: string[], required_skills: string[]): number {
+  if (!required_skills?.length) return 50;
+  const normalise = (s: string) => s.toLowerCase().trim();
+  const matches = candidate_skills.filter(cs =>
+    required_skills.some(rs => normalise(rs) === normalise(cs))
+  ).length;
+  return Math.round((matches / required_skills.length) * 100);
+}
+
+function scoreSkillsDepth(
+  candidate_skills: string[],
+  required_skills: string[],
+  experience_timeline: Array<{ domain: string; years: number }>
+): number {
+  const overlap = scoreDomainFit(candidate_skills, required_skills);
+  // bonus for years spent in matching domains
+  const totalYearsInDomain = experience_timeline
+    .filter(e => required_skills.some(s =>
+      e.domain.toLowerCase().includes(s.toLowerCase())
+    ))
+    .reduce((sum, e) => sum + e.years, 0);
+  const depthBonus = Math.min(totalYearsInDomain * 3, 20); // max 20pt bonus
+  return Math.min(overlap + depthBonus, 100);
+}
+
+// v1 proxy: uses domain count as trajectory signal
+// known limitation: lateral moves count same as upward progression
+// upgrade path: extract explicit promotion signals at onboarding
+function scoreTrajectory(
+  experience_timeline: Array<{ domain: string; years: number }>,
+  tier: string
+): number {
+  const jobs = experience_timeline?.length || 0;
+  switch(tier) {
+    case "ic_only":      return jobs <= 1 ? 90 : jobs === 2 ? 55 : 30;
+    case "ic_lead":      return jobs >= 2 ? 90 : 50;
+    case "ic_lead_head": return jobs >= 3 ? 90 : jobs === 2 ? 60 : 30;
+    case "founder":      return 55; // insufficient signal, neutral
+    default:             return 50;
+  }
+}
+
+function scoreLeadership(
+  signals: CandidateData['leadership_signals'],
+  tier: string
+): number {
+  let composite = 0;
+  composite += Math.min(signals.team_size_managed * 3, 40);
+  if (signals.hired_team)              composite += 15;
+  if (signals.cross_functional)        composite += 15;
+  if (signals.budget_ownership)        composite += 10;
+  if (signals.mentoring)               composite += 10;
+  if (signals.stakeholder_management)  composite += 10;
+  composite = Math.min(composite, 100);
+
+  const tierThresholds: Record<string, { ideal: [number, number]; over_penalty: number }> = {
+    individual:    { ideal: [0, 20],   over_penalty: 0.8 },
+    tech_lead:     { ideal: [21, 50],  over_penalty: 0.9 },
+    manager:       { ideal: [51, 80],  over_penalty: 0.95 },
+    senior_leader: { ideal: [81, 100], over_penalty: 1.0 },
+  };
+
+  const threshold = tierThresholds[tier] ?? tierThresholds.individual;
+  const [min, max] = threshold.ideal;
+
+  if (composite >= min && composite <= max) return composite;
+  if (composite < min) return Math.round(composite * 0.7);
+  return Math.round(composite * threshold.over_penalty);
+}
+
+// ---------------------------------------------------------------------------
+// Main scoring functions
+// ---------------------------------------------------------------------------
+
+export function scoreCandidate(candidate: CandidateData, role: RoleData): DimensionScores {
+  const rubric = role.scoring_rubric || { seniority: 'mid', leadership: 'individual', trajectory: 'ic_lead', scale: 'growth' };
+
+  return {
+    domain_relevance: scoreDomainFit(candidate.skills || [], role.required_skills || []),
+    skills_depth: scoreSkillsDepth(
+      candidate.skills || [],
+      role.required_skills || [],
+      candidate.extracted_experience_timeline || []
+    ),
+    seniority_signals: scoreFromRubric(
+      candidate.years_experience,
+      SENIORITY_RUBRIC[rubric.seniority] || SENIORITY_RUBRIC.mid
+    ),
+    scale_match: scoreFromRubric(
+      normaliseScale(candidate.extracted_scale || ''),
+      SCALE_RUBRIC[rubric.scale] || SCALE_RUBRIC.growth
+    ),
+    trajectory: scoreTrajectory(
+      candidate.extracted_experience_timeline || [],
+      rubric.trajectory || 'ic_lead'
+    ),
+    leadership: scoreLeadership(
+      candidate.leadership_signals || {
+        team_size_managed: 0, hired_team: false, cross_functional: false,
+        budget_ownership: false, mentoring: false, stakeholder_management: false,
+      },
+      rubric.leadership || 'individual'
+    ),
+  };
+}
+
+/**
+ * Replaces computeWeightedCvRelevance.
+ * Accepts 0-100 dimension scores, weights summing to 100.
+ * Returns final match % as 0-100 integer.
+ */
+export function computeMatchPct(scores: DimensionScores, weights: DimensionWeights): number {
+  const weighted =
+    (scores.domain_relevance  * weights.domain_relevance)  +
+    (scores.skills_depth      * weights.skills_depth)      +
+    (scores.seniority_signals * weights.seniority_signals) +
+    (scores.scale_match       * weights.scale_match)       +
+    (scores.trajectory        * weights.trajectory);
+  // weights sum to 100, scores are 0-100
+  // weighted sum range: 0-10000
+  return Math.round(weighted / 100);
+}
+
+// ---------------------------------------------------------------------------
+// Legacy exports for backward compatibility during transition
+// ---------------------------------------------------------------------------
+
+/** Weight configuration stored on the role (legacy format). */
 export interface WeightConfig {
   weight_domain_relevance: number;
   weight_scale_match: number;
@@ -31,22 +232,6 @@ export interface WeightConfig {
   weight_trajectory: number;
 }
 
-/** Result from the CV relevance scoring pipeline. */
-export interface CvRelevanceResult {
-  cv_relevance_score: number;
-  criterion_scores: CriterionScores | null;
-  used_fallback: boolean;
-  fallback_reason?: string;
-}
-
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-/** Maximum retries for Claude response validation failures. */
-const MAX_RETRIES = 3;
-
-/** Default weights when role has no custom configuration. */
 export const DEFAULT_WEIGHTS: WeightConfig = {
   weight_domain_relevance: 25,
   weight_scale_match: 20,
@@ -54,309 +239,3 @@ export const DEFAULT_WEIGHTS: WeightConfig = {
   weight_seniority_signals: 20,
   weight_trajectory: 10,
 };
-
-// ---------------------------------------------------------------------------
-// Validation
-// ---------------------------------------------------------------------------
-
-/**
- * Validate that a parsed object conforms to the CriterionScores schema.
- * Returns the typed object on success, or null on failure.
- *
- * Each criterion must be an exact integer within its allowed range:
- * - domain_relevance, scale_match, skills_depth, seniority_signals: 0, 1, or 2
- * - trajectory: 0 or 1
- */
-export function validateCriterionScores(raw: unknown): CriterionScores | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return null;
-  }
-
-  const obj = raw as Record<string, unknown>;
-
-  // Validate 0-2 fields
-  for (const field of ["domain_relevance", "scale_match", "skills_depth", "seniority_signals"] as const) {
-    const val = obj[field];
-    if (typeof val !== "number" || !Number.isInteger(val) || val < 0 || val > 2) {
-      return null;
-    }
-  }
-
-  // Validate trajectory: 0 or 1
-  const trajectory = obj.trajectory;
-  if (typeof trajectory !== "number" || !Number.isInteger(trajectory) || trajectory < 0 || trajectory > 1) {
-    return null;
-  }
-
-  return {
-    domain_relevance: obj.domain_relevance as number,
-    scale_match: obj.scale_match as number,
-    skills_depth: obj.skills_depth as number,
-    seniority_signals: obj.seniority_signals as number,
-    trajectory: obj.trajectory as number,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Weighted score computation (pure function)
-// ---------------------------------------------------------------------------
-
-/**
- * Compute the normalised weighted CV relevance score from criterion scores
- * and role weights.
- *
- * Formula:
- *   weighted_total = sum(score_i * weight_i) / 100
- *   max_possible = sum(max_score_i * weight_i) / 100
- *   cv_relevance_score = weighted_total / max_possible
- *
- * Always returns a value in [0.00, 1.00], rounded to 2 decimal places.
- * Returns 0.5 if max_possible is 0 (defensive, impossible with sum-to-100).
- */
-export function computeWeightedCvRelevance(
-  scores: CriterionScores,
-  weights: WeightConfig
-): number {
-  const weightedTotal = (
-    scores.domain_relevance * weights.weight_domain_relevance +
-    scores.scale_match * weights.weight_scale_match +
-    scores.skills_depth * weights.weight_skills_depth +
-    scores.seniority_signals * weights.weight_seniority_signals +
-    scores.trajectory * weights.weight_trajectory
-  ) / 100;
-
-  const maxPossible = (
-    2 * weights.weight_domain_relevance +
-    2 * weights.weight_scale_match +
-    2 * weights.weight_skills_depth +
-    2 * weights.weight_seniority_signals +
-    1 * weights.weight_trajectory
-  ) / 100;
-
-  if (maxPossible === 0) return 0.5; // defensive — impossible given sum-to-100
-
-  const raw = weightedTotal / maxPossible;
-  return Math.round(raw * 100) / 100; // 2 decimal places
-}
-
-// ---------------------------------------------------------------------------
-// Claude API call
-// ---------------------------------------------------------------------------
-
-/**
- * Build the Claude prompt for five-criterion CV relevance scoring.
- */
-function buildScoringPrompt(
-  privateJobContext: string,
-  requiredSkills: string[],
-  weekOne: string,
-  extractedProjects: unknown,
-  extractedScale: string | null,
-  extractedExperienceTimeline: unknown
-): string {
-  return `You are a hiring signal evaluator. Compare this candidate's experience against this role's requirements.
-
-Role requirements: ${privateJobContext}
-Required skills: ${requiredSkills.join(", ")}
-Week one: ${weekOne}
-
-Candidate experience:
-Projects: ${JSON.stringify(extractedProjects ?? [])}
-Largest scale: ${extractedScale ?? "not provided"}
-Experience timeline: ${JSON.stringify(extractedExperienceTimeline ?? [])}
-
-Score the candidate on exactly these five criteria. Return a JSON object with integer scores only:
-
-{
-  "domain_relevance": 0,
-  "scale_match": 0,
-  "skills_depth": 0,
-  "seniority_signals": 0,
-  "trajectory": 0
-}
-
-Scoring rules:
-- domain_relevance (0, 1, or 2): 0 = no relevant domain experience, 1 = some relevant domain experience, 2 = strong domain match
-- scale_match (0, 1, or 2): 0 = no evidence of relevant scale, 1 = some scale experience, 2 = strong scale match
-- skills_depth (0, 1, or 2): 0 = no evidence of required skills, 1 = some skill evidence, 2 = deep skill evidence in actual work
-- seniority_signals (0, 1, or 2): 0 = no ownership/leadership signals, 1 = some signals, 2 = clear ownership and decision-making
-- trajectory (0 or 1): 0 = career not moving toward this role, 1 = career trajectory aligns
-
-Return JSON only. No preamble. Score on experience evidence only. Do not infer gender, accent, nationality, age, or background.`;
-}
-
-/**
- * Call Claude API with deterministic settings and return raw response text.
- * Model: claude-sonnet-4-20250514, temperature: 0, top_p: 1, top_k: 1, max_tokens: 1000
- *
- * Requirement 36.14: All Claude scoring calls use temperature 0 for determinism.
- */
-async function callClaudeForScoring(
-  prompt: string,
-  apiKey: string
-): Promise<string> {
-  const response = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({
-      model: "claude-sonnet-4-20250514",
-      temperature: 0,
-      top_p: 1,
-      top_k: 1,
-      max_tokens: 1000,
-      messages: [{ role: "user", content: prompt }],
-    }),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text().catch(() => "(no body)");
-    throw new Error(`Claude API error ${response.status}: ${errorText}`);
-  }
-
-  const data = await response.json() as {
-    content: Array<{ type: string; text: string }>;
-  };
-
-  const textBlock = data.content?.find((b) => b.type === "text");
-  if (!textBlock) {
-    throw new Error("Claude API returned no text block in content.");
-  }
-
-  return textBlock.text;
-}
-
-// ---------------------------------------------------------------------------
-// Main scoring function
-// ---------------------------------------------------------------------------
-
-/**
- * Score a candidate's CV relevance against a role using the five-criterion
- * rubric with Claude.
- *
- * Handles:
- * - Fallback to 0.5 when no CV data or no private_job_context
- * - Up to 3 retries on validation failure
- * - Default to 0.5 after exhausted retries
- *
- * Requirements: 36.6, 36.7, 36.10
- */
-export async function scoreCvRelevanceWithCriteria(params: {
-  privateJobContext: string | null | undefined;
-  requiredSkills: string[];
-  weekOne: string;
-  extractedProjects: unknown;
-  extractedScale: string | null;
-  extractedExperienceTimeline: unknown;
-  weights: WeightConfig;
-  anthropicApiKey: string;
-}): Promise<CvRelevanceResult> {
-  const {
-    privateJobContext,
-    requiredSkills,
-    weekOne,
-    extractedProjects,
-    extractedScale,
-    extractedExperienceTimeline,
-    weights,
-    anthropicApiKey,
-  } = params;
-
-  // Fallback: no private job context — Requirement 36.10
-  if (!privateJobContext || privateJobContext.trim().length === 0) {
-    return {
-      cv_relevance_score: 0.5,
-      criterion_scores: null,
-      used_fallback: true,
-      fallback_reason: "no_private_job_context",
-    };
-  }
-
-  // Fallback: no CV data — Requirement 36.10
-  const hasCvData = extractedProjects || extractedScale || extractedExperienceTimeline;
-  if (!hasCvData) {
-    return {
-      cv_relevance_score: 0.5,
-      criterion_scores: null,
-      used_fallback: true,
-      fallback_reason: "no_cv_data",
-    };
-  }
-
-  // Fallback: no API key
-  if (!anthropicApiKey) {
-    console.warn("ANTHROPIC_API_KEY not set — cv_relevance_score defaulting to 0.5");
-    return {
-      cv_relevance_score: 0.5,
-      criterion_scores: null,
-      used_fallback: true,
-      fallback_reason: "no_api_key",
-    };
-  }
-
-  const prompt = buildScoringPrompt(
-    privateJobContext,
-    requiredSkills,
-    weekOne,
-    extractedProjects,
-    extractedScale,
-    extractedExperienceTimeline
-  );
-
-  // Retry up to MAX_RETRIES times on validation failure
-  let lastError = "";
-  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-    try {
-      const rawText = await callClaudeForScoring(prompt, anthropicApiKey);
-
-      // Extract JSON from response
-      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) {
-        lastError = `Attempt ${attempt}: Claude response contained no JSON object.`;
-        console.warn(lastError);
-        continue;
-      }
-
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(jsonMatch[0]);
-      } catch (e) {
-        lastError = `Attempt ${attempt}: Failed to parse Claude JSON: ${e}`;
-        console.warn(lastError);
-        continue;
-      }
-
-      const validated = validateCriterionScores(parsed);
-      if (!validated) {
-        lastError = `Attempt ${attempt}: Claude response failed criterion score validation.`;
-        console.warn(lastError, "Got:", JSON.stringify(parsed).slice(0, 200));
-        continue;
-      }
-
-      // Compute weighted score
-      const cvRelevanceScore = computeWeightedCvRelevance(validated, weights);
-
-      return {
-        cv_relevance_score: cvRelevanceScore,
-        criterion_scores: validated,
-        used_fallback: false,
-      };
-    } catch (err) {
-      lastError = `Attempt ${attempt}: ${err instanceof Error ? err.message : String(err)}`;
-      console.warn(lastError);
-      continue;
-    }
-  }
-
-  // All retries exhausted — default to 0.5
-  console.error(`CV relevance scoring failed after ${MAX_RETRIES} attempts. Last error: ${lastError}`);
-  return {
-    cv_relevance_score: 0.5,
-    criterion_scores: null,
-    used_fallback: true,
-    fallback_reason: `validation_failed_after_${MAX_RETRIES}_retries`,
-  };
-}

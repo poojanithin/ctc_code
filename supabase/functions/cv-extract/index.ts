@@ -57,6 +57,16 @@ const EXPERIENCE_BANDS = ["0-2", "3-5", "6-10", "10+"] as const;
 // Types
 // ---------------------------------------------------------------------------
 
+/** Leadership signals extracted from CV */
+interface LeadershipSignals {
+  team_size_managed: number;
+  hired_team: boolean;
+  cross_functional: boolean;
+  budget_ownership: boolean;
+  mentoring: boolean;
+  stakeholder_management: boolean;
+}
+
 /** Returned for mode=update (Requirement 23) */
 interface CVExtractOutput {
   skills: string[];
@@ -64,6 +74,7 @@ interface CVExtractOutput {
   experience_timeline: Array<{ domain: string; years: number }>;
   tech_stack: string[];
   largest_scale: string | null;
+  leadership_signals: LeadershipSignals;
 }
 
 /** Returned for mode=onboarding (Requirement 24) — full profile fields */
@@ -124,6 +135,29 @@ function corsHeaders(): Record<string, string> {
 // Schema validation
 // ---------------------------------------------------------------------------
 
+function validateLeadershipSignals(raw: unknown): LeadershipSignals {
+  const defaults: LeadershipSignals = {
+    team_size_managed: 0,
+    hired_team: false,
+    cross_functional: false,
+    budget_ownership: false,
+    mentoring: false,
+    stakeholder_management: false,
+  };
+
+  if (!raw || typeof raw !== 'object') return defaults;
+  const obj = raw as Record<string, unknown>;
+
+  return {
+    team_size_managed: Math.max(0, parseInt(String(obj.team_size_managed ?? 0), 10) || 0),
+    hired_team: !!obj.hired_team,
+    cross_functional: !!obj.cross_functional,
+    budget_ownership: !!obj.budget_ownership,
+    mentoring: !!obj.mentoring,
+    stakeholder_management: !!obj.stakeholder_management,
+  };
+}
+
 function validateCVExtractOutput(raw: unknown): CVExtractOutput | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
@@ -158,6 +192,7 @@ function validateCVExtractOutput(raw: unknown): CVExtractOutput | null {
     experience_timeline: obj.experience_timeline as Array<{ domain: string; years: number }>,
     tech_stack: obj.tech_stack as string[],
     largest_scale: obj.largest_scale as string | null,
+    leadership_signals: validateLeadershipSignals(obj.leadership_signals),
   };
 }
 
@@ -205,6 +240,17 @@ const UPDATE_PROMPT = `You are a CV data extractor. Extract only the following f
 - tech_stack: array of technologies used
 - largest_scale: the biggest system built in one line, or null if not mentioned
 
+Also extract leadership signals as a JSON object:
+- leadership_signals: {
+    "team_size_managed": <integer — largest team directly managed or led. Count only direct reports, not org size. 0 if none.>,
+    "hired_team": <boolean — did they build or grow a team through hiring?>,
+    "cross_functional": <boolean — did they lead or coordinate across multiple functions (product, design, sales, marketing, ops)?>,
+    "budget_ownership": <boolean — did they own or manage a budget (infrastructure, hiring, project)?>,
+    "mentoring": <boolean — did they mentor, coach, or develop junior team members?>,
+    "stakeholder_management": <boolean — did they manage upward (C-suite, board) or externally (clients, partners)?>
+  }
+Be conservative. Only mark true if there is explicit evidence in the CV. Do not infer. If unclear, return false.
+
 Return JSON only. Do not extract or infer name, email, phone, address, nationality, age, gender, photo, or any demographic information. Do NOT include company names, employer names, university names, or education institution names anywhere in the output — not in projects, not in experience_timeline, not anywhere. If you cannot find a field, return an empty array or null.`;
 
 const ONBOARDING_PROMPT = `You are a CV data extractor for a bias-free hiring platform. Extract the following fields from this CV:
@@ -223,6 +269,17 @@ const ONBOARDING_PROMPT = `You are a CV data extractor for a bias-free hiring pl
 - experience_timeline: array of {domain: string, years: number} — domain is a technical area (e.g. "Backend Engineering"), NOT a company name
 - tech_stack: array of technologies used
 - largest_scale: the single largest system built, one line or null
+
+Also extract leadership signals as a JSON object:
+- leadership_signals: {
+    "team_size_managed": <integer — largest team directly managed or led. Count only direct reports, not org size. 0 if none.>,
+    "hired_team": <boolean — did they build or grow a team through hiring?>,
+    "cross_functional": <boolean — did they lead or coordinate across multiple functions (product, design, sales, marketing, ops)?>,
+    "budget_ownership": <boolean — did they own or manage a budget (infrastructure, hiring, project)?>,
+    "mentoring": <boolean — did they mentor, coach, or develop junior team members?>,
+    "stakeholder_management": <boolean — did they manage upward (C-suite, board) or externally (clients, partners)?>
+  }
+Be conservative. Only mark true if there is explicit evidence in the CV. Do not infer. If unclear, return false.
 
 Return JSON only. No preamble. No markdown. For fields you cannot find or infer, return null.
 
@@ -690,6 +747,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       extracted_projects: extracted.projects,
       extracted_scale: extracted.largest_scale ?? null,
       extracted_experience_timeline: extracted.experience_timeline,
+      leadership_signals: extracted.leadership_signals,
       updated_at: now.toISOString(),
     };
     if (cooldownUntil) updatePayload.cv_cooldown_until = cooldownUntil;

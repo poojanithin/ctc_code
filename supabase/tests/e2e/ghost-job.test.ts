@@ -88,7 +88,6 @@ describeE2E('Ghost Job Detection', () => {
         await serviceClient.from('review_queue').delete().eq('role_id', roleId);
         await serviceClient.from('applications').delete().eq('role_id', roleId);
         await serviceClient.from('assessments').delete().eq('role_id', roleId);
-        await serviceClient.from('role_voice_questions').delete().eq('role_id', roleId);
         await serviceClient.from('role_questions').delete().eq('role_id', roleId);
         await serviceClient.from('matches').delete().eq('role_id', roleId);
         await serviceClient.from('roles').delete().eq('id', roleId);
@@ -135,6 +134,7 @@ describeE2E('Ghost Job Detection', () => {
         salary_max: 80000,
         team_size: '5-10',
         mcq_question_ids: mcqQuestionIds,
+        voice_question: 'Describe a technical challenge you solved.',
         ...overrides,
       }),
     });
@@ -338,6 +338,7 @@ describeE2E('Ghost Job Detection', () => {
         salary_max: 80000,
         team_size: '5-10',
         mcq_question_ids: mcqQuestionIds,
+        voice_question: 'Describe a technical challenge you solved.',
         reposted_from: originalRoleId,
       }),
     });
@@ -397,6 +398,7 @@ describeE2E('Ghost Job Detection', () => {
         salary_max: 80000,
         team_size: '5-10',
         mcq_question_ids: mcqQuestionIds,
+        voice_question: 'Describe a technical challenge you solved.',
         reposted_from: originalRoleId,
       }),
     });
@@ -457,6 +459,7 @@ describeE2E('Ghost Job Detection', () => {
         salary_max: 80000,
         team_size: '5-10',
         mcq_question_ids: mcqQuestionIds,
+        voice_question: 'Describe a technical challenge you solved.',
         reposted_from: originalRoleId,
         gate_override: true,
       }),

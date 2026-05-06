@@ -27,6 +27,22 @@ export interface WeightConfig {
   weight_trajectory: number;
 }
 
+export interface DimensionScores {
+  domain_relevance: number;  // 0-100
+  skills_depth: number;      // 0-100
+  seniority_signals: number; // 0-100
+  scale_match: number;       // 0-100
+  trajectory: number;        // 0-100
+}
+
+export interface DimensionWeights {
+  domain_relevance: number;
+  skills_depth: number;
+  seniority_signals: number;
+  scale_match: number;
+  trajectory: number;
+}
+
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
@@ -34,13 +50,12 @@ export interface WeightConfig {
 export const RANK_WEIGHTS = [35, 25, 20, 12, 8] as const;
 
 export const RANKING_WEIGHTS = {
-  skills_overlap: 0.35,
-  mcq_score: 0.25,
-  voice_score: 0.20,
-  cv_relevance: 0.10,
-  selectivity: 0.05,
-  profile_completeness: 0.03,
-  recency: 0.02,
+  skills_overlap: 0.44,
+  mcq_score: 0.31,
+  cv_relevance: 0.12,
+  selectivity: 0.06,
+  profile_completeness: 0.04,
+  recency: 0.03,
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -92,7 +107,7 @@ export function validateCriterionScores(raw: unknown): CriterionScores | null {
 }
 
 // ---------------------------------------------------------------------------
-// computeWeightedCvRelevance
+// computeWeightedCvRelevance (legacy — kept for backward compat in tests)
 // ---------------------------------------------------------------------------
 
 export function computeWeightedCvRelevance(scores: CriterionScores, weights: WeightConfig): number {
@@ -119,13 +134,32 @@ export function computeWeightedCvRelevance(scores: CriterionScores, weights: Wei
 }
 
 // ---------------------------------------------------------------------------
+// computeMatchPct — new deterministic scoring (0-100 scores, weights sum to 100)
+// ---------------------------------------------------------------------------
+
+/**
+ * Accepts 0-100 dimension scores and weights summing to 100.
+ * Returns final match % as 0-100 integer.
+ */
+export function computeMatchPct(scores: DimensionScores, weights: DimensionWeights): number {
+  const weighted =
+    (scores.domain_relevance  * weights.domain_relevance)  +
+    (scores.skills_depth      * weights.skills_depth)      +
+    (scores.seniority_signals * weights.seniority_signals) +
+    (scores.scale_match       * weights.scale_match)       +
+    (scores.trajectory        * weights.trajectory);
+  // weights sum to 100, scores are 0-100
+  // weighted sum range: 0-10000
+  return Math.round(weighted / 100);
+}
+
+// ---------------------------------------------------------------------------
 // computeRankScore (simplified for property testing)
 // ---------------------------------------------------------------------------
 
 export function computeRankScore(components: {
   skills_overlap: number;
   mcq_score: number;
-  voice_score: number;
   cv_relevance: number;
   selectivity: number;
   profile_completeness: number;
@@ -134,7 +168,6 @@ export function computeRankScore(components: {
   return (
     components.skills_overlap * RANKING_WEIGHTS.skills_overlap +
     components.mcq_score * RANKING_WEIGHTS.mcq_score +
-    components.voice_score * RANKING_WEIGHTS.voice_score +
     components.cv_relevance * RANKING_WEIGHTS.cv_relevance +
     components.selectivity * RANKING_WEIGHTS.selectivity +
     components.profile_completeness * RANKING_WEIGHTS.profile_completeness +

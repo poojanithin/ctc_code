@@ -15,15 +15,13 @@ export default function RootLayout({
     <html lang="en">
       <head>
         <style>{`
-          /* Prevent copy/paste and text selection on all screens */
           * {
             -webkit-user-select: none;
             -moz-user-select: none;
             -ms-user-select: none;
             user-select: none;
           }
-          /* Allow selection only in form inputs */
-          input, textarea, [contenteditable] {
+          input, textarea, select, [contenteditable] {
             -webkit-user-select: text;
             -moz-user-select: text;
             -ms-user-select: text;
@@ -31,7 +29,7 @@ export default function RootLayout({
           }
         `}</style>
       </head>
-      <body className="bg-gray-50 text-gray-900 antialiased" style={{ margin: 0, fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>
+      <body className="font-figtree bg-[var(--bg-tertiary)] text-gray-900 antialiased" style={{ margin: 0 }}>
         {children}
       </body>
     </html>

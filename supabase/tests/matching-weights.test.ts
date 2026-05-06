@@ -11,11 +11,14 @@ import {
   validateWeights,
   validateCriterionScores,
   computeWeightedCvRelevance,
+  computeMatchPct,
   computeRankScore,
   RANK_WEIGHTS,
   type CriterionKey,
   type CriterionScores,
   type WeightConfig,
+  type DimensionScores,
+  type DimensionWeights,
 } from './helpers/matching-weights-node';
 
 // ---------------------------------------------------------------------------
@@ -160,16 +163,40 @@ describe('Feature: matching-weights, Property 3: criterion score validation', ()
 });
 
 // ---------------------------------------------------------------------------
-// Property 4: computeWeightedCvRelevance output in [0, 1]
+// Property 4: computeMatchPct output in [0, 100]
 // ---------------------------------------------------------------------------
 
-describe('Feature: matching-weights, Property 4: computeWeightedCvRelevance range [0, 1]', () => {
-  it('output is always in [0.00, 1.00] for valid inputs', () => {
+describe('Feature: matching-weights, Property 4: computeMatchPct range [0, 100]', () => {
+  /** Generate valid dimension scores (0-100). */
+  const validDimensionScoresArb = fc.record({
+    domain_relevance: fc.integer({ min: 0, max: 100 }),
+    skills_depth: fc.integer({ min: 0, max: 100 }),
+    seniority_signals: fc.integer({ min: 0, max: 100 }),
+    scale_match: fc.integer({ min: 0, max: 100 }),
+    trajectory: fc.integer({ min: 0, max: 100 }),
+  });
+
+  /** Generate valid dimension weights (sum to 100). */
+  const validDimensionWeightsArb = fc.tuple(
+    fc.integer({ min: 0, max: 100 }),
+    fc.integer({ min: 0, max: 100 }),
+    fc.integer({ min: 0, max: 100 }),
+    fc.integer({ min: 0, max: 100 }),
+    fc.integer({ min: 0, max: 100 }),
+  ).filter(([a, b, c, d, e]) => a + b + c + d + e === 100).map(([a, b, c, d, e]) => ({
+    domain_relevance: a,
+    skills_depth: b,
+    seniority_signals: c,
+    scale_match: d,
+    trajectory: e,
+  }));
+
+  it('output is always in [0, 100] for valid inputs', () => {
     fc.assert(
-      fc.property(validCriterionScoresArb, validWeightConfigArb, (scores, weights) => {
-        const result = computeWeightedCvRelevance(scores, weights);
-        expect(result).toBeGreaterThanOrEqual(0.0);
-        expect(result).toBeLessThanOrEqual(1.0);
+      fc.property(validDimensionScoresArb, validDimensionWeightsArb, (scores, weights) => {
+        const result = computeMatchPct(scores, weights);
+        expect(result).toBeGreaterThanOrEqual(0);
+        expect(result).toBeLessThanOrEqual(100);
       }),
       { numRuns: 100 }
     );
@@ -177,22 +204,37 @@ describe('Feature: matching-weights, Property 4: computeWeightedCvRelevance rang
 });
 
 // ---------------------------------------------------------------------------
-// Property 5: max criterion scores produce exactly 1.00
+// Property 5: max scores (all 100) produce 100
 // ---------------------------------------------------------------------------
 
-describe('Feature: matching-weights, Property 5: max scores produce 1.00', () => {
-  it('max criterion scores (2,2,2,2,1) produce exactly 1.00 for any valid weights', () => {
+describe('Feature: matching-weights, Property 5: max scores produce 100', () => {
+  /** Generate valid dimension weights (sum to 100). */
+  const validDimensionWeightsArb = fc.tuple(
+    fc.integer({ min: 0, max: 100 }),
+    fc.integer({ min: 0, max: 100 }),
+    fc.integer({ min: 0, max: 100 }),
+    fc.integer({ min: 0, max: 100 }),
+    fc.integer({ min: 0, max: 100 }),
+  ).filter(([a, b, c, d, e]) => a + b + c + d + e === 100).map(([a, b, c, d, e]) => ({
+    domain_relevance: a,
+    skills_depth: b,
+    seniority_signals: c,
+    scale_match: d,
+    trajectory: e,
+  }));
+
+  it('max dimension scores (all 100) produce exactly 100 for any valid weights', () => {
     fc.assert(
-      fc.property(validWeightConfigArb, (weights) => {
-        const maxScores: CriterionScores = {
-          domain_relevance: 2,
-          scale_match: 2,
-          skills_depth: 2,
-          seniority_signals: 2,
-          trajectory: 1,
+      fc.property(validDimensionWeightsArb, (weights) => {
+        const maxScores: DimensionScores = {
+          domain_relevance: 100,
+          skills_depth: 100,
+          seniority_signals: 100,
+          scale_match: 100,
+          trajectory: 100,
         };
-        const result = computeWeightedCvRelevance(maxScores, weights);
-        expect(result).toBe(1.0);
+        const result = computeMatchPct(maxScores, weights);
+        expect(result).toBe(100);
       }),
       { numRuns: 100 }
     );
@@ -200,22 +242,37 @@ describe('Feature: matching-weights, Property 5: max scores produce 1.00', () =>
 });
 
 // ---------------------------------------------------------------------------
-// Property 6: zero criterion scores produce exactly 0.00
+// Property 6: zero scores (all 0) produce 0
 // ---------------------------------------------------------------------------
 
-describe('Feature: matching-weights, Property 6: zero scores produce 0.00', () => {
-  it('zero criterion scores produce exactly 0.00 for any valid weights', () => {
+describe('Feature: matching-weights, Property 6: zero scores produce 0', () => {
+  /** Generate valid dimension weights (sum to 100). */
+  const validDimensionWeightsArb = fc.tuple(
+    fc.integer({ min: 0, max: 100 }),
+    fc.integer({ min: 0, max: 100 }),
+    fc.integer({ min: 0, max: 100 }),
+    fc.integer({ min: 0, max: 100 }),
+    fc.integer({ min: 0, max: 100 }),
+  ).filter(([a, b, c, d, e]) => a + b + c + d + e === 100).map(([a, b, c, d, e]) => ({
+    domain_relevance: a,
+    skills_depth: b,
+    seniority_signals: c,
+    scale_match: d,
+    trajectory: e,
+  }));
+
+  it('zero dimension scores produce exactly 0 for any valid weights', () => {
     fc.assert(
-      fc.property(validWeightConfigArb, (weights) => {
-        const zeroScores: CriterionScores = {
+      fc.property(validDimensionWeightsArb, (weights) => {
+        const zeroScores: DimensionScores = {
           domain_relevance: 0,
-          scale_match: 0,
           skills_depth: 0,
           seniority_signals: 0,
+          scale_match: 0,
           trajectory: 0,
         };
-        const result = computeWeightedCvRelevance(zeroScores, weights);
-        expect(result).toBe(0.0);
+        const result = computeMatchPct(zeroScores, weights);
+        expect(result).toBe(0);
       }),
       { numRuns: 100 }
     );
@@ -233,7 +290,6 @@ describe('Feature: matching-weights, Property 7: computeRankScore range [0, 1]',
         fc.record({
           skills_overlap: fc.double({ min: 0, max: 1, noNaN: true }),
           mcq_score: fc.double({ min: 0, max: 1, noNaN: true }),
-          voice_score: fc.double({ min: 0, max: 1, noNaN: true }),
           cv_relevance: fc.double({ min: 0, max: 1, noNaN: true }),
           selectivity: fc.double({ min: 0, max: 1, noNaN: true }),
           profile_completeness: fc.double({ min: 0, max: 1, noNaN: true }),

@@ -97,14 +97,16 @@ describeE2E('Critical Path: Role Post → Swipe → Assessment → Match → Rel
     expect(rqData).toBeDefined();
     expect(rqData!.length).toBeGreaterThanOrEqual(3);
 
-    // Verify voice question is linked
-    const { data: rvqData } = await serviceClient
-      .from('role_voice_questions')
-      .select('voice_question_id')
-      .eq('role_id', role.roleId);
+    // Verify voice question is set directly on the role
+    const { data: roleVoiceData } = await serviceClient
+      .from('roles')
+      .select('voice_question')
+      .eq('id', role.roleId)
+      .single();
 
-    expect(rvqData).toBeDefined();
-    expect(rvqData!.length).toBe(1);
+    expect(roleVoiceData).toBeDefined();
+    expect(roleVoiceData!.voice_question).toBeTruthy();
+    expect(typeof roleVoiceData!.voice_question).toBe('string');
   });
 
   // -------------------------------------------------------------------------

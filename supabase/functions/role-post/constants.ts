@@ -64,7 +64,7 @@ export const MCQ_QUESTIONS_MIN = 3;
 export const ROLE_EXPIRY_DAYS = 7;
 
 // ---------------------------------------------------------------------------
-// UUID regex — used to validate mcq_question_ids and voice_question_id
+// UUID regex — used to validate mcq_question_ids
 // ---------------------------------------------------------------------------
 
 export const UUID_REGEX =

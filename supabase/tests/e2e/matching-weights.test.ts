@@ -80,7 +80,6 @@ describeE2E('Matching Weights Integration', () => {
   afterAll(async () => {
     try {
       for (const roleId of createdRoleIds) {
-        await serviceClient.from('role_voice_questions').delete().eq('role_id', roleId);
         await serviceClient.from('role_questions').delete().eq('role_id', roleId);
         await serviceClient.from('review_queue').delete().eq('role_id', roleId);
         await serviceClient.from('applications').delete().eq('role_id', roleId);
@@ -129,6 +128,7 @@ describeE2E('Matching Weights Integration', () => {
         salary_max: 80000,
         team_size: '5-10',
         mcq_question_ids: mcqQuestionIds,
+        voice_question: 'Describe a technical challenge you solved.',
         ...overrides,
       }),
     });

@@ -42,6 +42,7 @@ function validBody(overrides: Record<string, unknown> = {}): Record<string, unkn
     salary_max: 80000,
     team_size: "5-10",
     mcq_question_ids: [VALID_UUID_1, VALID_UUID_2, VALID_UUID_3],
+    voice_question: "Walk me through the most complex system you built.",
     ...overrides,
   };
 }
@@ -318,96 +319,67 @@ describe("UUID validation in mcq_question_ids (Requirement 10.5)", () => {
 // ---------------------------------------------------------------------------
 
 describe("Voice question validation (Requirement 4.1)", () => {
-  it("accepts a body without voice_question_id (field is optional in validation)", () => {
-    // voice_question_id is optional at the validation layer — the UI enforces
-    // it is present before submission, but the validator does not require it
-    const result = validateRolePostBody(validBody());
-    expect(result.valid).toBe(true);
-  });
-
-  it("accepts a body with a valid voice_question_id UUID", () => {
-    const result = validateRolePostBody(
-      validBody({ voice_question_id: VALID_UUID_1 })
-    );
-    expect(result.valid).toBe(true);
-  });
-
-  it("rejects an invalid UUID string as voice_question_id with 400", () => {
-    const result = validateRolePostBody(
-      validBody({ voice_question_id: "not-a-uuid" })
-    );
-    expect(result.valid).toBe(false);
-    if (!result.valid) {
-      expect(result.status).toBe(400);
-      expect(result.error).toBe("voice_question_id must be a valid UUID.");
-    }
-  });
-
-  it("rejects a plain integer string as voice_question_id with 400", () => {
-    const result = validateRolePostBody(
-      validBody({ voice_question_id: "12345" })
-    );
-    expect(result.valid).toBe(false);
-    if (!result.valid) {
-      expect(result.status).toBe(400);
-      expect(result.error).toBe("voice_question_id must be a valid UUID.");
-    }
-  });
-
-  it("rejects a UUID missing hyphens as voice_question_id with 400", () => {
-    const result = validateRolePostBody(
-      validBody({ voice_question_id: "a1b2c3d4e5f67890abcdef1234567890" })
-    );
-    expect(result.valid).toBe(false);
-    if (!result.valid) {
-      expect(result.status).toBe(400);
-      expect(result.error).toBe("voice_question_id must be a valid UUID.");
-    }
-  });
-
-  it("accepts voice_question_id = undefined (treated as not provided)", () => {
+  it("rejects a body without voice_question (field is required)", () => {
     const body = validBody();
-    delete body.voice_question_id;
+    delete body.voice_question;
     const result = validateRolePostBody(body);
-    expect(result.valid).toBe(true);
-  });
-
-  it("accepts voice_question_id = null (treated as not provided)", () => {
-    const result = validateRolePostBody(
-      validBody({ voice_question_id: null })
-    );
-    expect(result.valid).toBe(true);
-  });
-
-  it("preserves voice_question_id in the validated body when provided", () => {
-    const result = validateRolePostBody(
-      validBody({ voice_question_id: VALID_UUID_2 })
-    );
-    expect(result.valid).toBe(true);
-    if (result.valid) {
-      expect(result.body.voice_question_id).toBe(VALID_UUID_2);
+    expect(result.valid).toBe(false);
+    if (!result.valid) {
+      expect(result.status).toBe(400);
+      expect(result.error).toBe("voice_question is required.");
     }
   });
 
-  it("validated body has no voice_question_id when not provided", () => {
-    const result = validateRolePostBody(validBody());
-    expect(result.valid).toBe(true);
-    if (result.valid) {
-      expect(result.body.voice_question_id).toBeUndefined();
+  it("rejects an empty voice_question with 400", () => {
+    const result = validateRolePostBody(validBody({ voice_question: "" }));
+    expect(result.valid).toBe(false);
+    if (!result.valid) {
+      expect(result.status).toBe(400);
+      expect(result.error).toBe("voice_question is required.");
     }
   });
 
-  it("voice_question_id validation is independent of mcq_question_ids — both valid together", () => {
+  it("rejects a whitespace-only voice_question with 400", () => {
+    const result = validateRolePostBody(validBody({ voice_question: "   " }));
+    expect(result.valid).toBe(false);
+    if (!result.valid) {
+      expect(result.status).toBe(400);
+      expect(result.error).toBe("voice_question is required.");
+    }
+  });
+
+  it("accepts a valid voice_question string", () => {
     const result = validateRolePostBody(
-      validBody({
-        mcq_question_ids: [VALID_UUID_1, VALID_UUID_2, VALID_UUID_3],
-        voice_question_id: VALID_UUID_4,
-      })
+      validBody({ voice_question: "Tell me about a challenge you solved." })
+    );
+    expect(result.valid).toBe(true);
+  });
+
+  it("accepts a voice_question of exactly 150 characters", () => {
+    const result = validateRolePostBody(
+      validBody({ voice_question: "x".repeat(150) })
+    );
+    expect(result.valid).toBe(true);
+  });
+
+  it("rejects a voice_question exceeding 150 characters with 400", () => {
+    const result = validateRolePostBody(
+      validBody({ voice_question: "x".repeat(151) })
+    );
+    expect(result.valid).toBe(false);
+    if (!result.valid) {
+      expect(result.status).toBe(400);
+      expect(result.error).toBe("voice_question must not exceed 150 characters.");
+    }
+  });
+
+  it("preserves voice_question in the validated body", () => {
+    const result = validateRolePostBody(
+      validBody({ voice_question: "Walk me through the most complex system you built." })
     );
     expect(result.valid).toBe(true);
     if (result.valid) {
-      expect(result.body.mcq_question_ids).toHaveLength(3);
-      expect(result.body.voice_question_id).toBe(VALID_UUID_4);
+      expect(result.body.voice_question).toBe("Walk me through the most complex system you built.");
     }
   });
 });

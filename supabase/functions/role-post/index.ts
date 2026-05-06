@@ -3,19 +3,17 @@
  *
  * POST /roles — authenticated (requires Authorization: Bearer <hirer-jwt>)
  *
- * Validates a structured role posting, verifies MCQ and voice question
- * ownership, inserts the role and associated question links, and returns
- * the new role ID with its expiry timestamp.
+ * Validates a structured role posting, verifies MCQ question ownership,
+ * inserts the role and associated question links, and returns the new
+ * role ID with its expiry timestamp.
  *
  * Client flow:
  *   1. Authenticate — verify JWT belongs to a hirer
  *   2. Validate all request fields
  *   3. Verify mcq_question_ids exist in question_bank and belong to this hirer
- *   4. If voice_question_id provided, verify it exists in voice_questions and belongs to this hirer
- *   5. Insert into roles (hirer-scoped client — RLS enforces hirer_id ownership)
- *   6. Insert into role_questions (service role — bypasses RLS for join table)
- *   7. If voice_question_id provided, insert into role_voice_questions (service role)
- *   8. Return 201 { role_id, message, expires_at }
+ *   4. Insert into roles (hirer-scoped client — RLS enforces hirer_id ownership)
+ *   5. Insert into role_questions (service role — bypasses RLS for join table)
+ *   6. Return 201 { role_id, message, expires_at }
  *
  * Requirements: 10.1, 10.2, 10.3, 10.4, 10.5, 10.6
  */
@@ -59,8 +57,8 @@ function getHirerClient(authHeader: string) {
 /**
  * Service-role client — bypasses RLS.
  * Used for:
- *   - Verifying question ownership (question_bank, voice_questions)
- *   - Inserting into role_questions and role_voice_questions join tables
+ *   - Verifying question ownership (question_bank)
+ *   - Inserting into role_questions join table
  */
 function getServiceClient() {
   return createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
@@ -223,29 +221,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   // -------------------------------------------------------------------------
-  // 4. If voice_question_id provided, verify it exists in voice_questions
-  //    and belongs to this hirer
-  // -------------------------------------------------------------------------
-  if (body.voice_question_id) {
-    const { data: voiceRow, error: voiceLookupError } = await serviceClient
-      .from("voice_questions")
-      .select("id")
-      .eq("id", body.voice_question_id)
-      .eq("hirer_id", hirerId)
-      .single();
-
-    if (voiceLookupError || !voiceRow) {
-      return jsonResponse(
-        {
-          error: `voice_question_id ${body.voice_question_id} was not found or does not belong to your account.`,
-        },
-        400
-      );
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // 5. Insert into roles — hirer-scoped client (RLS enforces hirer_id ownership)
+  // 4. Insert into roles — hirer-scoped client (RLS enforces hirer_id ownership)
   //    expires_at = now() + 7 days — Requirement 10.6
   // -------------------------------------------------------------------------
   const expiresAt = computeExpiresAt();
@@ -295,6 +271,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
     // Formula confirmation — always false on repost, otherwise from body
     matching_formula_confirmed: body.reposted_from ? false : (body.matching_formula_confirmed ?? false),
     matching_formula_confirmed_at: body.reposted_from ? null : (body.matching_formula_confirmed ? new Date().toISOString() : null),
+    // Similarity threshold for vector pre-filter
+    ...(body.similarity_threshold !== undefined ? { similarity_threshold: body.similarity_threshold } : {}),
+    // Voice question text — mandatory for new roles
+    ...(body.voice_question?.trim() ? { voice_question: body.voice_question.trim() } : {}),
+    // Scoring rubric for deterministic dimension scoring
+    ...(body.scoring_rubric ? { scoring_rubric: body.scoring_rubric } : {}),
   };
 
   const { data: roleData, error: roleInsertError } = await hirerClient
@@ -310,6 +292,29 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   const roleId: string = roleData.id;
+
+  // -------------------------------------------------------------------------
+  // 5b. Fire-and-forget: embed private_job_context into roles.jd_embedding
+  //     Only embed if private_job_context is non-empty.
+  // -------------------------------------------------------------------------
+  if (body.private_job_context && body.private_job_context.trim().length > 0) {
+    const EMBED_URL = `${SUPABASE_URL}/functions/v1/embed-text`;
+    fetch(EMBED_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+      body: JSON.stringify({
+        text: body.private_job_context.trim(),
+        target_table: "roles",
+        target_id: roleId,
+        column: "jd_embedding",
+      }),
+    }).catch((err: Error) =>
+      console.error(`role-post: embed-text fire-and-forget failed:`, err.message)
+    );
+  }
 
   // -------------------------------------------------------------------------
   // 6. Insert into role_questions — one row per mcq_question_id
@@ -335,28 +340,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   // -------------------------------------------------------------------------
-  // 7. If voice_question_id provided, insert into role_voice_questions
-  // -------------------------------------------------------------------------
-  if (body.voice_question_id) {
-    const { error: roleVoiceError } = await serviceClient
-      .from("role_voice_questions")
-      .insert({
-        role_id: roleId,
-        voice_question_id: body.voice_question_id,
-      });
-
-    if (roleVoiceError) {
-      console.error("role_voice_questions insert error:", roleVoiceError.message);
-      captureException(roleVoiceError, { functionName: 'role-post' });
-      // Attempt cleanup
-      await serviceClient.from("role_questions").delete().eq("role_id", roleId);
-      await serviceClient.from("roles").delete().eq("id", roleId);
-      return jsonResponse({ error: "Failed to attach voice question to role." }, 500);
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // 8. Repost: carry forward unreviewed candidates and archive original role
+  // 7. Repost: carry forward unreviewed candidates and archive original role
   //    Ghost Job Prevention — Requirements 38.3
   // -------------------------------------------------------------------------
   if (body.reposted_from) {

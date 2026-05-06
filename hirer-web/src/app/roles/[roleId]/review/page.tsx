@@ -372,7 +372,7 @@ export default function CandidateReviewPage({ params }: Props) {
           {/* Action buttons + keyboard hint */}
           <div className="flex justify-center gap-6 mb-3">
             <button
-              className="px-9 py-3.5 rounded-full text-base font-semibold cursor-pointer border-2 border-red-200 bg-red-50 text-red-600 min-w-[120px]"
+              className="bg-white text-red-600 border border-red-200 hover:bg-red-50 rounded-lg px-9 py-3.5 text-base font-semibold cursor-pointer min-w-[120px]"
               onClick={() => decide('no')}
               disabled={deciding}
               aria-label="Skip candidate (left arrow)"
@@ -380,7 +380,7 @@ export default function CandidateReviewPage({ params }: Props) {
               ✕ Skip
             </button>
             <button
-              className="px-9 py-3.5 rounded-full text-base font-semibold cursor-pointer border-2 border-green-200 bg-green-50 text-green-600 min-w-[120px]"
+              className="bg-gray-900 text-white hover:bg-gray-800 rounded-lg px-9 py-3.5 text-base font-semibold cursor-pointer min-w-[120px]"
               onClick={() => decide('yes')}
               disabled={deciding}
               aria-label="Yes to candidate (right arrow)"

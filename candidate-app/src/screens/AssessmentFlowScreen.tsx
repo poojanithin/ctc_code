@@ -40,23 +40,17 @@ export default function AssessmentFlowScreen({ roleId, onComplete }: Props): Rea
 
         console.log('[AssessmentFlow] Fetching voice question for role:', roleId);
         const { data, error: dbErr } = await supabase
-          .from('role_voice_questions')
-          .select('voice_questions(question_text)')
-          .eq('role_id', roleId)
-          .limit(1)
+          .from('roles')
+          .select('voice_question')
+          .eq('id', roleId)
           .single();
 
         console.log('[AssessmentFlow] Voice question fetch result:', JSON.stringify(data), 'error:', dbErr?.message);
 
-        if (data?.voice_questions) {
-          const vq = data.voice_questions as { question_text: string } | { question_text: string }[];
-          const questionText = Array.isArray(vq) ? vq[0]?.question_text : vq?.question_text;
-          if (questionText) {
-            console.log('[AssessmentFlow] Voice question set:', questionText);
-            setVoiceQuestion(questionText);
-          } else {
-            console.warn('[AssessmentFlow] Voice question text empty — using default');
-          }
+        if (data?.voice_question) {
+          const questionText = data.voice_question;
+          console.log('[AssessmentFlow] Voice question set:', questionText);
+          setVoiceQuestion(questionText);
         } else {
           console.warn('[AssessmentFlow] No voice question found for role — using default');
         }
