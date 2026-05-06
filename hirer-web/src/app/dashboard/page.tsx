@@ -185,6 +185,7 @@ export default function DashboardPage() {
   const [deciding, setDeciding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [roleSkills, setRoleSkills] = useState<{ required: string[]; niceToHave: string[] }>({ required: [], niceToHave: [] });
+  const [roleDetail, setRoleDetail] = useState<{ weights: Record<string, number>; scoring_rubric: Record<string, string>; private_job_context: string | null } | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('focus');
   const [scanFilter, setScanFilter] = useState<ScanFilter>('all');
   const [detailCandidate, setDetailCandidate] = useState<ReviewCandidate | null>(null);
@@ -228,7 +229,7 @@ export default function DashboardPage() {
   const fetchQueue = useCallback(async (roleId: string) => {
     const { data: roleData } = await supabase
       .from('roles')
-      .select('required_skills,nice_to_have_skills')
+      .select('required_skills,nice_to_have_skills,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory,scoring_rubric,private_job_context')
       .eq('id', roleId)
       .single();
 
@@ -236,6 +237,17 @@ export default function DashboardPage() {
       setRoleSkills({
         required: (roleData.required_skills ?? []) as string[],
         niceToHave: (roleData.nice_to_have_skills ?? []) as string[],
+      });
+      setRoleDetail({
+        weights: {
+          domain_relevance: (roleData as Record<string, unknown>).weight_domain_relevance as number ?? 25,
+          scale_match: (roleData as Record<string, unknown>).weight_scale_match as number ?? 20,
+          skills_depth: (roleData as Record<string, unknown>).weight_skills_depth as number ?? 25,
+          seniority_signals: (roleData as Record<string, unknown>).weight_seniority_signals as number ?? 15,
+          trajectory: (roleData as Record<string, unknown>).weight_trajectory as number ?? 15,
+        },
+        scoring_rubric: ((roleData as Record<string, unknown>).scoring_rubric as Record<string, string>) ?? {},
+        private_job_context: (roleData as Record<string, unknown>).private_job_context as string | null ?? null,
       });
     }
 
@@ -627,15 +639,16 @@ export default function DashboardPage() {
               <span style={{ color: 'var(--teal-dark)' }}>No name, photo, age, nationality or gender was used in this ranking. Score is based entirely on your questions, weights, and this candidate's responses.</span>
             </div>
 
-            {/* Matching formula */}
+            {/* Matching formula — full transparency */}
             <div className="mb-6">
-              <p className="text-[10px] uppercase tracking-wider font-semibold mb-3" style={{ color: 'var(--teal)' }}>Your Matching Formula</p>
+              <p className="text-[10px] uppercase tracking-wider font-semibold mb-3" style={{ color: 'var(--teal)' }}>How This Score Was Calculated</p>
+              <p className="text-xs text-gray-500 mb-3 m-0">Each dimension is scored 0–3 based on the candidate's profile against your role criteria. The weighted sum produces the match %.</p>
               {[
-                { label: 'Domain Relevance', score: detailCandidate.score_domain_relevance },
-                { label: 'Scale Match', score: detailCandidate.score_scale_match },
-                { label: 'Skills Depth', score: detailCandidate.score_skills_depth },
-                { label: 'Seniority Signals', score: detailCandidate.score_seniority_signals },
-                { label: 'Trajectory', score: detailCandidate.score_trajectory },
+                { label: 'Domain Relevance', key: 'domain_relevance', score: detailCandidate.score_domain_relevance, desc: 'Skills overlap with your required skills' },
+                { label: 'Scale Match', key: 'scale_match', score: detailCandidate.score_scale_match, desc: 'Experience at similar company scale' },
+                { label: 'Skills Depth', key: 'skills_depth', score: detailCandidate.score_skills_depth, desc: 'Evidence of depth in required skills' },
+                { label: 'Seniority Signals', key: 'seniority_signals', score: detailCandidate.score_seniority_signals, desc: 'Ownership, leadership, decision-making signals' },
+                { label: 'Trajectory', key: 'trajectory', score: detailCandidate.score_trajectory, desc: 'Career direction toward this role' },
               ].map(dim => (
                 <div key={dim.label} className="flex items-center gap-3 mb-2">
                   <span className="text-xs text-gray-600 w-32 flex-shrink-0">{dim.label}</span>
@@ -643,8 +656,26 @@ export default function DashboardPage() {
                     <div className="h-full rounded-full" style={{ background: 'var(--teal)', width: `${Math.min((dim.score ?? 0) * 33, 100)}%` }} />
                   </div>
                   <span className="font-syne text-sm font-bold w-6 text-right" style={{ color: 'var(--teal)' }}>{dim.score ?? 0}</span>
+                  <span className="text-[10px] text-gray-400 w-10 text-right">{roleDetail?.weights[dim.key] ?? '—'}%</span>
                 </div>
               ))}
+              {roleDetail && (
+                <div className="mt-4 p-3 rounded-[var(--radius-md)] bg-gray-50 text-xs text-gray-600 space-y-2">
+                  <p className="m-0 font-semibold text-gray-700">Your scoring criteria:</p>
+                  {roleDetail.scoring_rubric.seniority && <p className="m-0">Seniority ideal: <strong>{roleDetail.scoring_rubric.seniority}</strong></p>}
+                  {roleDetail.scoring_rubric.scale && <p className="m-0">Scale ideal: <strong>{roleDetail.scoring_rubric.scale}</strong></p>}
+                  {roleDetail.scoring_rubric.trajectory && <p className="m-0">Trajectory ideal: <strong>{roleDetail.scoring_rubric.trajectory}</strong></p>}
+                  {roleDetail.scoring_rubric.leadership && <p className="m-0">Leadership ideal: <strong>{roleDetail.scoring_rubric.leadership}</strong></p>}
+                  <p className="m-0">Required skills: <strong>{roleSkills.required.join(', ')}</strong></p>
+                  {roleSkills.niceToHave.length > 0 && <p className="m-0">Nice to have: <strong>{roleSkills.niceToHave.join(', ')}</strong></p>}
+                  {roleDetail.private_job_context && (
+                    <>
+                      <p className="m-0 mt-2 font-semibold text-gray-700">Private job context (used for AI scoring):</p>
+                      <p className="m-0 text-gray-500 italic">{roleDetail.private_job_context}</p>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Skills */}
@@ -700,23 +731,23 @@ export default function DashboardPage() {
                     : detailCandidate.integrity_score === 'medium_integrity' ? 'text-amber-800 bg-amber-50'
                     : 'text-red-700 bg-red-50'
                 }`}>
-                  {detailCandidate.integrity_score === 'high_integrity' ? '✓ High Integrity' : detailCandidate.integrity_score === 'medium_integrity' ? '~ Medium' : '⚠ Review Recommended'}
+                  {detailCandidate.integrity_score === 'high_integrity' ? '✓ High Integrity' : detailCandidate.integrity_score === 'medium_integrity' ? '~ Medium Integrity' : '⚠ Review Recommended'}
                 </span>
                 <div className="space-y-1.5 text-xs text-gray-600">
                   <div className="flex items-center gap-2">
                     <span className={`w-2 h-2 rounded-full ${detailCandidate.tab_flag_count === 0 ? 'bg-green-400' : detailCandidate.tab_flag_count <= 2 ? 'bg-amber-400' : 'bg-red-400'}`} />
-                    <span>Tab switches: {detailCandidate.tab_flag_count === 0 ? 'None' : `${detailCandidate.tab_flag_count} detected`}</span>
+                    <span>Tab switches during MCQ: <strong>{detailCandidate.tab_flag_count}</strong></span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className={`w-2 h-2 rounded-full ${!detailCandidate.speed_flagged ? 'bg-green-400' : 'bg-amber-400'}`} />
-                    <span>Speed: {detailCandidate.speed_flagged ? 'Flagged — answered unusually fast' : 'Normal pace'}</span>
+                    <span>Speed flag: <strong>{detailCandidate.speed_flagged ? 'Yes' : 'No'}</strong>{detailCandidate.speed_flagged ? ' — one or more answers submitted in under 5 seconds' : ''}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className={`w-2 h-2 rounded-full ${detailCandidate.screenshot_attempts === 0 ? 'bg-green-400' : 'bg-red-400'}`} />
-                    <span>Screenshot attempts: {detailCandidate.screenshot_attempts === 0 ? 'None' : `${detailCandidate.screenshot_attempts} detected`}</span>
+                    <span>Screenshot attempts: <strong>{detailCandidate.screenshot_attempts}</strong></span>
                   </div>
                 </div>
-                <p className="text-[10px] text-gray-400 mt-2 m-0">Integrity is scored from tab-switch count, answer speed, and screenshot detection during the timed MCQ assessment.</p>
+                <p className="text-[10px] text-gray-400 mt-3 m-0">Scored from: tab-switch count + answer speed + screenshot detection during the timed MCQ. Higher tab switches or speed flags reduce the score. This never auto-disqualifies — it's an indicator for your review.</p>
               </div>
             )}
 
