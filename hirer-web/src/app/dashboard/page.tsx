@@ -14,7 +14,7 @@ import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 import { computeGhostNudge } from '@/hooks/useGhostNudge';
 import { useMatchRealtime } from '@/hooks/useMatchRealtime';
 import { MatchMoment } from '@/components/animations/MatchMoment';
-import { useShortlistFly, usePassAnimation, useNextCardSlideUp } from '@/components/animations/ShortlistFly';
+import { useShortlistFly, usePassAnimation, useSkipAnimation, useNextCardSlideUp } from '@/components/animations/ShortlistFly';
 import ShareMatchesSlideOver, { type ShareableMatch } from '@/components/ShareMatchesSlideOver';
 
 const NewRolePage = dynamic(() => import('@/app/roles/new/page'), { ssr: false });
@@ -137,29 +137,19 @@ function isUnder2Days(expiresAt: string): boolean {
   return (new Date(expiresAt).getTime() - Date.now()) < 2 * 24 * 60 * 60 * 1000;
 }
 
-// Voice response section with read more/less
+// Voice response section — truncated with ellipsis, full text in detail view
 function VoiceResponseSection({ transcript }: { transcript: string }) {
-  const [expanded, setExpanded] = useState(false);
   return (
     <div className="py-4" style={{ borderBottom: '0.5px solid var(--border)' }}>
       <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 m-0 mb-3">Voice Response</p>
       <div style={{ borderLeft: '2px solid rgba(15,155,142,0.2)', paddingLeft: '12px' }}>
         <p
           className="text-[13px] text-gray-600 m-0 italic voice-clamp"
-          style={{ lineHeight: '1.6', ...(expanded ? {} : { WebkitLineClamp: 4 }) }}
-          data-expanded={expanded ? 'true' : 'false'}
+          data-expanded="false"
+          style={{ lineHeight: '1.6' }}
         >
           &ldquo;{transcript}&rdquo;
         </p>
-        {transcript.length > 150 && (
-          <button
-            className="text-[12px] mt-2 bg-transparent border-none cursor-pointer p-0"
-            style={{ color: 'var(--teal)' }}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {expanded ? '...read less' : '...read more'}
-          </button>
-        )}
       </div>
     </div>
   );
@@ -267,6 +257,7 @@ export default function DashboardPage() {
   const { currentMatch, dismissMatch } = useMatchRealtime(hirerId);
   const { cardRef: shortlistCardRef, triggerFly } = useShortlistFly();
   const { cardRef: passCardRef, triggerPass } = usePassAnimation();
+  const { cardRef: skipCardRef, triggerSkip } = useSkipAnimation();
   const { nextCardRef, triggerSlideUp } = useNextCardSlideUp();
 
   // -------------------------------------------------------------------------
@@ -468,6 +459,10 @@ export default function DashboardPage() {
       });
     } else if (shouldAnimate && action === 'pass') {
       triggerPass({
+        onComplete: () => triggerSlideUp(0),
+      });
+    } else if (shouldAnimate && action === 'skip') {
+      triggerSkip({
         onComplete: () => triggerSlideUp(0),
       });
     }
@@ -706,13 +701,13 @@ export default function DashboardPage() {
       <div className="min-h-screen bg-white">
         <header className="h-[52px] border-b flex items-center justify-between px-6" style={{ borderColor: 'var(--border)' }}>
           <button className="text-sm text-gray-500 bg-transparent border-none cursor-pointer font-figtree" onClick={() => setDetailCandidate(null)}>← Back to review</button>
-          <span className="text-xs text-gray-400">{selectedRole?.title} · Candidate #{queue.indexOf(detailCandidate) + 1}</span>
+          <span className="text-xs text-gray-400">{selectedRole?.title}</span>
         </header>
         <div className="max-w-5xl mx-auto px-6 py-8 grid grid-cols-1 md:grid-cols-2 gap-8">
           {/* Left column */}
           <div>
             <div className="flex items-center justify-between mb-4">
-              <h2 className="font-syne text-lg font-extrabold m-0">Candidate #{queue.indexOf(detailCandidate) + 1}</h2>
+              <h2 className="font-syne text-lg font-extrabold m-0">Candidate #{queue.indexOf(detailCandidate) >= 0 ? queue.indexOf(detailCandidate) + 1 : '—'}</h2>
               <span className="rounded-full px-3 py-1 text-sm font-bold text-white" style={{ background: 'var(--teal)' }}>{score}%</span>
             </div>
 
@@ -1122,12 +1117,12 @@ export default function DashboardPage() {
                 <>
                   {/* Header row */}
                   <div className="flex justify-between items-center mb-3">
-                    <span className="font-syne text-[11px] uppercase tracking-wider text-gray-400">Candidate #{focusCandidate.queue_id ? queue.indexOf(focusCandidate) + 1 : queueIndex + 1}</span>
+                    <span className="font-syne text-[11px] uppercase tracking-wider text-gray-400">Candidate #{queueIndex + 1}</span>
                     <span className="text-xs text-gray-400"><span className="font-semibold" style={{ color: 'var(--teal)' }}>{unreviewedQueue.length - queueIndex}</span> remaining</span>
                   </div>
 
                   {/* Candidate card */}
-                  <div ref={(el) => { if (el) { (shortlistCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; (passCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; } }} className="bg-white rounded-[var(--radius-lg)] overflow-hidden flex flex-col" style={{ border: '0.5px solid var(--border)', maxHeight: 'calc(100vh - 200px)', boxShadow: '0 4px 24px rgba(0,0,0,0.06)' }}>
+                  <div ref={(el) => { if (el) { (shortlistCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; (passCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; (skipCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; } }} className="bg-white rounded-[var(--radius-lg)] overflow-hidden flex flex-col" style={{ border: '0.5px solid var(--border)', maxHeight: 'calc(100vh - 200px)', boxShadow: '0 4px 24px rgba(0,0,0,0.06)' }}>
                     {/* Scrollable content */}
                     <div className="flex-1 overflow-y-auto p-6">
                       {/* Dimension arcs */}
