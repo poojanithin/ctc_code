@@ -256,6 +256,9 @@ export default function DashboardPage() {
   // Missed matches (happened while hirer was offline)
   const [missedMatchCount, setMissedMatchCount] = useState(0);
 
+  // Role search
+  const [roleSearch, setRoleSearch] = useState('');
+
   // Animation hooks
   const { currentMatch, dismissMatch } = useMatchRealtime(hirerId);
   const { cardRef: shortlistCardRef, triggerFly } = useShortlistFly();
@@ -271,7 +274,7 @@ export default function DashboardPage() {
       .from('roles')
       .select('id,title,posted_at,expires_at,is_active,repost_count,repost_cooldown_until,last_hirer_review_at,ghost_job_suspected')
       .eq('hirer_id', hId)
-      .eq('is_active', true)
+      .order('is_active', { ascending: false })
       .order('posted_at', { ascending: false });
 
     const enriched = await Promise.all((rolesData ?? []).map(async (role) => {
@@ -991,26 +994,39 @@ export default function DashboardPage() {
         {/* ----------------------------------------------------------------- */}
         <aside className="bg-white flex flex-col" style={{ borderRight: '0.5px solid var(--border)' }}>
           <div className="flex-1 overflow-y-auto p-4">
-            <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-3 m-0">Your Roles</p>
+            <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-2 m-0">Your Roles</p>
+            {/* Search */}
+            <input
+              type="text"
+              placeholder="Search roles..."
+              value={roleSearch}
+              onChange={(e) => setRoleSearch(e.target.value)}
+              className="w-full rounded-[var(--radius-md)] px-2.5 py-1.5 text-[11px] mb-3 outline-none bg-gray-50"
+              style={{ border: '0.5px solid var(--border)' }}
+            />
 
           {roles.length > 0 && (
             <div className="flex flex-col gap-2">
-              {roles.map(role => {
+              {roles
+                .filter(role => !roleSearch || role.title.toLowerCase().includes(roleSearch.toLowerCase()))
+                .map(role => {
                 const isActive = role.id === selectedRoleId;
+                const isArchived = !role.is_active;
                 const progress = expiryProgress(role.posted_at, role.expires_at);
                 const urgent = isUnder2Days(role.expires_at);
                 const nudge = computeGhostNudge(role);
                 return (
                   <div
                     key={role.id}
-                    className={`rounded-[var(--radius-lg)] p-3 cursor-pointer transition-all ${nudge.isNudging ? 'ghost-nudge-pulse' : ''}`}
+                    className={`rounded-[var(--radius-lg)] p-3 cursor-pointer transition-all ${nudge.isNudging && !isArchived ? 'ghost-nudge-pulse' : ''}`}
                     style={{
-                      background: isActive ? 'var(--teal-light)' : 'white',
+                      background: isActive ? 'var(--teal-light)' : isArchived ? '#F9FAFB' : 'white',
                       border: isActive ? '0.5px solid var(--teal)' : '0.5px solid var(--border)',
+                      opacity: isArchived ? 0.6 : 1,
                     }}
                     onClick={() => switchRole(role.id)}
                   >
-                    <p className="text-[13px] font-semibold m-0 leading-tight" style={{ color: isActive ? 'var(--teal-dark)' : '#1a1a1a' }}>{role.title}</p>
+                    <p className="text-[13px] font-semibold m-0 leading-tight" style={{ color: isActive ? 'var(--teal-dark)' : isArchived ? '#9CA3AF' : '#1a1a1a' }}>{role.title}</p>
                     <div className="flex items-center gap-2 mt-1.5">
                       <span className="text-[11px] font-semibold rounded-full px-2 py-0.5" style={{
                         background: role._waiting_count > 15 ? '#FEF3C7' : role._waiting_count > 0 ? 'var(--teal-light)' : '#F3F4F6',
@@ -1019,18 +1035,24 @@ export default function DashboardPage() {
                         {role._waiting_count}
                       </span>
                     </div>
-                    <p className="text-[10px] text-gray-400 m-0 mt-1.5">{expiryText(role.expires_at)}</p>
-                    {/* Expiry progress bar */}
-                    <div className="h-[2px] rounded-full bg-gray-100 mt-1.5 overflow-hidden">
-                      <div className="h-full rounded-full transition-all" style={{ width: `${progress * 100}%`, background: urgent ? 'var(--amber)' : 'var(--teal)' }} />
-                    </div>
+                    {isArchived ? (
+                      <p className="text-[10px] text-gray-400 m-0 mt-1.5 italic">Archived</p>
+                    ) : (
+                      <>
+                        <p className="text-[10px] text-gray-400 m-0 mt-1.5">{expiryText(role.expires_at)}</p>
+                        {/* Expiry progress bar */}
+                        <div className="h-[2px] rounded-full bg-gray-100 mt-1.5 overflow-hidden">
+                          <div className="h-full rounded-full transition-all" style={{ width: `${progress * 100}%`, background: urgent ? 'var(--amber)' : 'var(--teal)' }} />
+                        </div>
+                      </>
+                    )}
                     {/* Role actions */}
                     <div className="flex gap-2 mt-2">
-                      <a href={`/roles/${role.id}/edit`} className="text-[10px] text-gray-400 hover:text-gray-700 no-underline" onClick={(e) => e.stopPropagation()}>Edit</a>
-                      {role._waiting_count > 0 && (
+                      {!isArchived && <a href={`/roles/${role.id}/edit`} className="text-[10px] text-gray-400 hover:text-gray-700 no-underline" onClick={(e) => e.stopPropagation()}>Edit</a>}
+                      {!isArchived && role._waiting_count > 0 && (
                         <button className="text-[10px] text-gray-400 hover:text-gray-700 bg-transparent border-none cursor-pointer p-0" onClick={(e) => { e.stopPropagation(); handleExportCsv(role.id, role.title); }}>Export</button>
                       )}
-                      <button className="text-[10px] text-gray-400 hover:text-gray-700 bg-transparent border-none cursor-pointer p-0" onClick={(e) => { e.stopPropagation(); handleArchiveRole(role.id); }}>Archive</button>
+                      {!isArchived && <button className="text-[10px] text-gray-400 hover:text-gray-700 bg-transparent border-none cursor-pointer p-0" onClick={(e) => { e.stopPropagation(); handleArchiveRole(role.id); }}>Archive</button>}
                       <button className="text-[10px] text-gray-400 hover:text-red-500 bg-transparent border-none cursor-pointer p-0" onClick={(e) => { e.stopPropagation(); handleDeleteRole(role.id, role.title); }}>Delete</button>
                     </div>
 
