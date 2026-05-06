@@ -981,19 +981,8 @@ export default function DashboardPage() {
         <div className="p-6 overflow-y-auto">
           {/* Toolbar */}
           <div className="flex items-center justify-between mb-4">
-            {roles.length > 0 && (
-              <select
-                value={selectedRoleId ?? ''}
-                onChange={(e) => switchRole(e.target.value)}
-                className="rounded-[var(--radius-md)] px-3 py-2 text-sm font-medium bg-white outline-none flex-1 max-w-xs"
-                style={{ border: '0.5px solid var(--border)' }}
-              >
-                {roles.map(r => (
-                  <option key={r.id} value={r.id}>{r.title} — {r._waiting_count} waiting</option>
-                ))}
-              </select>
-            )}
-            <div className="flex rounded-[var(--radius-md)] overflow-hidden ml-3" style={{ border: '0.5px solid var(--border)' }}>
+            <span className="text-sm font-medium text-gray-700">{selectedRole?.title ?? ''}</span>
+            <div className="flex rounded-[var(--radius-md)] overflow-hidden" style={{ border: '0.5px solid var(--border)' }}>
               <button className={`px-3 py-1.5 text-xs font-medium border-none cursor-pointer ${viewMode === 'focus' ? 'text-white' : 'bg-white text-gray-600'}`} style={viewMode === 'focus' ? { background: 'var(--teal)' } : {}} onClick={() => setViewMode('focus')}>Focus</button>
               <button className={`px-3 py-1.5 text-xs font-medium border-none cursor-pointer ${viewMode === 'scan' ? 'text-white' : 'bg-white text-gray-600'}`} style={viewMode === 'scan' ? { background: 'var(--teal)' } : {}} onClick={() => setViewMode('scan')}>Scan</button>
             </div>
@@ -1209,7 +1198,11 @@ export default function DashboardPage() {
               {matches.map(m => {
                 const isToday = new Date(m.matched_at).toDateString() === new Date().toDateString();
                 return (
-                  <div key={m.id} className="rounded-[var(--radius-lg)] p-3" style={{ border: '0.5px solid var(--border)' }}>
+                  <div key={m.id} className="rounded-[var(--radius-lg)] p-3 cursor-pointer hover:bg-gray-50 transition-colors" style={{ border: '0.5px solid var(--border)' }} onClick={() => {
+                    // Find this candidate in the queue to show detail view
+                    const inQueue = queue.find(c => c.application_id && matches.some(match => match.id === m.id));
+                    if (inQueue) { setDetailCandidate(inQueue); }
+                  }}>
                     <p className="text-[10px] text-gray-400 m-0 mb-0.5">{m.role_title}</p>
                     <div className="flex items-center gap-1.5">
                       {isToday && <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: 'var(--teal)' }} />}
@@ -1227,7 +1220,7 @@ export default function DashboardPage() {
                       return (
                         <div className="mt-1">
                           <button
-                            onClick={() => setExpandedVerdictMatchId(expanded ? null : m.id)}
+                            onClick={(e) => { e.stopPropagation(); setExpandedVerdictMatchId(expanded ? null : m.id); }}
                             className="bg-transparent border-none cursor-pointer p-0 text-[10px] font-semibold flex items-center gap-1.5"
                           >
                             {vs.recommend > 0 && <span style={{ color: 'var(--teal)' }}>✓ {vs.recommend} recommend</span>}
@@ -1256,7 +1249,9 @@ export default function DashboardPage() {
                     </div>
                     {m.outreach_status === 'not_contacted' && m.relay_email && (
                       <button
-                        onClick={async () => {
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          if (!confirm(`Reach out to ${m.candidate_first_name}? This will open your email client with the relay address. The candidate will not see your real email.`)) return;
                           try {
                             const { data: { session } } = await supabase.auth.getSession();
                             if (!session) return;
