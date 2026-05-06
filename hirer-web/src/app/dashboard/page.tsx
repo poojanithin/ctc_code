@@ -119,6 +119,33 @@ function isUnder2Days(expiresAt: string): boolean {
   return (new Date(expiresAt).getTime() - Date.now()) < 2 * 24 * 60 * 60 * 1000;
 }
 
+// Voice response section with read more/less
+function VoiceResponseSection({ transcript }: { transcript: string }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="py-4" style={{ borderBottom: '0.5px solid var(--border)' }}>
+      <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 m-0 mb-3">Voice Response</p>
+      <div style={{ borderLeft: '2px solid rgba(15,155,142,0.2)', paddingLeft: '12px' }}>
+        <p
+          className={`text-[13px] text-gray-600 leading-[1.6] m-0 italic ${!expanded ? 'line-clamp-4' : ''}`}
+          style={!expanded ? { display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical', overflow: 'hidden' } : {}}
+        >
+          &ldquo;{transcript}&rdquo;
+        </p>
+        {transcript.length > 200 && (
+          <button
+            className="text-[12px] mt-2 bg-transparent border-none cursor-pointer p-0"
+            style={{ color: 'var(--teal)' }}
+            onClick={(e) => { e.stopPropagation(); setExpanded(!expanded); }}
+          >
+            {expanded ? '...read less' : '...read more'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // Score ring SVG component
 function ScoreRing({ score }: { score: number }) {
   const radius = 38;
@@ -424,10 +451,10 @@ export default function DashboardPage() {
       .select('candidate_id, skills_overlap_count, mcq_score, voice_score, rank_score, hirer_reviewed, cv_relevance_score')
       .eq('role_id', roleId).order('rank_score', { ascending: false });
     if (!queueData || queueData.length === 0) { alert('No candidates to export.'); return; }
-    const rows: string[][] = [['Candidate ID','Skills Overlap','MCQ Score','Voice Score','Rank Score','CV Relevance','Reviewed','City','Experience','Work Pref','Skills']];
+    const rows: string[][] = [['Candidate ID','Skills Overlap','MCQ Score','Voice Score','Rank Score','CV Relevance','Reviewed','Experience','Work Pref','Skills']];
     for (const entry of queueData) {
-      const { data: c } = await supabase.from('candidates').select('city,years_experience,work_preference,skills').eq('id', entry.candidate_id).single();
-      rows.push([entry.candidate_id, String(entry.skills_overlap_count ?? ''), entry.mcq_score != null ? String(Math.round(entry.mcq_score)) : '', entry.voice_score != null ? String(entry.voice_score) : '', entry.rank_score != null ? String(Math.round(entry.rank_score * 100) / 100) : '', entry.cv_relevance_score != null ? String(Math.round(entry.cv_relevance_score * 100)) + '%' : '', entry.hirer_reviewed ? 'Yes' : 'No', c?.city ?? '', c?.years_experience ?? '', c?.work_preference ?? '', ((c?.skills ?? []) as string[]).join('; ')]);
+      const { data: c } = await supabase.from('candidates').select('years_experience,work_preference,skills').eq('id', entry.candidate_id).single();
+      rows.push([entry.candidate_id, String(entry.skills_overlap_count ?? ''), entry.mcq_score != null ? String(Math.round(entry.mcq_score)) : '', entry.voice_score != null ? String(entry.voice_score) : '', entry.rank_score != null ? String(Math.round(entry.rank_score * 100) / 100) : '', entry.cv_relevance_score != null ? String(Math.round(entry.cv_relevance_score * 100)) + '%' : '', entry.hirer_reviewed ? 'Yes' : 'No', c?.years_experience ?? '', c?.work_preference ?? '', ((c?.skills ?? []) as string[]).join('; ')]);
     }
     const csv = rows.map(r => r.map(cell => `"${cell.replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -624,7 +651,6 @@ export default function DashboardPage() {
             {/* Meta */}
             <div className="grid grid-cols-2 gap-3 mb-6">
               <div><span className="text-[10px] uppercase text-gray-400 block">Experience</span><span className="text-sm font-medium">{detailCandidate.years_experience} yrs</span></div>
-              <div><span className="text-[10px] uppercase text-gray-400 block">City</span><span className="text-sm font-medium">{detailCandidate.city}</span></div>
               <div><span className="text-[10px] uppercase text-gray-400 block">Work pref</span><span className="text-sm font-medium">{detailCandidate.work_preference}</span></div>
               <div><span className="text-[10px] uppercase text-gray-400 block">MCQ</span><span className="text-sm font-medium">{detailCandidate.mcq_score != null ? `${Math.round(detailCandidate.mcq_score)}%` : '—'}</span></div>
             </div>
@@ -929,58 +955,87 @@ export default function DashboardPage() {
                   </div>
 
                   {/* Candidate card */}
-                  <div ref={(el) => { if (el) { (shortlistCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; (passCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; } }} className="bg-white rounded-[var(--radius-lg)] p-6 cursor-pointer" style={{ border: '0.5px solid var(--border)' }} onClick={() => setDetailCandidate(focusCandidate)}>
-                    {/* Score row */}
-                    <div className="flex items-center gap-5 mb-5">
-                      <ScoreRing score={computeMatchScore(focusCandidate, roleSkills.required.length || 8)} />
-                      <div className="flex-1 space-y-1.5">
-                        {[
-                          { label: 'Domain', score: focusCandidate.score_domain_relevance },
-                          { label: 'Skills', score: focusCandidate.score_skills_depth },
-                          { label: 'Scale', score: focusCandidate.score_scale_match },
-                        ].map(dim => (
-                          <div key={dim.label} className="flex items-center gap-2">
-                            <span className="text-[10px] text-gray-400 w-12">{dim.label}</span>
-                            <div className="flex-1 h-1.5 rounded-full bg-gray-100 overflow-hidden">
-                              <div className="h-full rounded-full" style={{ background: 'var(--teal)', width: `${Math.min((dim.score ?? 0) * 33, 100)}%` }} />
+                  <div ref={(el) => { if (el) { (shortlistCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; (passCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; } }} className="bg-white rounded-[var(--radius-lg)] overflow-hidden flex flex-col" style={{ border: '0.5px solid var(--border)', maxHeight: 'calc(100vh - 200px)' }}>
+                    {/* Scrollable content */}
+                    <div className="flex-1 overflow-y-auto p-6">
+                      {/* Score row */}
+                      <div className="flex items-center gap-5 pb-4" style={{ borderBottom: '0.5px solid var(--border)' }}>
+                        <ScoreRing score={computeMatchScore(focusCandidate, roleSkills.required.length || 8)} />
+                        <div className="flex-1 space-y-1.5">
+                          {[
+                            { label: 'Domain', score: focusCandidate.score_domain_relevance },
+                            { label: 'Skills', score: focusCandidate.score_skills_depth },
+                            { label: 'Scale', score: focusCandidate.score_scale_match },
+                            { label: 'Seniority', score: focusCandidate.score_seniority_signals },
+                            { label: 'Trajectory', score: focusCandidate.score_trajectory },
+                          ].map(dim => (
+                            <div key={dim.label} className="flex items-center gap-2">
+                              <span className="text-[10px] text-gray-400 w-16">{dim.label}</span>
+                              <div className="flex-1 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+                                <div className="h-full rounded-full" style={{ background: 'var(--teal)', width: `${Math.min((dim.score ?? 0) * 33, 100)}%` }} />
+                              </div>
+                              <span className="text-[10px] font-bold" style={{ color: 'var(--teal)' }}>{dim.score ?? 0}</span>
                             </div>
-                            <span className="text-[10px] font-bold" style={{ color: 'var(--teal)' }}>{dim.score ?? 0}</span>
-                          </div>
-                        ))}
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Projects section */}
+                      {focusCandidate.extracted_projects.length > 0 && (
+                        <div className="py-4" style={{ borderBottom: '0.5px solid var(--border)' }}>
+                          <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 m-0 mb-3">Projects</p>
+                          {focusCandidate.extracted_projects.slice(0, 3).map((p, i) => (
+                            <div key={i} className="flex items-start gap-2 mb-2 last:mb-0">
+                              <span className="text-gray-300 text-[13px] leading-[1.5] select-none">•</span>
+                              <span className="text-[13px] text-gray-600 leading-[1.5]">
+                                {p.description.length > 100 ? p.description.slice(0, 100) + '…' : p.description}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Voice response section */}
+                      {focusCandidate.raw_transcript && (
+                        <VoiceResponseSection transcript={focusCandidate.raw_transcript} />
+                      )}
+
+                      {/* Skill tags */}
+                      <div className="py-4" style={{ borderBottom: '0.5px solid var(--border)' }}>
+                        <div className="flex flex-wrap gap-1.5">
+                          {focusCandidate.skills.map(s => (
+                            <span key={s} className="rounded-full px-2.5 py-0.5 text-[10px] font-medium bg-gray-50 text-gray-600" style={{ border: '0.5px solid var(--border)' }}>{s}</span>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Meta — NO city */}
+                      <div className="py-4">
+                        <div className="flex gap-4 text-[11px] text-gray-400">
+                          <span>{focusCandidate.years_experience} yrs exp</span>
+                          <span>{focusCandidate.work_preference}</span>
+                          {focusCandidate.mcq_score != null && <span>MCQ {Math.round(focusCandidate.mcq_score)}%</span>}
+                        </div>
+                        <button
+                          className="text-[12px] mt-3 bg-transparent border-none cursor-pointer p-0"
+                          style={{ color: 'var(--teal)' }}
+                          onClick={(e) => { e.stopPropagation(); setDetailCandidate(focusCandidate); }}
+                        >
+                          View full details →
+                        </button>
                       </div>
                     </div>
 
-                    {/* AI Summary */}
-                    {focusCandidate.raw_transcript && (
-                      <div className="mb-4">
-                        <p className="text-[10px] uppercase tracking-wider font-semibold mb-1" style={{ color: 'var(--teal)' }}>VOICE RESPONSE (TRANSCRIPT)</p>
-                        <p className="text-xs text-gray-500 leading-relaxed m-0 line-clamp-3">{focusCandidate.raw_transcript}</p>
+                    {/* Sticky action buttons */}
+                    <div className="px-6 py-4 bg-white" style={{ borderTop: '0.5px solid var(--border)' }}>
+                      <div className="flex justify-center gap-3">
+                        <button className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-medium bg-white cursor-pointer" style={{ border: '0.5px solid var(--border)', color: '#6B7280' }} onClick={() => handleAction(null, 'pass')} disabled={deciding}>← Pass</button>
+                        <button className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-medium bg-white cursor-pointer" style={{ border: '0.5px solid var(--amber)', color: 'var(--amber-dark)' }} onClick={() => handleAction(null, 'skip')} disabled={deciding}>⟳ Skip</button>
+                        <button className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-semibold text-white cursor-pointer border-none" style={{ background: 'var(--teal)' }} onClick={() => handleAction(null, 'shortlist')} disabled={deciding}>Shortlist →</button>
                       </div>
-                    )}
-
-                    {/* Skill tags */}
-                    <div className="flex flex-wrap gap-1.5 mb-4">
-                      {focusCandidate.skills.map(s => (
-                        <span key={s} className="rounded-full px-2.5 py-0.5 text-[10px] font-medium bg-gray-50 text-gray-600" style={{ border: '0.5px solid var(--border)' }}>{s}</span>
-                      ))}
-                    </div>
-
-                    {/* Meta */}
-                    <div className="flex gap-4 text-[11px] text-gray-400">
-                      <span>{focusCandidate.years_experience} yrs exp</span>
-                      <span>{focusCandidate.city}</span>
-                      <span>{focusCandidate.work_preference}</span>
-                      {focusCandidate.mcq_score != null && <span>MCQ {Math.round(focusCandidate.mcq_score)}%</span>}
+                      <p className="text-center text-[11px] text-gray-400 mt-2 m-0">← Pass · Space Skip · → Shortlist</p>
                     </div>
                   </div>
-
-                  {/* Action buttons */}
-                  <div className="flex justify-center gap-3 mt-5">
-                    <button className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-medium bg-white cursor-pointer" style={{ border: '0.5px solid var(--border)', color: '#6B7280' }} onClick={() => handleAction(null, 'pass')} disabled={deciding}>← Pass</button>
-                    <button className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-medium bg-white cursor-pointer" style={{ border: '0.5px solid var(--amber)', color: 'var(--amber-dark)' }} onClick={() => handleAction(null, 'skip')} disabled={deciding}>⟳ Skip</button>
-                    <button className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-semibold text-white cursor-pointer border-none" style={{ background: 'var(--teal)' }} onClick={() => handleAction(null, 'shortlist')} disabled={deciding}>Shortlist →</button>
-                  </div>
-                  <p className="text-center text-[11px] text-gray-400 mt-2">← Pass · Space Skip · → Shortlist</p>
                 </>
               )}
             </>
