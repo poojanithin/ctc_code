@@ -1225,9 +1225,6 @@ export default function DashboardPage() {
                       {isToday && <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: 'var(--teal)' }} />}
                       <span className="text-[13px] font-semibold">{m.candidate_first_name}{m.candidate_last_initial ? ` ${m.candidate_last_initial}.` : ''}</span>
                     </div>
-                    {m.relay_email && (
-                      <p className="text-[10px] m-0 mt-1 truncate" style={{ color: 'var(--teal)' }}>{m.relay_email}</p>
-                    )}
                     {(() => {
                       const vs = verdictSummaries[m.id];
                       if (!vs) {
