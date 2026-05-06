@@ -9,12 +9,15 @@
  * Requirements: 12.1-12.7, 14.3, 20.1-20.3, 38
  */
 import { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 import { computeGhostNudge } from '@/hooks/useGhostNudge';
 import { useMatchRealtime } from '@/hooks/useMatchRealtime';
 import { MatchMoment } from '@/components/animations/MatchMoment';
 import { useShortlistFly, usePassAnimation, useNextCardSlideUp } from '@/components/animations/ShortlistFly';
 import ShareMatchesSlideOver, { type ShareableMatch } from '@/components/ShareMatchesSlideOver';
+
+const NewRolePage = dynamic(() => import('@/app/roles/new/page'), { ssr: false });
 
 const supabase = createClient();
 
@@ -208,6 +211,9 @@ export default function DashboardPage() {
   const [shareOpen, setShareOpen] = useState(false);
   const [verdictSummaries, setVerdictSummaries] = useState<Record<string, VerdictSummary>>({});
   const [expandedVerdictMatchId, setExpandedVerdictMatchId] = useState<string | null>(null);
+
+  // Role posting overlay
+  const [showRoleForm, setShowRoleForm] = useState(false);
 
   // Animation hooks
   const { currentMatch, dismissMatch } = useMatchRealtime(hirerId);
@@ -628,6 +634,21 @@ export default function DashboardPage() {
   if (error) return <div className="flex flex-col items-center justify-center min-h-screen gap-4"><p className="text-red-600">{error}</p><button onClick={init} className="rounded-[var(--radius-md)] px-4 py-2 text-sm font-medium" style={{ background: 'var(--teal)', color: 'white' }}>Retry</button></div>;
 
   // -------------------------------------------------------------------------
+  // Role posting overlay
+  // -------------------------------------------------------------------------
+  if (showRoleForm) {
+    return (
+      <div className="min-h-screen bg-white">
+        <header className="h-[52px] border-b flex items-center justify-between px-6 sticky top-0 bg-white z-40" style={{ borderColor: 'var(--border)' }}>
+          <button className="text-sm text-gray-500 bg-transparent border-none cursor-pointer font-figtree" onClick={() => setShowRoleForm(false)}>← Back to dashboard</button>
+          <span className="text-xs text-gray-400">Post a new role</span>
+        </header>
+        <NewRolePage />
+      </div>
+    );
+  }
+
+  // -------------------------------------------------------------------------
   // Candidate Detail View
   // -------------------------------------------------------------------------
   if (detailCandidate) {
@@ -826,7 +847,7 @@ export default function DashboardPage() {
       )}
       <header className="h-[52px] bg-white flex items-center justify-between px-6 sticky top-0 z-40" style={{ borderBottom: '0.5px solid var(--border)' }}>
         <h1 className="font-syne text-base font-extrabold m-0">Cut<span style={{ color: 'var(--teal)' }}>The</span>Crap</h1>
-        <a href="/roles/new" className="rounded-[var(--radius-md)] px-4 py-2 text-sm font-semibold no-underline text-white" style={{ background: 'var(--teal)' }}>+ Post role</a>
+        <button onClick={() => setShowRoleForm(true)} className="rounded-[var(--radius-md)] px-4 py-2 text-sm font-semibold text-white cursor-pointer border-none" style={{ background: 'var(--teal)' }}>+ Post role</button>
       </header>
 
       <div className="grid grid-cols-[220px_1fr_220px] h-[calc(100vh-52px)]" style={{ borderLeft: '0.5px solid var(--border)', borderRight: '0.5px solid var(--border)' }}>
@@ -950,10 +971,10 @@ export default function DashboardPage() {
             </div>
           )}
 
-          <a href="/roles/new" className="flex items-center gap-2 mt-4 text-xs font-medium no-underline" style={{ color: 'var(--teal)' }}>
+          <button onClick={() => setShowRoleForm(true)} className="flex items-center gap-2 mt-4 text-xs font-medium bg-transparent border-none cursor-pointer p-0" style={{ color: 'var(--teal)' }}>
             <span className="w-5 h-5 rounded-full flex items-center justify-center text-white text-xs" style={{ background: 'var(--teal)' }}>+</span>
             Add another role
-          </a>
+          </button>
         </aside>
 
         {/* ----------------------------------------------------------------- */}
@@ -985,7 +1006,7 @@ export default function DashboardPage() {
             <div className="text-center py-20">
               <p className="font-syne text-xl font-bold mb-2">No roles yet</p>
               <p className="text-sm text-gray-500 mb-6">Post your first role to start receiving candidates.</p>
-              <a href="/roles/new" className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-semibold no-underline text-white" style={{ background: 'var(--teal)' }}>+ Post a role</a>
+              <button onClick={() => setShowRoleForm(true)} className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-semibold text-white cursor-pointer border-none" style={{ background: 'var(--teal)' }}>+ Post a role</button>
             </div>
           ) : viewMode === 'focus' ? (
             /* ---- FOCUS MODE ---- */
@@ -1007,7 +1028,7 @@ export default function DashboardPage() {
                 <>
                   {/* Header row */}
                   <div className="flex justify-between items-center mb-3">
-                    <span className="font-syne text-[11px] uppercase tracking-wider text-gray-400">Candidate #{queueIndex + 1}</span>
+                    <span className="font-syne text-[11px] uppercase tracking-wider text-gray-400">Candidate #{focusCandidate.queue_id ? queue.indexOf(focusCandidate) + 1 : queueIndex + 1}</span>
                     <span className="text-xs text-gray-400"><span className="font-semibold" style={{ color: 'var(--teal)' }}>{unreviewedQueue.length - queueIndex}</span> remaining</span>
                   </div>
 
@@ -1202,9 +1223,7 @@ export default function DashboardPage() {
                     {(() => {
                       const vs = verdictSummaries[m.id];
                       if (!vs) {
-                        return (
-                          <p className="text-[10px] text-gray-400 m-0 mt-1">awaiting review</p>
-                        );
+                        return null; // No verdict info — match is ready to act on
                       }
                       const expanded = expandedVerdictMatchId === m.id;
                       return (
@@ -1216,9 +1235,6 @@ export default function DashboardPage() {
                             {vs.recommend > 0 && <span style={{ color: 'var(--teal)' }}>✓ {vs.recommend} recommend</span>}
                             {vs.pass > 0 && <span style={{ color: '#6b7280' }}>✗ {vs.pass} pass</span>}
                             {vs.note_only > 0 && <span style={{ color: '#6b7280' }}>💬 {vs.note_only} note</span>}
-                            {vs.recommend === 0 && vs.pass === 0 && vs.note_only === 0 && (
-                              <span className="text-gray-400">awaiting review</span>
-                            )}
                           </button>
                           {expanded && (
                             <div className="mt-2 p-2 rounded-[var(--radius-md)]" style={{ background: '#f9fafb', border: '0.5px solid var(--border)' }}>

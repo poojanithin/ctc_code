@@ -23,7 +23,6 @@ export function useShortlistFly() {
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     if (prefersReducedMotion) {
-      // Instant transition for reduced motion
       card.style.opacity = '0';
       setTimeout(() => {
         card.style.opacity = '1';
@@ -32,33 +31,23 @@ export function useShortlistFly() {
       return;
     }
 
-    const cardRect = card.getBoundingClientRect();
-    const panelRect = matchesPanel.getBoundingClientRect();
-
-    // Calculate arc path: start → peak → end (top of matches panel)
-    const startX = cardRect.left + cardRect.width / 2;
-    const startY = cardRect.top + cardRect.height / 2;
-    const endX = panelRect.left + panelRect.width / 2;
-    const endY = panelRect.top + 40; // Near top of matches panel
-
-    const deltaX = endX - startX;
-    const deltaY = endY - startY;
-    const peakY = -20; // 20px above start
-
-    // Use WAAPI for the arc flight
+    // Slide right with green tint — "accepted" feel
     const animation = card.animate([
       {
-        transform: 'translate(0, 0) scale(1) rotate(0deg)',
+        transform: 'translateX(0) scale(1)',
         opacity: 1,
+        boxShadow: '0 4px 24px rgba(0,0,0,0.06)',
       },
       {
-        transform: `translate(${deltaX * 0.5}px, ${peakY}px) scale(0.97) rotate(1deg)`,
+        transform: 'translateX(20px) scale(1.01)',
         opacity: 1,
-        offset: 0.4,
+        boxShadow: '0 4px 32px rgba(15,155,142,0.2)',
+        offset: 0.3,
       },
       {
-        transform: `translate(${deltaX}px, ${deltaY}px) scale(0.35) rotate(2deg)`,
+        transform: 'translateX(100%) scale(0.95)',
         opacity: 0,
+        boxShadow: '0 4px 32px rgba(15,155,142,0.3)',
       },
     ], {
       duration: 400,
