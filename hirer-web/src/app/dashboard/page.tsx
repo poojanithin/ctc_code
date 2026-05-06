@@ -853,15 +853,21 @@ export default function DashboardPage() {
       )}
       <header className="h-[52px] bg-white flex items-center justify-between px-6 sticky top-0 z-40" style={{ borderBottom: '0.5px solid var(--border)' }}>
         <h1 className="font-syne text-base font-extrabold m-0">Cut<span style={{ color: 'var(--teal)' }}>The</span>Crap</h1>
-        <button onClick={() => setShowRoleForm(true)} className="rounded-[var(--radius-md)] px-4 py-2 text-sm font-semibold text-white cursor-pointer border-none" style={{ background: 'var(--teal)' }}>+ Post role</button>
+        <button
+          onClick={async () => { await supabase.auth.signOut(); window.location.href = '/auth'; }}
+          className="text-xs text-gray-400 bg-transparent border-none cursor-pointer hover:text-gray-600"
+        >
+          Log out
+        </button>
       </header>
 
       <div className="grid grid-cols-[220px_1fr_220px] h-[calc(100vh-52px)]" style={{ borderLeft: '0.5px solid var(--border)', borderRight: '0.5px solid var(--border)' }}>
         {/* ----------------------------------------------------------------- */}
         {/* LEFT PANEL — Roles */}
         {/* ----------------------------------------------------------------- */}
-        <aside className="bg-white p-4 overflow-y-auto" style={{ borderRight: '0.5px solid var(--border)' }}>
-          <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-3 m-0">Your Roles</p>
+        <aside className="bg-white flex flex-col" style={{ borderRight: '0.5px solid var(--border)' }}>
+          <div className="flex-1 overflow-y-auto p-4">
+            <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-3 m-0">Your Roles</p>
 
           {roles.length === 0 ? (
             <p className="text-xs text-gray-400">No roles yet.</p>
@@ -977,10 +983,14 @@ export default function DashboardPage() {
             </div>
           )}
 
-          <button onClick={() => setShowRoleForm(true)} className="flex items-center gap-2 mt-4 text-xs font-medium bg-transparent border-none cursor-pointer p-0" style={{ color: 'var(--teal)' }}>
-            <span className="w-5 h-5 rounded-full flex items-center justify-center text-white text-xs" style={{ background: 'var(--teal)' }}>+</span>
-            Add another role
-          </button>
+          </div>
+          {/* Sticky add role button */}
+          <div className="p-4 bg-white" style={{ borderTop: '0.5px solid var(--border)' }}>
+            <button onClick={() => setShowRoleForm(true)} className="flex items-center gap-2 text-xs font-medium bg-transparent border-none cursor-pointer p-0" style={{ color: 'var(--teal)' }}>
+              <span className="w-5 h-5 rounded-full flex items-center justify-center text-white text-xs" style={{ background: 'var(--teal)' }}>+</span>
+              Add another role
+            </button>
+          </div>
         </aside>
 
         {/* ----------------------------------------------------------------- */}
