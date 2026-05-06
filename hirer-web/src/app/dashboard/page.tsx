@@ -165,20 +165,70 @@ function VoiceResponseSection({ transcript }: { transcript: string }) {
   );
 }
 
-// Score ring SVG component
-function ScoreRing({ score }: { score: number }) {
-  const radius = 38;
-  const circumference = 2 * Math.PI * radius;
-  const offset = circumference - (score / 100) * circumference;
+// Nested semicircle score visualization using Recharts
+import { RadialBarChart, RadialBar, PolarAngleAxis } from 'recharts';
+
+interface DimensionArcProps {
+  matchPct: number;
+  dimensions: Array<{ label: string; score: number | null; weight: number }>;
+}
+
+function DimensionArcs({ matchPct, dimensions }: DimensionArcProps) {
+  // Sort by weight ascending (inner = lowest weight, outer = highest)
+  const sorted = [...dimensions].sort((a, b) => a.weight - b.weight);
+
+  // Distinct colors for each arc — dark to light teal gradient, amber for low scores
+  const arcColors = ['#065F56', '#0F9B8E', '#2DD4BF', '#5EEAD4', '#99F6E4'];
+
+  const data = sorted.map((dim, i) => {
+    const score = dim.score ?? 0;
+    const pct = Math.round((score / 3) * 100);
+    const color = score <= 1 ? '#F59E0B' : arcColors[i] ?? '#0F9B8E';
+    return { name: dim.label, value: pct, fill: color };
+  });
+
   return (
-    <div className="relative w-[96px] h-[96px] flex-shrink-0">
-      <svg width="96" height="96" viewBox="0 0 96 96">
-        <circle cx="48" cy="48" r={radius} fill="none" stroke="var(--border)" strokeWidth="5" />
-        <circle cx="48" cy="48" r={radius} fill="none" stroke="var(--teal)" strokeWidth="5" strokeDasharray={circumference} strokeDashoffset={offset} strokeLinecap="round" transform="rotate(-90 48 48)" />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="font-syne text-2xl font-extrabold" style={{ color: 'var(--teal)' }}>{score}%</span>
-        <span className="text-[10px] uppercase tracking-wider text-gray-400">match</span>
+    <div className="flex flex-col items-center">
+      <div className="relative">
+        <RadialBarChart
+          width={200}
+          height={110}
+          cx={100}
+          cy={105}
+          innerRadius={24}
+          outerRadius={95}
+          startAngle={180}
+          endAngle={0}
+          barSize={7}
+          data={data}
+        >
+          <PolarAngleAxis type="number" domain={[0, 100]} angleAxisId={0} tick={false} />
+          <RadialBar
+            background={{ fill: '#F3F4F6' }}
+            dataKey="value"
+            angleAxisId={0}
+            cornerRadius={4}
+          />
+        </RadialBarChart>
+      </div>
+      {/* Match % below the chart */}
+      <div className="flex flex-col items-center -mt-1">
+        <span className="font-syne text-xl font-extrabold" style={{ color: '#0F9B8E' }}>{matchPct}%</span>
+        <span className="text-[8px] uppercase tracking-wider text-gray-400">match</span>
+      </div>
+      {/* Legend */}
+      <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 mt-1">
+        {sorted.map((dim, i) => {
+          const score = dim.score ?? 0;
+          const color = score <= 1 ? '#F59E0B' : arcColors[i] ?? '#0F9B8E';
+          return (
+            <div key={dim.label} className="flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full" style={{ background: color }} />
+              <span className="text-[9px] text-gray-500">{dim.label}</span>
+              <span className="text-[9px] font-bold" style={{ color }}>{score}</span>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -1080,26 +1130,18 @@ export default function DashboardPage() {
                   <div ref={(el) => { if (el) { (shortlistCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; (passCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; } }} className="bg-white rounded-[var(--radius-lg)] overflow-hidden flex flex-col" style={{ border: '0.5px solid var(--border)', maxHeight: 'calc(100vh - 200px)', boxShadow: '0 4px 24px rgba(0,0,0,0.06)' }}>
                     {/* Scrollable content */}
                     <div className="flex-1 overflow-y-auto p-6">
-                      {/* Score row */}
-                      <div className="flex items-center gap-5 pb-4" style={{ borderBottom: '0.5px solid var(--border)' }}>
-                        <ScoreRing score={computeMatchScore(focusCandidate)} />
-                        <div className="flex-1 space-y-1.5">
-                          {[
-                            { label: 'Domain', score: focusCandidate.score_domain_relevance },
-                            { label: 'Skills', score: focusCandidate.score_skills_depth },
-                            { label: 'Scale', score: focusCandidate.score_scale_match },
-                            { label: 'Seniority', score: focusCandidate.score_seniority_signals },
-                            { label: 'Trajectory', score: focusCandidate.score_trajectory },
-                          ].map(dim => (
-                            <div key={dim.label} className="flex items-center gap-2">
-                              <span className="text-[10px] text-gray-400 w-16">{dim.label}</span>
-                              <div className="flex-1 h-1.5 rounded-full bg-gray-100 overflow-hidden">
-                                <div className="h-full rounded-full" style={{ background: 'var(--teal)', width: `${Math.min((dim.score ?? 0) * 33, 100)}%` }} />
-                              </div>
-                              <span className="text-[10px] font-bold" style={{ color: 'var(--teal)' }}>{dim.score ?? 0}</span>
-                            </div>
-                          ))}
-                        </div>
+                      {/* Dimension arcs */}
+                      <div className="pb-4" style={{ borderBottom: '0.5px solid var(--border)' }}>
+                        <DimensionArcs
+                          matchPct={computeMatchScore(focusCandidate)}
+                          dimensions={[
+                            { label: 'Domain', score: focusCandidate.score_domain_relevance, weight: roleDetail?.weights.domain_relevance ?? 25 },
+                            { label: 'Skills', score: focusCandidate.score_skills_depth, weight: roleDetail?.weights.skills_depth ?? 25 },
+                            { label: 'Scale', score: focusCandidate.score_scale_match, weight: roleDetail?.weights.scale_match ?? 20 },
+                            { label: 'Seniority', score: focusCandidate.score_seniority_signals, weight: roleDetail?.weights.seniority_signals ?? 15 },
+                            { label: 'Trajectory', score: focusCandidate.score_trajectory, weight: roleDetail?.weights.trajectory ?? 15 },
+                          ]}
+                        />
                       </div>
 
                       {/* Projects section */}
