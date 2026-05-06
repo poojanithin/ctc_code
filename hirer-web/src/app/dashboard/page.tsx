@@ -988,8 +988,7 @@ export default function DashboardPage() {
         {/* ----------------------------------------------------------------- */}
         <div className="p-6 overflow-y-auto">
           {/* Toolbar */}
-          <div className="flex items-center justify-between mb-4">
-            <span className="text-sm font-medium text-gray-700">{selectedRole?.title ?? ''}</span>
+          <div className="flex items-center justify-end mb-4">
             <div className="flex rounded-[var(--radius-md)] overflow-hidden" style={{ border: '0.5px solid var(--border)' }}>
               <button className={`px-3 py-1.5 text-xs font-medium border-none cursor-pointer ${viewMode === 'focus' ? 'text-white' : 'bg-white text-gray-600'}`} style={viewMode === 'focus' ? { background: 'var(--teal)' } : {}} onClick={() => setViewMode('focus')}>Focus</button>
               <button className={`px-3 py-1.5 text-xs font-medium border-none cursor-pointer ${viewMode === 'scan' ? 'text-white' : 'bg-white text-gray-600'}`} style={viewMode === 'scan' ? { background: 'var(--teal)' } : {}} onClick={() => setViewMode('scan')}>Scan</button>
