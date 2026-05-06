@@ -395,8 +395,9 @@ export default function NewRolePage() {
         {/* Role title */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">Role title *</label>
+          <label htmlFor="role-title" className="block text-sm font-medium text-gray-700 mb-1.5">Role title *</label>
           <input
+            id="role-title"
             type="text"
             required
             value={form.title}
@@ -410,8 +411,9 @@ export default function NewRolePage() {
         {/* Category */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">Category *</label>
+          <label htmlFor="role-category" className="block text-sm font-medium text-gray-700 mb-1.5">Category *</label>
           <select
+            id="role-category"
             required
             value={form.category}
             onChange={(e) => updateField('category', e.target.value)}
@@ -426,10 +428,11 @@ export default function NewRolePage() {
         {/* Week one */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">
+          <label htmlFor="role-week-one" className="block text-sm font-medium text-gray-700 mb-1.5">
             What does week one look like? * <span className="text-gray-400">({form.week_one.length}/280)</span>
           </label>
           <textarea
+            id="role-week-one"
             required
             maxLength={280}
             value={form.week_one}
@@ -460,8 +463,9 @@ export default function NewRolePage() {
         {/* Experience needed */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">Experience needed *</label>
+          <label htmlFor="role-experience" className="block text-sm font-medium text-gray-700 mb-1.5">Experience needed *</label>
           <select
+            id="role-experience"
             required
             value={form.experience_needed}
             onChange={(e) => updateField('experience_needed', e.target.value)}
@@ -476,8 +480,9 @@ export default function NewRolePage() {
         {/* Work preference */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">Work preference *</label>
+          <label htmlFor="role-work-pref" className="block text-sm font-medium text-gray-700 mb-1.5">Work preference *</label>
           <select
+            id="role-work-pref"
             required
             value={form.work_preference}
             onChange={(e) => updateField('work_preference', e.target.value)}
@@ -492,8 +497,9 @@ export default function NewRolePage() {
         {/* City */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">City *</label>
+          <label htmlFor="role-city" className="block text-sm font-medium text-gray-700 mb-1.5">City *</label>
           <input
+            id="role-city"
             type="text"
             required
             value={form.city}
@@ -507,8 +513,9 @@ export default function NewRolePage() {
         {/* Country */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">Country *</label>
+          <label htmlFor="role-country" className="block text-sm font-medium text-gray-700 mb-1.5">Country *</label>
           <input
+            id="role-country"
             type="text"
             required
             value={form.country}
@@ -560,8 +567,9 @@ export default function NewRolePage() {
         {/* ----------------------------------------------------------------- */}
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">Salary min ({form.currency}) *</label>
+            <label htmlFor="role-salary-min" className="block text-sm font-medium text-gray-700 mb-1.5">Salary min ({form.currency}) *</label>
             <input
+              id="role-salary-min"
               type="number"
               required
               min={1}
@@ -572,8 +580,9 @@ export default function NewRolePage() {
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">Salary max ({form.currency}) *</label>
+            <label htmlFor="role-salary-max" className="block text-sm font-medium text-gray-700 mb-1.5">Salary max ({form.currency}) *</label>
             <input
+              id="role-salary-max"
               type="number"
               required
               min={1}
@@ -589,8 +598,9 @@ export default function NewRolePage() {
         {/* Team size */}
         {/* ----------------------------------------------------------------- */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">Team size *</label>
+          <label htmlFor="role-team-size" className="block text-sm font-medium text-gray-700 mb-1.5">Team size *</label>
           <select
+            id="role-team-size"
             required
             value={form.team_size}
             onChange={(e) => updateField('team_size', e.target.value)}
