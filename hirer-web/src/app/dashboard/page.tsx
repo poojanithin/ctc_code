@@ -127,16 +127,19 @@ function VoiceResponseSection({ transcript }: { transcript: string }) {
       <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 m-0 mb-3">Voice Response</p>
       <div style={{ borderLeft: '2px solid rgba(15,155,142,0.2)', paddingLeft: '12px' }}>
         <p
-          className={`text-[13px] text-gray-600 leading-[1.6] m-0 italic ${!expanded ? 'line-clamp-4' : ''}`}
-          style={!expanded ? { display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical', overflow: 'hidden' } : {}}
+          className="text-[13px] text-gray-600 m-0 italic"
+          style={expanded
+            ? { lineHeight: '1.6' }
+            : { lineHeight: '1.6', display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical' as const, overflow: 'hidden' }
+          }
         >
           &ldquo;{transcript}&rdquo;
         </p>
-        {transcript.length > 200 && (
+        {transcript.length > 150 && (
           <button
             className="text-[12px] mt-2 bg-transparent border-none cursor-pointer p-0"
             style={{ color: 'var(--teal)' }}
-            onClick={(e) => { e.stopPropagation(); setExpanded(!expanded); }}
+            onClick={() => setExpanded(!expanded)}
           >
             {expanded ? '...read less' : '...read more'}
           </button>
