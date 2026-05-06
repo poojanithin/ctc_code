@@ -90,7 +90,8 @@ type NotificationEvent =
   | InactivityWarning1Event
   | InactivityWarning2Event
   | AutoArchiveNotificationEvent
-  | RoleRepostedCandidateEvent;
+  | RoleRepostedCandidateEvent
+  | ShareLinkCreatedEvent;
 
 interface MatchCreatedEvent {
   event: "match_created";
@@ -182,6 +183,21 @@ interface RoleRepostedCandidateEvent {
   candidate_id: string;
   role_id: string;
   original_role_id: string;
+}
+
+/**
+ * Emitted by match-share-links when a hirer shares matches with reviewers.
+ * Sends a plain-text email to a single recipient with the review URL.
+ */
+interface ShareLinkCreatedEvent {
+  event: "share_link_created";
+  recipient_email: string;
+  hirer_company: string | null;
+  role_title: string;
+  candidate_count: number;
+  note: string | null;
+  url: string;
+  expires_at: string;
 }
 
 /** Expo push message payload. */
@@ -410,6 +426,35 @@ function validateEventBody(
         return { valid: false, error: "role_reposted_candidate requires: candidate_id, role_id, original_role_id.", status: 400 };
       }
       return { valid: true, event: { event: "role_reposted_candidate", candidate_id: body.candidate_id, role_id: body.role_id, original_role_id: body.original_role_id } };
+    }
+
+    case "share_link_created": {
+      if (
+        typeof body.recipient_email !== "string" ||
+        typeof body.role_title !== "string" ||
+        typeof body.candidate_count !== "number" ||
+        typeof body.url !== "string" ||
+        typeof body.expires_at !== "string"
+      ) {
+        return {
+          valid: false,
+          error: "share_link_created requires: recipient_email, role_title, candidate_count, url, expires_at.",
+          status: 400,
+        };
+      }
+      return {
+        valid: true,
+        event: {
+          event: "share_link_created",
+          recipient_email: body.recipient_email,
+          hirer_company: typeof body.hirer_company === "string" ? body.hirer_company : null,
+          role_title: body.role_title,
+          candidate_count: body.candidate_count,
+          note: typeof body.note === "string" ? body.note : null,
+          url: body.url,
+          expires_at: body.expires_at,
+        },
+      };
     }
 
     default:
@@ -1040,6 +1085,76 @@ async function handleRoleRepostedCandidate(
   );
 }
 
+/**
+ * Handle 'share_link_created' event.
+ *
+ * Emitted by match-share-links when a hirer shares matches with a reviewer
+ * (tech lead, hiring manager, etc.). Sends a plain-text email with the
+ * review URL, optional hirer note, and expiry date.
+ *
+ * Intentionally minimal — the reviewer is an internal trusted person,
+ * not a candidate. Plain text, no HTML scaffolding.
+ */
+async function handleShareLinkCreated(
+  ev: ShareLinkCreatedEvent
+): Promise<void> {
+  const companyLabel = ev.hirer_company ? ev.hirer_company : "A hirer";
+  const expiryDate = new Date(ev.expires_at).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+
+  const subject = `${ev.role_title} — candidate review request`;
+
+  const lines: string[] = [
+    "Hi,",
+    "",
+    `${companyLabel} has shared ${ev.candidate_count} candidate${ev.candidate_count === 1 ? "" : "s"} with you for ${ev.role_title} and asked for your input.`,
+  ];
+  if (ev.note && ev.note.trim().length > 0) {
+    lines.push("", `"${ev.note.trim()}"`);
+  }
+  lines.push(
+    "",
+    "Review candidates:",
+    ev.url,
+    "",
+    `This link expires on ${expiryDate}.`,
+    "",
+    "─────────────────────────────────────────",
+    "Sent via CutTheCrap · cutthecrap.app",
+  );
+  const textBody = lines.join("\n");
+
+  // Minimal HTML for clients that require it — mirrors the text body.
+  const htmlLines: string[] = [
+    `<p>Hi,</p>`,
+    `<p><strong>${escapeHtml(companyLabel)}</strong> has shared ${ev.candidate_count} candidate${ev.candidate_count === 1 ? "" : "s"} with you for <strong>${escapeHtml(ev.role_title)}</strong> and asked for your input.</p>`,
+  ];
+  if (ev.note && ev.note.trim().length > 0) {
+    htmlLines.push(`<blockquote style="margin:16px 0;padding-left:12px;border-left:3px solid #0F9B8E;color:#444;">${escapeHtml(ev.note.trim())}</blockquote>`);
+  }
+  htmlLines.push(
+    `<p><a href="${ev.url}" style="color:#0F9B8E;font-weight:600;">Review candidates →</a></p>`,
+    `<p style="color:#666;font-size:13px;">This link expires on ${expiryDate}.</p>`,
+    `<hr style="border:none;border-top:1px solid #eee;margin:24px 0;">`,
+    `<p style="color:#999;font-size:12px;">Sent via CutTheCrap · cutthecrap.app</p>`,
+  );
+  const htmlBody = htmlLines.join("\n");
+
+  await sendEmail(ev.recipient_email, subject, htmlBody, textBody);
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 // ---------------------------------------------------------------------------
 // Main handler
 // ---------------------------------------------------------------------------
@@ -1145,6 +1260,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
       case "role_reposted_candidate":
         await handleRoleRepostedCandidate(serviceClient, ev);
+        break;
+
+      case "share_link_created":
+        await handleShareLinkCreated(ev);
         break;
     }
   } catch (err) {

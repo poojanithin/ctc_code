@@ -10,6 +10,11 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+import { computeGhostNudge } from '@/hooks/useGhostNudge';
+import { useMatchRealtime } from '@/hooks/useMatchRealtime';
+import { MatchMoment } from '@/components/animations/MatchMoment';
+import { useShortlistFly, usePassAnimation, useNextCardSlideUp } from '@/components/animations/ShortlistFly';
+import ShareMatchesSlideOver, { type ShareableMatch } from '@/components/ShareMatchesSlideOver';
 
 const supabase = createClient();
 
@@ -22,6 +27,10 @@ interface Role {
   posted_at: string;
   expires_at: string;
   is_active: boolean;
+  repost_count: number;
+  repost_cooldown_until: string | null;
+  last_hirer_review_at: string | null;
+  ghost_job_suspected: boolean;
   _waiting_count: number;
   _match_count: number;
   _shortlisted_count: number;
@@ -64,10 +73,19 @@ interface MatchRecord {
   candidate_last_initial: string;
   relay_email: string | null;
   role_title: string;
+  role_id?: string;
+  match_pct?: number | null;
   skills: string[];
   outreach_status: 'not_contacted' | 'outreach_sent' | 'replied';
   outreach_sent_at: string | null;
   replied_at: string | null;
+}
+
+interface VerdictSummary {
+  recommend: number;
+  pass: number;
+  note_only: number;
+  details: Array<{ reviewer_email: string; verdict: string | null; note: string | null; updated_at: string }>;
 }
 
 type ViewMode = 'focus' | 'scan';
@@ -137,6 +155,19 @@ export default function DashboardPage() {
   const [viewMode, setViewMode] = useState<ViewMode>('focus');
   const [scanFilter, setScanFilter] = useState<ScanFilter>('all');
   const [detailCandidate, setDetailCandidate] = useState<ReviewCandidate | null>(null);
+  const [repostConfirmRoleId, setRepostConfirmRoleId] = useState<string | null>(null);
+  const [closeConfirmRoleId, setCloseConfirmRoleId] = useState<string | null>(null);
+
+  // Match-sharing state
+  const [shareOpen, setShareOpen] = useState(false);
+  const [verdictSummaries, setVerdictSummaries] = useState<Record<string, VerdictSummary>>({});
+  const [expandedVerdictMatchId, setExpandedVerdictMatchId] = useState<string | null>(null);
+
+  // Animation hooks
+  const { currentMatch, dismissMatch } = useMatchRealtime(hirerId);
+  const { cardRef: shortlistCardRef, triggerFly } = useShortlistFly();
+  const { cardRef: passCardRef, triggerPass } = usePassAnimation();
+  const { nextCardRef, triggerSlideUp } = useNextCardSlideUp();
 
   // -------------------------------------------------------------------------
   // Data fetching
@@ -144,7 +175,7 @@ export default function DashboardPage() {
   const fetchRoles = useCallback(async (hId: string) => {
     const { data: rolesData } = await supabase
       .from('roles')
-      .select('id,title,posted_at,expires_at,is_active')
+      .select('id,title,posted_at,expires_at,is_active,repost_count,repost_cooldown_until,last_hirer_review_at,ghost_job_suspected')
       .eq('hirer_id', hId)
       .eq('is_active', true)
       .order('posted_at', { ascending: false });
@@ -247,6 +278,7 @@ export default function DashboardPage() {
         candidate_last_initial: '',
         relay_email: relay?.relay_address ?? null,
         role_title: role?.title ?? '',
+        role_id: m.role_id,
         skills: [],
         outreach_status: (m.outreach_status ?? 'not_contacted') as MatchRecord['outreach_status'],
         outreach_sent_at: m.outreach_sent_at ?? null,
@@ -255,6 +287,17 @@ export default function DashboardPage() {
     }));
 
     setMatches(enriched);
+
+    // Fetch verdict summaries in parallel — best-effort; ignore failures
+    try {
+      const res = await fetch(`${edgeFunctionUrl('match-share-links')}/summary`, {
+        headers: { Authorization: `Bearer ${(await supabase.auth.getSession()).data.session?.access_token ?? ''}` },
+      });
+      if (res.ok) {
+        const body = await res.json();
+        setVerdictSummaries(body.verdicts_by_match ?? {});
+      }
+    } catch { /* non-fatal */ }
   }, []);
 
   // -------------------------------------------------------------------------
@@ -302,6 +345,19 @@ export default function DashboardPage() {
     const candidate = candidateOrNull ?? queue[queueIndex];
     if (!candidate || deciding) return;
     setDeciding(true);
+
+    // Trigger animations in focus mode before state changes
+    const shouldAnimate = viewMode === 'focus' && !candidateOrNull;
+    if (shouldAnimate && action === 'shortlist') {
+      triggerFly({
+        onComplete: () => triggerSlideUp(0),
+      });
+    } else if (shouldAnimate && action === 'pass') {
+      triggerPass({
+        onComplete: () => triggerSlideUp(0),
+      });
+    }
+
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
@@ -333,7 +389,7 @@ export default function DashboardPage() {
       setDeciding(false);
       setDetailCandidate(null);
     }
-  }, [queue, queueIndex, deciding, selectedRoleId, viewMode]);
+  }, [queue, queueIndex, deciding, selectedRoleId, viewMode, triggerFly, triggerPass, triggerSlideUp]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -391,6 +447,85 @@ export default function DashboardPage() {
         if (updated.length > 0) { setSelectedRoleId(updated[0].id); await fetchQueue(updated[0].id); }
         else { setSelectedRoleId(null); setQueue([]); }
       }
+    }
+  };
+
+  const handleRepost = async (roleId: string) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      // Fetch original role data
+      const { data: originalRole } = await supabase
+        .from('roles')
+        .select('title,category,week_one,required_skills,nice_to_have_skills,experience_needed,work_preference,city,country,who_can_apply,visa_sponsorship_available,relocation_support_available,currency,salary_min,salary_max,team_size,private_job_context,voice_question,repost_count,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory,similarity_threshold,scoring_rubric')
+        .eq('id', roleId)
+        .single();
+
+      if (!originalRole) { alert('Could not fetch role data.'); return; }
+
+      // Fetch linked MCQ question IDs
+      const { data: roleQuestions } = await supabase
+        .from('role_questions')
+        .select('question_id')
+        .eq('role_id', roleId);
+
+      const mcqQuestionIds = (roleQuestions ?? []).map((rq: { question_id: string }) => rq.question_id);
+
+      // Build repost payload
+      const payload = {
+        title: originalRole.title,
+        category: originalRole.category,
+        week_one: originalRole.week_one,
+        required_skills: originalRole.required_skills,
+        nice_to_have_skills: originalRole.nice_to_have_skills,
+        experience_needed: originalRole.experience_needed,
+        work_preference: originalRole.work_preference,
+        city: originalRole.city,
+        country: originalRole.country,
+        who_can_apply: originalRole.who_can_apply,
+        visa_sponsorship_available: originalRole.visa_sponsorship_available,
+        relocation_support_available: originalRole.relocation_support_available,
+        currency: originalRole.currency,
+        salary_min: originalRole.salary_min,
+        salary_max: originalRole.salary_max,
+        team_size: originalRole.team_size,
+        private_job_context: originalRole.private_job_context,
+        voice_question: originalRole.voice_question,
+        mcq_question_ids: mcqQuestionIds,
+        reposted_from: roleId,
+        repost_count: originalRole.repost_count ?? 0,
+        weight_domain_relevance: originalRole.weight_domain_relevance,
+        weight_scale_match: originalRole.weight_scale_match,
+        weight_skills_depth: originalRole.weight_skills_depth,
+        weight_seniority_signals: originalRole.weight_seniority_signals,
+        weight_trajectory: originalRole.weight_trajectory,
+        similarity_threshold: originalRole.similarity_threshold,
+        scoring_rubric: originalRole.scoring_rubric,
+      };
+
+      const res = await fetch(edgeFunctionUrl('role-post'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        const err = await res.json();
+        alert(err.error ?? 'Repost failed.');
+        return;
+      }
+
+      // Refresh roles list
+      if (hirerId) {
+        const updated = await fetchRoles(hirerId);
+        if (updated.length > 0) {
+          setSelectedRoleId(updated[0].id);
+          await fetchQueue(updated[0].id);
+        }
+      }
+    } catch {
+      alert('Something went wrong while reposting.');
     }
   };
 
@@ -598,7 +733,14 @@ export default function DashboardPage() {
   // -------------------------------------------------------------------------
   return (
     <div className="min-h-screen" style={{ background: 'var(--bg-tertiary)' }}>
-      {/* Top bar */}
+      {/* Match Moment overlay */}
+      {currentMatch && selectedRole && (
+        <MatchMoment
+          candidateNumber={queue.length + 1}
+          roleTitle={selectedRole.title}
+          onDismiss={dismissMatch}
+        />
+      )}
       <header className="h-[52px] bg-white flex items-center justify-between px-6 sticky top-0 z-40" style={{ borderBottom: '0.5px solid var(--border)' }}>
         <h1 className="font-syne text-base font-extrabold m-0">Cut<span style={{ color: 'var(--teal)' }}>The</span>Crap</h1>
         <a href="/roles/new" className="rounded-[var(--radius-md)] px-4 py-2 text-sm font-semibold no-underline text-white" style={{ background: 'var(--teal)' }}>+ Post role</a>
@@ -619,10 +761,11 @@ export default function DashboardPage() {
                 const isActive = role.id === selectedRoleId;
                 const progress = expiryProgress(role.posted_at, role.expires_at);
                 const urgent = isUnder2Days(role.expires_at);
+                const nudge = computeGhostNudge(role);
                 return (
                   <div
                     key={role.id}
-                    className="rounded-[var(--radius-lg)] p-3 cursor-pointer transition-all"
+                    className={`rounded-[var(--radius-lg)] p-3 cursor-pointer transition-all ${nudge.isNudging ? 'ghost-nudge-pulse' : ''}`}
                     style={{
                       background: isActive ? 'var(--teal-light)' : 'white',
                       border: isActive ? '0.5px solid var(--teal)' : '0.5px solid var(--border)',
@@ -652,6 +795,72 @@ export default function DashboardPage() {
                       <button className="text-[11px] text-gray-400 hover:text-gray-700 bg-transparent border-none cursor-pointer p-0" title="Archive" onClick={(e) => { e.stopPropagation(); handleArchiveRole(role.id); }}>📦</button>
                       <button className="text-[11px] text-gray-400 hover:text-red-600 bg-transparent border-none cursor-pointer p-0" title="Delete" onClick={(e) => { e.stopPropagation(); handleDeleteRole(role.id, role.title); }}>🗑️</button>
                     </div>
+
+                    {/* Ghost Nudge UI */}
+                    {nudge.isNudging && (
+                      <div className="mt-2 pt-2" style={{ borderTop: '0.5px solid var(--border)' }} onClick={(e) => e.stopPropagation()}>
+                        <p className="text-[10px] m-0 mb-2" style={{ color: 'var(--amber-dark)' }}>
+                          {nudge.candidatesWaiting} candidate{nudge.candidatesWaiting !== 1 ? 's' : ''} waiting · last reviewed {nudge.daysSinceLastReview} day{nudge.daysSinceLastReview !== 1 ? 's' : ''} ago
+                        </p>
+                        <div className="flex flex-col gap-1.5">
+                          <button
+                            className="w-full rounded-[var(--radius-md)] px-2 py-1.5 text-[10px] font-semibold text-white border-none cursor-pointer"
+                            style={{ background: 'var(--teal)' }}
+                            onClick={() => switchRole(role.id)}
+                          >
+                            {nudge.isExpiringSoon ? 'Review before it expires' : 'Review now'}
+                          </button>
+                          {nudge.repostState === 'eligible' && (
+                            repostConfirmRoleId === role.id ? (
+                              <div className="rounded-[var(--radius-md)] p-2 text-[10px] bg-gray-50" style={{ border: '0.5px solid var(--border)' }}>
+                                <p className="m-0 mb-1 font-semibold text-gray-700">Repost this role for another 7 days?</p>
+                                <p className="m-0 mb-1 text-gray-500">This ends the current 7-day window early.</p>
+                                <p className="m-0 mb-1 text-gray-500">You have reposted this role {nudge.repostsUsed} time(s). ({nudge.repostsRemaining} remaining)</p>
+                                <p className="m-0 mb-2 text-gray-500">Existing candidates carry over.</p>
+                                <div className="flex gap-1.5">
+                                  <button className="rounded-[var(--radius-md)] px-2 py-1 text-[10px] font-semibold text-white border-none cursor-pointer" style={{ background: 'var(--teal)' }} onClick={() => { handleRepost(role.id); setRepostConfirmRoleId(null); }}>Yes, repost</button>
+                                  <button className="rounded-[var(--radius-md)] px-2 py-1 text-[10px] font-medium bg-white cursor-pointer" style={{ border: '0.5px solid var(--border)', color: '#6B7280' }} onClick={() => setRepostConfirmRoleId(null)}>Cancel</button>
+                                </div>
+                              </div>
+                            ) : (
+                              <button
+                                className="w-full rounded-[var(--radius-md)] px-2 py-1.5 text-[10px] font-medium bg-white cursor-pointer"
+                                style={{ border: '0.5px solid var(--teal)', color: 'var(--teal)' }}
+                                onClick={() => setRepostConfirmRoleId(role.id)}
+                              >
+                                Repost
+                              </button>
+                            )
+                          )}
+                          {nudge.repostState === 'cooldown' && (
+                            <button
+                              className="w-full rounded-[var(--radius-md)] px-2 py-1.5 text-[10px] font-medium bg-gray-50 cursor-not-allowed"
+                              style={{ border: '0.5px solid var(--border)', color: '#9CA3AF' }}
+                              disabled
+                            >
+                              Repost in {nudge.cooldownHoursRemaining}h
+                            </button>
+                          )}
+                          {closeConfirmRoleId === role.id ? (
+                            <div className="rounded-[var(--radius-md)] p-2 text-[10px] bg-gray-50" style={{ border: '0.5px solid var(--border)' }}>
+                              <p className="m-0 mb-1 font-semibold text-gray-700">Close this role? No further candidates will be matched.</p>
+                              <p className="m-0 mb-2 text-gray-500">Existing matches are unaffected.</p>
+                              <div className="flex gap-1.5">
+                                <button className="rounded-[var(--radius-md)] px-2 py-1 text-[10px] font-semibold text-white border-none cursor-pointer" style={{ background: '#EF4444' }} onClick={() => { handleArchiveRole(role.id); setCloseConfirmRoleId(null); }}>Yes, close</button>
+                                <button className="rounded-[var(--radius-md)] px-2 py-1 text-[10px] font-medium bg-white cursor-pointer" style={{ border: '0.5px solid var(--border)', color: '#6B7280' }} onClick={() => setCloseConfirmRoleId(null)}>Cancel</button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              className="w-full text-[10px] font-medium bg-transparent border-none cursor-pointer p-0 text-gray-400 hover:text-gray-600 text-left"
+                              onClick={() => setCloseConfirmRoleId(role.id)}
+                            >
+                              {nudge.isExpiringSoon ? 'Let it expire' : 'Close role'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -720,7 +929,7 @@ export default function DashboardPage() {
                   </div>
 
                   {/* Candidate card */}
-                  <div className="bg-white rounded-[var(--radius-lg)] p-6 cursor-pointer" style={{ border: '0.5px solid var(--border)' }} onClick={() => setDetailCandidate(focusCandidate)}>
+                  <div ref={(el) => { if (el) { (shortlistCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; (passCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; } }} className="bg-white rounded-[var(--radius-lg)] p-6 cursor-pointer" style={{ border: '0.5px solid var(--border)' }} onClick={() => setDetailCandidate(focusCandidate)}>
                     {/* Score row */}
                     <div className="flex items-center gap-5 mb-5">
                       <ScoreRing score={computeMatchScore(focusCandidate, roleSkills.required.length || 8)} />
@@ -848,8 +1057,19 @@ export default function DashboardPage() {
         {/* ----------------------------------------------------------------- */}
         {/* RIGHT PANEL — Matches */}
         {/* ----------------------------------------------------------------- */}
-        <aside className="bg-white p-4 overflow-y-auto" style={{ borderLeft: '0.5px solid var(--border)' }}>
-          <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-3 m-0">Matches — {matches.length}</p>
+        <aside id="matches-panel" className="bg-white p-4 overflow-y-auto" style={{ borderLeft: '0.5px solid var(--border)' }}>
+          <div className="flex items-center justify-between mb-3">
+            <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 m-0">Matches — {matches.length}</p>
+            {matches.length > 0 && (
+              <button
+                onClick={() => setShareOpen(true)}
+                className="rounded-[var(--radius-md)] px-2.5 py-1 text-[10px] font-semibold cursor-pointer bg-white"
+                style={{ border: '0.5px solid var(--teal)', color: 'var(--teal)' }}
+              >
+                Share for review
+              </button>
+            )}
+          </div>
 
           {matches.length === 0 ? (
             <p className="text-xs text-gray-400">No matches yet. Keep reviewing.</p>
@@ -867,6 +1087,44 @@ export default function DashboardPage() {
                     {m.relay_email && (
                       <p className="text-[10px] m-0 mt-1 truncate" style={{ color: 'var(--teal)' }}>{m.relay_email}</p>
                     )}
+                    {(() => {
+                      const vs = verdictSummaries[m.id];
+                      if (!vs) {
+                        return (
+                          <p className="text-[10px] text-gray-400 m-0 mt-1">awaiting review</p>
+                        );
+                      }
+                      const expanded = expandedVerdictMatchId === m.id;
+                      return (
+                        <div className="mt-1">
+                          <button
+                            onClick={() => setExpandedVerdictMatchId(expanded ? null : m.id)}
+                            className="bg-transparent border-none cursor-pointer p-0 text-[10px] font-semibold flex items-center gap-1.5"
+                          >
+                            {vs.recommend > 0 && <span style={{ color: 'var(--teal)' }}>✓ {vs.recommend} recommend</span>}
+                            {vs.pass > 0 && <span style={{ color: '#6b7280' }}>✗ {vs.pass} pass</span>}
+                            {vs.note_only > 0 && <span style={{ color: '#6b7280' }}>💬 {vs.note_only} note</span>}
+                            {vs.recommend === 0 && vs.pass === 0 && vs.note_only === 0 && (
+                              <span className="text-gray-400">awaiting review</span>
+                            )}
+                          </button>
+                          {expanded && (
+                            <div className="mt-2 p-2 rounded-[var(--radius-md)]" style={{ background: '#f9fafb', border: '0.5px solid var(--border)' }}>
+                              {vs.details.map((d, i) => (
+                                <div key={i} className="mb-2 last:mb-0">
+                                  <p className="text-[10px] font-semibold m-0" style={{ color: d.verdict === 'recommend' ? 'var(--teal)' : d.verdict === 'pass' ? '#EF4444' : '#6b7280' }}>
+                                    {d.reviewer_email}
+                                    {' — '}
+                                    {d.verdict === 'recommend' ? '✓ Recommended' : d.verdict === 'pass' ? '✗ Pass' : 'No verdict'}
+                                  </p>
+                                  {d.note && <p className="text-[10px] text-gray-700 m-0 mt-0.5 italic">&ldquo;{d.note}&rdquo;</p>}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                     <div className="flex justify-between items-center mt-1.5">
                       <span className="text-[10px] text-gray-400">{new Date(m.matched_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>
                     </div>
@@ -894,6 +1152,7 @@ export default function DashboardPage() {
                     {m.outreach_status === 'outreach_sent' && (
                       <div className="mt-1.5">
                         <p className="text-[10px] text-gray-400 m-0">Outreach sent {m.outreach_sent_at ? new Date(m.outreach_sent_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''}</p>
+                        <p className="text-[10px] text-gray-400 m-0 mt-0.5 italic">Please continue communication your way.</p>
                         <button
                           onClick={async () => {
                             try {
@@ -927,6 +1186,21 @@ export default function DashboardPage() {
           )}
         </aside>
       </div>
+
+      {/* Share matches slide-over */}
+      <ShareMatchesSlideOver
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        roleId={selectedRoleId}
+        matches={matches
+          .filter(m => !selectedRoleId || m.role_id === selectedRoleId)
+          .map<ShareableMatch>((m, i) => ({
+            id: m.id,
+            label: `Candidate #${i + 1}`,
+            role_title: m.role_title,
+            match_pct: m.match_pct ?? null,
+          }))}
+      />
     </div>
   );
 }
