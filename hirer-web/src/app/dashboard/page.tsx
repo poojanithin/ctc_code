@@ -903,13 +903,13 @@ export default function DashboardPage() {
                       <div className="h-full rounded-full transition-all" style={{ width: `${progress * 100}%`, background: urgent ? 'var(--amber)' : 'var(--teal)' }} />
                     </div>
                     {/* Role actions */}
-                    <div className="flex gap-1 mt-2">
-                      <a href={`/roles/${role.id}/edit`} className="text-[11px] text-gray-400 hover:text-gray-700 no-underline" title="Edit" onClick={(e) => e.stopPropagation()}>✏️</a>
+                    <div className="flex gap-2 mt-2">
+                      <a href={`/roles/${role.id}/edit`} className="text-[10px] text-gray-400 hover:text-gray-700 no-underline" onClick={(e) => e.stopPropagation()}>Edit</a>
                       {role._waiting_count > 0 && (
-                        <button className="text-[11px] text-gray-400 hover:text-gray-700 bg-transparent border-none cursor-pointer p-0" title="Export CSV" onClick={(e) => { e.stopPropagation(); handleExportCsv(role.id, role.title); }}>📥</button>
+                        <button className="text-[10px] text-gray-400 hover:text-gray-700 bg-transparent border-none cursor-pointer p-0" onClick={(e) => { e.stopPropagation(); handleExportCsv(role.id, role.title); }}>Export</button>
                       )}
-                      <button className="text-[11px] text-gray-400 hover:text-gray-700 bg-transparent border-none cursor-pointer p-0" title="Archive" onClick={(e) => { e.stopPropagation(); handleArchiveRole(role.id); }}>📦</button>
-                      <button className="text-[11px] text-gray-400 hover:text-red-600 bg-transparent border-none cursor-pointer p-0" title="Delete" onClick={(e) => { e.stopPropagation(); handleDeleteRole(role.id, role.title); }}>🗑️</button>
+                      <button className="text-[10px] text-gray-400 hover:text-gray-700 bg-transparent border-none cursor-pointer p-0" onClick={(e) => { e.stopPropagation(); handleArchiveRole(role.id); }}>Archive</button>
+                      <button className="text-[10px] text-gray-400 hover:text-red-500 bg-transparent border-none cursor-pointer p-0" onClick={(e) => { e.stopPropagation(); handleDeleteRole(role.id, role.title); }}>Delete</button>
                     </div>
 
                     {/* Ghost Nudge UI */}
