@@ -39,7 +39,7 @@ async function loginToDashboard(page: import('@playwright/test').Page) {
 
   await page.getByLabel('Email address').fill(testEmail);
   await page.getByLabel('Password').fill(testPassword);
-  await page.getByRole('button', { name: 'Log In' }).click();
+  await page.getByRole('button', { name: 'Log In', exact: true }).click();
   await page.waitForURL('**/dashboard', { timeout: 15000 });
 }
 

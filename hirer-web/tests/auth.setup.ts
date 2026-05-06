@@ -35,7 +35,7 @@ setup('authenticate as test hirer', async ({ page }) => {
   await page.getByLabel('Password').fill(TEST_PASSWORD);
 
   // Submit the login form
-  await page.getByRole('button', { name: 'Log In' }).click();
+  await page.getByRole('button', { name: 'Log In', exact: true }).click();
 
   // Wait for redirect to dashboard
   await page.waitForURL('**/dashboard', { timeout: 15000 });

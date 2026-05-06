@@ -47,7 +47,7 @@ test.describe('Login with email', () => {
     await page.getByLabel('Password').fill(testPassword);
 
     // Submit
-    await page.getByRole('button', { name: 'Log In' }).click();
+    await page.getByRole('button', { name: 'Log In', exact: true }).click();
 
     // Should land on dashboard
     await page.waitForURL('**/dashboard', { timeout: 15000 });
@@ -62,7 +62,7 @@ test.describe('Login with email', () => {
 
     await page.getByLabel('Email address').fill('wrong@example.com');
     await page.getByLabel('Password').fill('WrongPassword!');
-    await page.getByRole('button', { name: 'Log In' }).click();
+    await page.getByRole('button', { name: 'Log In', exact: true }).click();
 
     // Error banner should appear
     await expect(page.getByRole('alert')).toBeVisible({ timeout: 10000 });
@@ -83,7 +83,7 @@ test.describe('Post a role', () => {
     const testPassword = process.env.TEST_HIRER_PASSWORD ?? 'TestPassword123!';
     await page.getByLabel('Email address').fill(testEmail);
     await page.getByLabel('Password').fill(testPassword);
-    await page.getByRole('button', { name: 'Log In' }).click();
+    await page.getByRole('button', { name: 'Log In', exact: true }).click();
     await page.waitForURL('**/dashboard', { timeout: 15000 });
 
     // Navigate to new role page
@@ -173,7 +173,7 @@ test.describe('View dashboard', () => {
     const testPassword = process.env.TEST_HIRER_PASSWORD ?? 'TestPassword123!';
     await page.getByLabel('Email address').fill(testEmail);
     await page.getByLabel('Password').fill(testPassword);
-    await page.getByRole('button', { name: 'Log In' }).click();
+    await page.getByRole('button', { name: 'Log In', exact: true }).click();
     await page.waitForURL('**/dashboard', { timeout: 15000 });
 
     // Dashboard should show the table header columns
@@ -209,7 +209,7 @@ test.describe('Review candidate queue', () => {
     const testPassword = process.env.TEST_HIRER_PASSWORD ?? 'TestPassword123!';
     await page.getByLabel('Email address').fill(testEmail);
     await page.getByLabel('Password').fill(testPassword);
-    await page.getByRole('button', { name: 'Log In' }).click();
+    await page.getByRole('button', { name: 'Log In', exact: true }).click();
     await page.waitForURL('**/dashboard', { timeout: 15000 });
 
     // Find the first role link and navigate to its review page
