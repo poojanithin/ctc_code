@@ -46,3 +46,10 @@ button:active:not(:disabled) {
   transform: scale(0.97);
   transition: transform 0.05s ease;
 }
+
+/* Voice transcript line clamp */
+.voice-clamp[data-expanded="false"] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

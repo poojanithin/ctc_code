@@ -145,11 +145,9 @@ function VoiceResponseSection({ transcript }: { transcript: string }) {
       <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 m-0 mb-3">Voice Response</p>
       <div style={{ borderLeft: '2px solid rgba(15,155,142,0.2)', paddingLeft: '12px' }}>
         <p
-          className="text-[13px] text-gray-600 m-0 italic"
-          style={expanded
-            ? { lineHeight: '1.6' }
-            : { lineHeight: '1.6', display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical' as const, overflow: 'hidden' }
-          }
+          className="text-[13px] text-gray-600 m-0 italic voice-clamp"
+          style={{ lineHeight: '1.6', ...(expanded ? {} : { WebkitLineClamp: 4 }) }}
+          data-expanded={expanded ? 'true' : 'false'}
         >
           &ldquo;{transcript}&rdquo;
         </p>
