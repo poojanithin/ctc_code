@@ -1056,6 +1056,9 @@ export default function DashboardPage() {
                         <button className="text-[10px] text-gray-400 hover:text-gray-700 bg-transparent border-none cursor-pointer p-0" onClick={(e) => { e.stopPropagation(); handleExportCsv(role.id, role.title); }}>Export</button>
                       )}
                       {!isArchived && <button className="text-[10px] text-gray-400 hover:text-gray-700 bg-transparent border-none cursor-pointer p-0" onClick={(e) => { e.stopPropagation(); handleArchiveRole(role.id); }}>Archive</button>}
+                      {!isArchived && urgent && role.repost_count < 3 && (
+                        <button className="text-[10px] bg-transparent border-none cursor-pointer p-0" style={{ color: 'var(--teal)' }} onClick={(e) => { e.stopPropagation(); handleRepost(role.id); }}>Repost</button>
+                      )}
                       {isArchived && role.repost_count < 3 && (
                         <button className="text-[10px] bg-transparent border-none cursor-pointer p-0" style={{ color: 'var(--teal)' }} onClick={(e) => { e.stopPropagation(); handleRepost(role.id); }}>Repost</button>
                       )}
