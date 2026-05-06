@@ -1176,18 +1176,20 @@ export default function DashboardPage() {
                           <span>{focusCandidate.work_preference}</span>
                           {focusCandidate.mcq_score != null && <span>MCQ {Math.round(focusCandidate.mcq_score)}%</span>}
                         </div>
+                      </div>
+                    </div>
+
+                    {/* Sticky action buttons + view details */}
+                    <div className="px-6 py-4 bg-white" style={{ borderTop: '0.5px solid var(--border)' }}>
+                      <div className="flex justify-between items-center mb-2">
                         <button
-                          className="text-[12px] mt-3 bg-transparent border-none cursor-pointer p-0"
+                          className="text-[11px] bg-transparent border-none cursor-pointer p-0"
                           style={{ color: 'var(--teal)' }}
-                          onClick={(e) => { e.stopPropagation(); setDetailCandidate(focusCandidate); }}
+                          onClick={() => setDetailCandidate(focusCandidate)}
                         >
                           View full details →
                         </button>
                       </div>
-                    </div>
-
-                    {/* Sticky action buttons */}
-                    <div className="px-6 py-4 bg-white" style={{ borderTop: '0.5px solid var(--border)' }}>
                       <div className="flex justify-center gap-3">
                         <button className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-medium bg-white cursor-pointer" style={{ border: '0.5px solid var(--border)', color: '#6B7280' }} onClick={() => handleAction(null, 'pass')} disabled={deciding}>← Pass</button>
                         <button className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-medium bg-white cursor-pointer" style={{ border: '0.5px solid var(--amber)', color: 'var(--amber-dark)' }} onClick={() => handleAction(null, 'skip')} disabled={deciding}>⟳ Skip</button>
