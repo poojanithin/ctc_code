@@ -258,8 +258,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   // -------------------------------------------------------------------------
-  // 5. Verify sender is the hirer — unknown senders silently discarded
-  //    Requirement 29.19
+  // 5. Identify sender — hirer or candidate
+  //    Bidirectional relay: forwards hirer→candidate AND candidate→hirer
+  //    Requirement 29.19 (updated for bidirectional)
   // -------------------------------------------------------------------------
   const { data: hirerData } = await serviceClient
     .from("hirers")
@@ -267,10 +268,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
     .eq("id", relay.hirer_id)
     .single();
 
-  const hirerEmail = hirerData?.contact_email?.toLowerCase() ?? "";
-  const isHirer = senderEmail === hirerEmail;
+  const { data: identityData } = await serviceClient
+    .from("candidate_identity")
+    .select("contact_email")
+    .eq("candidate_id", relay.candidate_id)
+    .single();
 
-  if (!isHirer) {
+  const hirerEmail = hirerData?.contact_email?.toLowerCase() ?? "";
+  const candidateEmail = identityData?.contact_email?.toLowerCase() ?? "";
+  const isHirer = senderEmail === hirerEmail;
+  const isCandidate = senderEmail === candidateEmail;
+
+  if (!isHirer && !isCandidate) {
     console.info(`[relay-handler] Unknown sender ${senderEmail} — discarding`);
     await logRelayEvent(serviceClient, relay.match_id, relayAddress, senderEmail, "unknown_sender_discarded");
     return jsonResponse({ ok: true }, 200);
@@ -287,36 +296,37 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   // -------------------------------------------------------------------------
-  // 7. Fetch candidate's real email — Requirement 29.7
+  // 7. Forward email to the OTHER party
+  //    Hirer sends → forward to candidate
+  //    Candidate sends → forward to hirer + update outreach_status to 'replied'
   // -------------------------------------------------------------------------
-  const { data: identityData } = await serviceClient
-    .from("candidate_identity")
-    .select("contact_email")
-    .eq("candidate_id", relay.candidate_id)
-    .single();
+  const recipientEmail = isHirer ? candidateEmail : hirerEmail;
 
-  const candidateEmail = identityData?.contact_email ?? "";
-  if (!candidateEmail) {
-    console.error(`[relay-handler] No candidate email found for candidate ${relay.candidate_id}`);
+  if (!recipientEmail) {
+    console.error(`[relay-handler] No recipient email found`);
     return jsonResponse({ ok: true }, 200);
   }
 
-  // -------------------------------------------------------------------------
-  // 8. Forward email to candidate
-  //    Reply-to is set to the relay address so candidate replies route back
-  //    Requirement 29.7, 29.8
-  // -------------------------------------------------------------------------
   await sendEmail(
-    candidateEmail,
+    recipientEmail,
     SENDGRID_FROM_EMAIL,
     SENDGRID_FROM_NAME,
     subject,
     textBody || "(no text content)",
     htmlBody || undefined,
-    relayAddress, // reply-to = relay address so candidate replies come back through relay
+    relayAddress, // reply-to = relay address so replies route back through relay
   );
 
-  console.info(`[relay-handler] Forwarded email from ${senderEmail} to candidate via relay ${relayAddress}`);
+  // If candidate replied, update match outreach_status
+  if (isCandidate) {
+    await serviceClient
+      .from("matches")
+      .update({ outreach_status: "replied", replied_at: new Date().toISOString() })
+      .eq("id", relay.match_id);
+    console.info(`[relay-handler] Candidate replied — updated match ${relay.match_id} to 'replied'`);
+  }
+
+  console.info(`[relay-handler] Forwarded email from ${senderEmail} to ${recipientEmail} via relay ${relayAddress}`);
 
   // -------------------------------------------------------------------------
   // 9. Increment email_count — Requirement 29.20

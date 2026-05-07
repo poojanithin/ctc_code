@@ -17,6 +17,7 @@ import { useQueueRealtime } from '@/hooks/useQueueRealtime';
 import { MatchMoment } from '@/components/animations/MatchMoment';
 import { useShortlistFly, usePassAnimation, useSkipAnimation, useNextCardSlideUp } from '@/components/animations/ShortlistFly';
 import ShareMatchesSlideOver, { type ShareableMatch } from '@/components/ShareMatchesSlideOver';
+import OutreachComposeModal from '@/components/OutreachComposeModal';
 
 const NewRolePage = dynamic(() => import('@/app/roles/new/page'), { ssr: false });
 
@@ -262,6 +263,9 @@ export default function DashboardPage() {
 
   // Matches search
   const [matchSearch, setMatchSearch] = useState('');
+
+  // Outreach compose modal
+  const [outreachMatch, setOutreachMatch] = useState<MatchRecord | null>(null);
 
   // Animation hooks
   const { currentMatch, dismissMatch } = useMatchRealtime(hirerId);
@@ -1442,21 +1446,9 @@ export default function DashboardPage() {
                     {m.outreach_status === 'not_contacted' && m.relay_email && (
                       <>
                       <button
-                        onClick={async (e) => {
+                        onClick={(e) => {
                           e.stopPropagation();
-                          if (!confirm(`Reach out to ${m.candidate_first_name}? An introduction email will be sent on your behalf via the platform. Your real email will not be shared.`)) return;
-                          try {
-                            const { data: { session } } = await supabase.auth.getSession();
-                            if (!session) return;
-                            const res = await fetch(edgeFunctionUrl('match-outreach'), {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-                              body: JSON.stringify({ match_id: m.id, action: 'outreach' }),
-                            });
-                            if (res.ok) {
-                              setMatches(prev => prev.map(match => match.id === m.id ? { ...match, outreach_status: 'outreach_sent', outreach_sent_at: new Date().toISOString() } : match));
-                            }
-                          } catch { /* non-fatal */ }
+                          setOutreachMatch(m);
                         }}
                         className="block mt-2 w-full text-center rounded-[var(--radius-md)] py-1.5 text-[11px] font-medium cursor-pointer bg-white"
                         style={{ border: '0.5px solid var(--teal)', color: 'var(--teal)' }}
@@ -1503,31 +1495,15 @@ export default function DashboardPage() {
                       <div className="mt-1.5">
                         <p className="text-[10px] text-gray-400 m-0">Outreach sent {m.outreach_sent_at ? new Date(m.outreach_sent_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''}</p>
                         <p className="text-[10px] text-gray-400 m-0 mt-0.5 italic">Waiting for reply.</p>
-                        <button
-                          onClick={async (e) => {
-                            e.stopPropagation();
-                            try {
-                              const { data: { session } } = await supabase.auth.getSession();
-                              if (!session) return;
-                              await fetch(edgeFunctionUrl('match-outreach'), {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-                                body: JSON.stringify({ match_id: m.id, action: 'replied' }),
-                              });
-                              setMatches(prev => prev.map(match => match.id === m.id ? { ...match, outreach_status: 'replied', replied_at: new Date().toISOString() } : match));
-                            } catch { /* non-fatal */ }
-                          }}
-                          className="text-[10px] mt-1 bg-transparent border-none cursor-pointer p-0 underline"
-                          style={{ color: 'var(--teal)' }}
-                        >
-                          Mark as replied
-                        </button>
                       </div>
                     )}
                     {m.outreach_status === 'replied' && (
-                      <div className="flex items-center gap-1 mt-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-green-500" />
-                        <span className="text-[10px] text-green-700">Replied {m.replied_at ? new Date(m.replied_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''}</span>
+                      <div className="mt-1.5 rounded-[var(--radius-md)] p-2" style={{ background: 'var(--teal-light)' }}>
+                        <div className="flex items-center gap-1 mb-1">
+                          <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-green-500" />
+                          <span className="text-[10px] text-green-700 font-semibold">Replied {m.replied_at ? new Date(m.replied_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''}</span>
+                        </div>
+                        <p className="text-[10px] m-0" style={{ color: 'var(--teal-dark)' }}>You&apos;re connected. Share your contact details directly to continue outside the platform.</p>
                       </div>
                     )}
                   </div>
@@ -1552,6 +1528,28 @@ export default function DashboardPage() {
             role_title: m.role_title,
             match_pct: m.match_pct ?? null,
           }))}
+      />
+
+      {/* Outreach compose modal */}
+      <OutreachComposeModal
+        open={!!outreachMatch}
+        candidateName={outreachMatch?.candidate_first_name ?? ''}
+        companyName="your company"
+        roleTitle={outreachMatch?.role_title ?? ''}
+        onClose={() => setOutreachMatch(null)}
+        onSend={async (subject, message) => {
+          if (!outreachMatch) return;
+          const { data: { session } } = await supabase.auth.getSession();
+          if (!session) return;
+          const res = await fetch(edgeFunctionUrl('match-outreach'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+            body: JSON.stringify({ match_id: outreachMatch.id, action: 'outreach', subject, message }),
+          });
+          if (!res.ok) throw new Error('Failed');
+          setMatches(prev => prev.map(match => match.id === outreachMatch.id ? { ...match, outreach_status: 'outreach_sent', outreach_sent_at: new Date().toISOString() } : match));
+          setOutreachMatch(null);
+        }}
       />
     </div>
   );
