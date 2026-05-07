@@ -23,6 +23,7 @@ import { supabase } from '../lib/supabase';
 interface Match {
   id: string;
   matched_at: string;
+  outreach_status: 'not_contacted' | 'outreach_sent' | 'replied';
   roles: {
     title: string;
     category: string;
@@ -31,7 +32,6 @@ interface Match {
   } | null;
   hirers: {
     company_name: string;
-    // contact_email intentionally excluded — never shown to candidates (Req 28.6)
   } | null;
 }
 
@@ -66,7 +66,7 @@ export default function MatchesScreen(): React.JSX.Element {
       // team_size intentionally excluded (Req 28.8)
       const { data, error: dbErr } = await supabase
         .from('matches')
-        .select('id,matched_at,roles(title,category,required_skills,week_one),hirers(company_name)')
+        .select('id,matched_at,outreach_status,roles(title,category,required_skills,week_one),hirers(company_name)')
         .eq('candidate_id', candidateData.id)
         .is('anonymised_at', null)
         .order('matched_at', { ascending: false });
@@ -152,8 +152,18 @@ export default function MatchesScreen(): React.JSX.Element {
                 </View>
               ) : null}
 
-              {/* Message — mutual choice framing — Requirement 34.11 */}
-              <Text style={styles.message}>That means something. Reach out when you are ready. No pressure.</Text>
+              {/* Status message based on outreach state */}
+              {item.outreach_status === 'not_contacted' && (
+                <Text style={styles.message}>You both said yes. The company will reach out to you soon.</Text>
+              )}
+              {item.outreach_status === 'outreach_sent' && (
+                <Text style={styles.messageOutreach}>The company has reached out — check your email.</Text>
+              )}
+              {item.outreach_status === 'replied' && (
+                <View style={styles.nudgeBox}>
+                  <Text style={styles.nudgeText}>You&apos;re connected. If they&apos;d like to continue, they&apos;ll share their contact details directly.</Text>
+                </View>
+              )}
 
               <Text style={styles.matchedAt}>
                 {new Date(item.matched_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
@@ -189,6 +199,9 @@ const styles = StyleSheet.create({
   skillTag: { backgroundColor: '#eff6ff', color: '#1d4ed8', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4, fontSize: 12, fontWeight: '500' },
   weekOne: { fontSize: 14, color: '#374151', lineHeight: 20 },
   message: { fontSize: 14, fontWeight: '600', color: '#15803d', marginBottom: 8, marginTop: 4 },
+  messageOutreach: { fontSize: 14, fontWeight: '600', color: '#0F9B8E', marginBottom: 8, marginTop: 4 },
+  nudgeBox: { backgroundColor: '#E1F5EE', borderRadius: 8, padding: 12, marginTop: 8, marginBottom: 8 },
+  nudgeText: { fontSize: 13, color: '#085041', lineHeight: 18 },
   matchedAt: { fontSize: 12, color: '#9ca3af' },
   emptyText: { fontSize: 16, fontWeight: '600', color: '#111827', marginBottom: 8 },
   emptySubtext: { fontSize: 14, color: '#6b7280' },
