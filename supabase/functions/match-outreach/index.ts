@@ -152,5 +152,36 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: "Failed to update outreach status." }, 500);
   }
 
+  // When outreach is sent, trigger an introduction email to the candidate
+  // via notification-worker (best-effort, non-blocking)
+  if (action === "outreach") {
+    const { data: matchFull } = await serviceClient
+      .from("matches")
+      .select("candidate_id, role_id")
+      .eq("id", match_id)
+      .single();
+
+    if (matchFull) {
+      const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
+      const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+
+      fetch(`${SUPABASE_URL}/functions/v1/notification-worker`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        },
+        body: JSON.stringify({
+          event: "outreach_sent",
+          candidate_id: matchFull.candidate_id,
+          role_id: matchFull.role_id,
+          match_id: match_id,
+        }),
+      }).catch((e) => {
+        console.error("match-outreach: notification-worker call failed:", e);
+      });
+    }
+  }
+
   return jsonResponse(updatedMatch, 200);
 });

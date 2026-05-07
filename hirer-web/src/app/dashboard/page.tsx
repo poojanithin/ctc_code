@@ -1444,17 +1444,18 @@ export default function DashboardPage() {
                       <button
                         onClick={async (e) => {
                           e.stopPropagation();
-                          if (!confirm(`Reach out to ${m.candidate_first_name}? This will open your email client with the relay address. The candidate will not see your real email.`)) return;
+                          if (!confirm(`Reach out to ${m.candidate_first_name}? An introduction email will be sent on your behalf via the platform. Your real email will not be shared.`)) return;
                           try {
                             const { data: { session } } = await supabase.auth.getSession();
                             if (!session) return;
-                            await fetch(edgeFunctionUrl('match-outreach'), {
+                            const res = await fetch(edgeFunctionUrl('match-outreach'), {
                               method: 'POST',
                               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
                               body: JSON.stringify({ match_id: m.id, action: 'outreach' }),
                             });
-                            setMatches(prev => prev.map(match => match.id === m.id ? { ...match, outreach_status: 'outreach_sent', outreach_sent_at: new Date().toISOString() } : match));
-                            window.location.href = `mailto:${m.relay_email}`;
+                            if (res.ok) {
+                              setMatches(prev => prev.map(match => match.id === m.id ? { ...match, outreach_status: 'outreach_sent', outreach_sent_at: new Date().toISOString() } : match));
+                            }
                           } catch { /* non-fatal */ }
                         }}
                         className="block mt-2 w-full text-center rounded-[var(--radius-md)] py-1.5 text-[11px] font-medium cursor-pointer bg-white"
@@ -1501,39 +1502,7 @@ export default function DashboardPage() {
                     {m.outreach_status === 'outreach_sent' && (
                       <div className="mt-1.5">
                         <p className="text-[10px] text-gray-400 m-0">Outreach sent {m.outreach_sent_at ? new Date(m.outreach_sent_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''}</p>
-                        {m.relay_email && (
-                          <div className="flex items-center gap-1 mt-1">
-                            <span className="text-[10px] text-gray-500 truncate flex-1 font-mono">{m.relay_email}</span>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                e.preventDefault();
-                                const btn = e.currentTarget;
-                                const text = m.relay_email ?? '';
-                                navigator.clipboard.writeText(text).then(() => {
-                                  btn.textContent = '✓';
-                                  setTimeout(() => { btn.textContent = '📋'; }, 1500);
-                                }).catch(() => {
-                                  // Fallback for non-HTTPS
-                                  const input = document.createElement('input');
-                                  input.value = text;
-                                  document.body.appendChild(input);
-                                  input.select();
-                                  document.execCommand('copy');
-                                  document.body.removeChild(input);
-                                  btn.textContent = '✓';
-                                  setTimeout(() => { btn.textContent = '📋'; }, 1500);
-                                });
-                              }}
-                              className="text-[10px] bg-transparent border-none cursor-pointer p-0 flex-shrink-0"
-                              style={{ color: 'var(--teal)' }}
-                              title="Copy relay email"
-                            >
-                              📋
-                            </button>
-                          </div>
-                        )}
-                        <p className="text-[10px] text-gray-400 m-0 mt-1 italic">Continue communication your way.</p>
+                        <p className="text-[10px] text-gray-400 m-0 mt-0.5 italic">Waiting for reply.</p>
                         <button
                           onClick={async (e) => {
                             e.stopPropagation();

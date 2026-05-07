@@ -11,9 +11,9 @@ export function MatchMoment({ candidateNumber, roleTitle, onDismiss }: MatchMome
   const prefersReducedMotion = typeof window !== 'undefined'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  // Auto-dismiss after 2000ms
+  // Auto-dismiss after 4000ms
   useEffect(() => {
-    const timer = setTimeout(onDismiss, 2000);
+    const timer = setTimeout(onDismiss, 4000);
     return () => clearTimeout(timer);
   }, [onDismiss]);
 

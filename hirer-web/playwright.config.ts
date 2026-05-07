@@ -14,7 +14,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     video: 'on-first-retry',
     launchOptions: {
-      slowMo: 500,
+      slowMo: 1200,
     },
   },
   projects: [

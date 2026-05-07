@@ -42,8 +42,7 @@ async function loginAndGoToNewRole(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: 'Log In', exact: true }).click();
   await page.waitForURL('**/dashboard', { timeout: 15000 });
 
-  await page.click('a[href="/roles/new"]');
-  await page.waitForURL('**/roles/new');
+  await page.goto('/roles/new');
 }
 
 /**

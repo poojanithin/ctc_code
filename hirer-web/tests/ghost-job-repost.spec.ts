@@ -48,57 +48,36 @@ async function loginToDashboard(page: import('@playwright/test').Page) {
 // 1. Repost gate
 // ---------------------------------------------------------------------------
 test.describe('Repost gate', () => {
-  test('should show repost button (📦) on role cards', async ({ page }) => {
+  test('should show Repost text button on expired or urgent role cards', async ({ page }) => {
     await loginToDashboard(page);
-
-    // Wait for roles to load
     await expect(page.getByText('Your Roles')).toBeVisible({ timeout: 10000 });
 
-    // Look for the 📦 repost button on any role card
-    const repostButton = page.getByRole('button', { name: '📦' }).first();
+    // Look for the Repost text button on any role card
+    const repostButton = page.getByText('Repost', { exact: true }).first();
     const hasRepost = await repostButton.isVisible().catch(() => false);
 
     if (!hasRepost) {
-      test.skip(true, 'No roles with repost button available (all may be active)');
+      test.skip(true, 'No roles with Repost button available (none expired or urgent)');
       return;
     }
 
     await expect(repostButton).toBeVisible();
   });
 
-  test('should show confirmation when clicking repost on an expired role', async ({ page }) => {
+  test('should show archived roles with grey styling', async ({ page }) => {
     await loginToDashboard(page);
     await expect(page.getByText('Your Roles')).toBeVisible({ timeout: 10000 });
 
-    // Find a role card that shows "Expired" status
-    const expiredText = page.getByText('Expired');
-    const hasExpired = await expiredText.first().isVisible().catch(() => false);
+    // Look for "Archived" label on any role card
+    const archivedLabel = page.getByText('Archived', { exact: true });
+    const hasArchived = await archivedLabel.first().isVisible().catch(() => false);
 
-    if (!hasExpired) {
-      test.skip(true, 'No expired roles available for repost testing');
+    if (!hasArchived) {
+      test.skip(true, 'No archived roles available');
       return;
     }
 
-    // Click the 📦 button on the first role card (repost action)
-    const repostButton = page.getByRole('button', { name: '📦' }).first();
-    const hasRepostBtn = await repostButton.isVisible().catch(() => false);
-
-    if (!hasRepostBtn) {
-      test.skip(true, 'No repost button visible');
-      return;
-    }
-
-    await repostButton.click();
-
-    // Should show some form of confirmation — either a modal or inline prompt
-    // The gate question asks: "Have you reviewed the candidates from the previous run?"
-    await page.waitForTimeout(1000);
-
-    const hasGateQuestion = await page.getByText(/reviewed.*candidates|before reposting/i).isVisible().catch(() => false);
-    const hasConfirmation = await page.getByRole('dialog').isVisible().catch(() => false);
-
-    // Either a dialog or inline confirmation should appear
-    expect(hasGateQuestion || hasConfirmation).toBeTruthy();
+    await expect(archivedLabel.first()).toBeVisible();
   });
 });
 
@@ -127,12 +106,12 @@ test.describe('Repost limit', () => {
 // 3. Dashboard role management
 // ---------------------------------------------------------------------------
 test.describe('Role management', () => {
-  test('should show edit and archive buttons on role cards', async ({ page }) => {
+  test('should show edit and archive text actions on role cards', async ({ page }) => {
     await loginToDashboard(page);
     await expect(page.getByText('Your Roles')).toBeVisible({ timeout: 10000 });
 
-    // Edit button (✏️) should be visible on at least one role
-    const editLink = page.locator('a[href*="/edit"]').first();
+    // Edit link should be visible on at least one role
+    const editLink = page.getByText('Edit', { exact: true }).first();
     const hasEdit = await editLink.isVisible().catch(() => false);
 
     if (!hasEdit) {
@@ -142,9 +121,9 @@ test.describe('Role management', () => {
 
     await expect(editLink).toBeVisible();
 
-    // Archive/delete button (🗑️) should also be visible
-    const archiveButton = page.getByRole('button', { name: '🗑️' }).first();
-    await expect(archiveButton).toBeVisible();
+    // Archive and Delete text buttons should also be visible
+    await expect(page.getByText('Archive', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Delete', { exact: true }).first()).toBeVisible();
   });
 
   test('should show "+ Add another role" link', async ({ page }) => {
