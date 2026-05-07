@@ -3,11 +3,12 @@ import { useEffect, useCallback } from 'react';
 
 interface MatchMomentProps {
   candidateNumber: number;
+  candidateName?: string;
   roleTitle: string;
   onDismiss: () => void;
 }
 
-export function MatchMoment({ candidateNumber, roleTitle, onDismiss }: MatchMomentProps) {
+export function MatchMoment({ candidateNumber, candidateName, roleTitle, onDismiss }: MatchMomentProps) {
   const prefersReducedMotion = typeof window !== 'undefined'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -68,10 +69,10 @@ export function MatchMoment({ candidateNumber, roleTitle, onDismiss }: MatchMome
           It&apos;s a match.
         </h2>
         <p className="text-sm text-gray-600 m-0 mb-1">
-          Candidate #{candidateNumber} · {roleTitle}
+          {candidateName || `Candidate #${candidateNumber}`} · {roleTitle}
         </p>
         <p className="text-xs text-gray-400 m-0">
-          They appear in your matches panel. Reach out when ready.
+          They appear at the top of your matches panel. Reach out when ready.
         </p>
       </div>
 

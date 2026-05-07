@@ -267,6 +267,9 @@ export default function DashboardPage() {
   // Outreach compose modal
   const [outreachMatch, setOutreachMatch] = useState<MatchRecord | null>(null);
 
+  // Optimistic match celebration (shown immediately from hirer-decision response)
+  const [optimisticMatch, setOptimisticMatch] = useState<{ name: string; roleTitle: string } | null>(null);
+
   // Animation hooks
   const { currentMatch, dismissMatch } = useMatchRealtime(hirerId);
   const { cardRef: shortlistCardRef, triggerFly } = useShortlistFly();
@@ -518,11 +521,21 @@ export default function DashboardPage() {
 
         const decision = action === 'shortlist' ? 'yes' : 'no';
         if (candidate.application_id) {
-          await fetch(edgeFunctionUrl('hirer-decision'), {
+          const res = await fetch(edgeFunctionUrl('hirer-decision'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
             body: JSON.stringify({ application_id: candidate.application_id, decision }),
           });
+          // Check if a match was created (optimistic celebration)
+          if (res.ok && action === 'shortlist') {
+            const resBody = await res.json().catch(() => null);
+            if (resBody?.matched) {
+              setOptimisticMatch({
+                name: resBody.candidate_first_name || `Candidate #${queueIndex + 1}`,
+                roleTitle: selectedRole?.title || '',
+              });
+            }
+          }
         }
 
         setQueue(prev => prev.map(c => c.queue_id === candidate.queue_id ? { ...c, status: action === 'shortlist' ? 'shortlisted' : 'passed' } : c));
@@ -540,6 +553,12 @@ export default function DashboardPage() {
   // Keyboard navigation
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      // Don't intercept keyboard when user is typing in an input/textarea/select
+      const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      // Don't intercept when role form overlay is showing
+      if (showRoleForm) return;
+
       if (detailCandidate) {
         if (detailCandidate.status !== 'unreviewed') return; // No actions on reviewed candidates
         if (e.key === 'ArrowLeft') handleAction(detailCandidate, 'pass');
@@ -554,7 +573,7 @@ export default function DashboardPage() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [handleAction, viewMode, detailCandidate]);
+  }, [handleAction, viewMode, detailCandidate, showRoleForm]);
 
   const switchRole = async (roleId: string) => {
     setSelectedRoleId(roleId);
@@ -925,14 +944,19 @@ export default function DashboardPage() {
   // -------------------------------------------------------------------------
   return (
     <div className="min-h-screen" style={{ background: 'var(--bg-tertiary)' }}>
-      {/* Match Moment overlay */}
-      {currentMatch && selectedRole && (
+      {/* Match Moment overlay — optimistic (from hirer-decision response) or realtime */}
+      {(optimisticMatch || (currentMatch && selectedRole)) && (
         <MatchMoment
-          candidateNumber={queue.length + 1}
-          roleTitle={selectedRole.title}
+          candidateNumber={0}
+          candidateName={optimisticMatch?.name}
+          roleTitle={optimisticMatch?.roleTitle || selectedRole?.title || ''}
           onDismiss={() => {
-            dismissMatch();
-            // Glow the matches panel when a real match is confirmed
+            if (optimisticMatch) {
+              setOptimisticMatch(null);
+            } else {
+              dismissMatch();
+            }
+            // Glow the matches panel
             const panel = document.getElementById('matches-panel');
             if (panel) {
               panel.animate([
@@ -941,6 +965,8 @@ export default function DashboardPage() {
                 { boxShadow: 'inset 0 0 0 0 rgba(15,155,142,0)', backgroundColor: 'white' },
               ], { duration: 800, easing: 'ease-out' });
             }
+            // Refetch matches to show the new one at the top
+            if (hirerId) fetchMatches(hirerId);
           }}
         />
       )}
