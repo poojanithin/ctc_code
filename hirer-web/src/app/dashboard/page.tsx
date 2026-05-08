@@ -271,6 +271,8 @@ export default function DashboardPage() {
 
   // Optimistic match celebration (shown immediately from hirer-decision response)
   const [optimisticMatch, setOptimisticMatch] = useState<{ name: string; roleTitle: string } | null>(null);
+  // Suppress realtime match celebrations for 10s after an optimistic match (prevents duplicate)
+  const [suppressRealtimeUntil, setSuppressRealtimeUntil] = useState(0);
 
   // Animation hooks
   const { currentMatch, dismissMatch } = useMatchRealtime(hirerId);
@@ -278,6 +280,13 @@ export default function DashboardPage() {
   const { cardRef: passCardRef, triggerPass } = usePassAnimation();
   const { cardRef: skipCardRef, triggerSkip } = useSkipAnimation();
   const { nextCardRef, triggerSlideUp } = useNextCardSlideUp();
+
+  // Auto-dismiss realtime matches that arrive during suppression window (prevents duplicate celebration)
+  useEffect(() => {
+    if (currentMatch && Date.now() < suppressRealtimeUntil) {
+      dismissMatch();
+    }
+  }, [currentMatch, suppressRealtimeUntil, dismissMatch]);
 
   // Realtime: refetch queue when new candidates arrive
   useQueueRealtime(selectedRoleId, {
@@ -536,11 +545,7 @@ export default function DashboardPage() {
           if (action === 'shortlist' && candidate.candidate_yes) {
             const name = candidate.first_name || `Candidate #${queueIndex + 1}`;
             setOptimisticMatch({ name, roleTitle: selectedRole?.title || '' });
-            // Mark as seen so realtime doesn't show a duplicate
-            if (res.ok) {
-              const resBody = await res.json().catch(() => null);
-              if (resBody?.id) localStorage.setItem(`match_seen_${resBody.id}`, 'true');
-            }
+            setSuppressRealtimeUntil(Date.now() + 10000); // Suppress realtime for 10s
           }
         }
 
@@ -933,13 +938,16 @@ export default function DashboardPage() {
   // -------------------------------------------------------------------------
   return (
     <div className="min-h-screen" style={{ background: 'var(--bg-tertiary)' }}>
-      {/* Match Moment overlay — optimistic (from hirer-decision response) or realtime */}
-      {(optimisticMatch || (currentMatch && selectedRole)) && !optimisticMatch && currentMatch && selectedRole && (
+      {/* Match Moment overlay — optimistic (with name) takes priority over realtime */}
+      {optimisticMatch && (
         <MatchMoment
-          candidateNumber={queue.length + 1}
-          roleTitle={selectedRole.title}
+          candidateNumber={queueIndex + 1}
+          candidateName={optimisticMatch.name}
+          roleTitle={optimisticMatch.roleTitle}
           onDismiss={() => {
-            dismissMatch();
+            setOptimisticMatch(null);
+            // Also dismiss any realtime match that came in (it's the same match)
+            if (currentMatch) dismissMatch();
             const panel = document.getElementById('matches-panel');
             if (panel) {
               panel.animate([
@@ -952,15 +960,12 @@ export default function DashboardPage() {
           }}
         />
       )}
-      {optimisticMatch && (
+      {!optimisticMatch && currentMatch && selectedRole && Date.now() > suppressRealtimeUntil && (
         <MatchMoment
-          candidateNumber={queueIndex + 1}
-          candidateName={optimisticMatch.name}
-          roleTitle={optimisticMatch.roleTitle}
+          candidateNumber={queue.length + 1}
+          roleTitle={selectedRole.title}
           onDismiss={() => {
-            setOptimisticMatch(null);
-            // Also dismiss any realtime match that might come in
-            if (currentMatch) dismissMatch();
+            dismissMatch();
             const panel = document.getElementById('matches-panel');
             if (panel) {
               panel.animate([
