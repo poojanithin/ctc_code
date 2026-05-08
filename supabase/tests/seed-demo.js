@@ -19,6 +19,7 @@ const HIRER_ID = '4e674385-8b85-4fbf-a02d-2850a1c16fff';
 async function wipeData() {
   console.log('🧹 Wiping existing data...');
   // Order matters due to FK constraints
+  await svc.from('review_otps').delete().neq('id', '00000000-0000-0000-0000-000000000000');
   await svc.from('match_share_verdicts').delete().neq('id', '00000000-0000-0000-0000-000000000000');
   await svc.from('match_share_links').delete().neq('id', '00000000-0000-0000-0000-000000000000');
   await svc.from('match_share_groups').delete().neq('id', '00000000-0000-0000-0000-000000000000');
@@ -265,11 +266,110 @@ async function main() {
     console.log(`  ✓ ${mc.name} (${mc.status}, ${Math.round(mc.cvScore*100)}% match)`);
   }
 
+  // =========================================================================
+  // REVIEW SHARE + VERDICTS (for verdict slide-over demo)
+  // =========================================================================
+  console.log('\n📋 Creating review share with verdicts...');
+
+  // Get the first two match IDs for the share
+  const { data: allMatches } = await svc.from('matches')
+    .select('id')
+    .eq('hirer_id', HIRER_ID)
+    .eq('role_id', roleId)
+    .limit(4);
+
+  const shareMatchIds = (allMatches ?? []).map(m => m.id);
+
+  if (shareMatchIds.length >= 2) {
+    const expiresAt = new Date(Date.now() + 7*24*60*60*1000).toISOString();
+
+    // Create share group
+    const { data: shareGroup } = await svc.from('match_share_groups').insert({
+      hirer_id: HIRER_ID,
+      role_id: roleId,
+      match_ids: shareMatchIds,
+      note: 'Please review these candidates before our sync on Friday',
+      expiry_days: 7,
+      expires_at: expiresAt,
+    }).select('id').single();
+
+    if (shareGroup) {
+      // Create a verified share link (for the reviewer demo flow)
+      const { data: verifiedLink } = await svc.from('match_share_links').insert({
+        group_id: shareGroup.id,
+        token: 'demo-review-token-verified-abc',
+        reviewer_email: 'techlead@company.com',
+        verified_at: new Date().toISOString(),
+      }).select('id').single();
+
+      // Create an unverified share link (for showing OTP screen)
+      await svc.from('match_share_links').insert({
+        group_id: shareGroup.id,
+        token: 'demo-review-token-unverified-xyz',
+        reviewer_email: 'techlead@company.com',
+      });
+
+      // Add verdicts from the "tech lead" reviewer
+      if (verifiedLink && shareMatchIds.length >= 2) {
+        await svc.from('match_share_verdicts').insert([
+          {
+            share_link_id: verifiedLink.id,
+            match_id: shareMatchIds[0],
+            verdict: 'recommend',
+            note: 'Strong systems thinker. The payment system project shows exactly the kind of distributed systems experience we need. Would pair well with the infra team.',
+            reviewer_email: 'techlead@company.com',
+          },
+          {
+            share_link_id: verifiedLink.id,
+            match_id: shareMatchIds[1],
+            verdict: 'pass',
+            note: 'Good skills but concerned about the scale mismatch — they have only worked at startups with fewer than 100 users. Not enough for what we need right now.',
+            reviewer_email: 'techlead@company.com',
+          },
+        ]);
+
+        // Add a second reviewer's verdicts (CTO)
+        const { data: ctoLink } = await svc.from('match_share_links').insert({
+          group_id: shareGroup.id,
+          token: 'demo-review-token-cto-def',
+          reviewer_email: 'cto@company.com',
+          verified_at: new Date(Date.now() - 12*60*60*1000).toISOString(),
+        }).select('id').single();
+
+        if (ctoLink) {
+          await svc.from('match_share_verdicts').insert([
+            {
+              share_link_id: ctoLink.id,
+              match_id: shareMatchIds[0],
+              verdict: 'recommend',
+              note: 'Agree with the tech lead. This person has built exactly what we need. Fast-track.',
+              reviewer_email: 'cto@company.com',
+            },
+            {
+              share_link_id: ctoLink.id,
+              match_id: shareMatchIds[1],
+              verdict: null,
+              note: 'On the fence. The GraphQL federation work is impressive but I want to see more backend depth.',
+              reviewer_email: 'cto@company.com',
+            },
+          ]);
+        }
+      }
+
+      console.log('  ✓ Share group with 2 reviewer verdicts (tech lead + CTO)');
+      console.log('  ✓ Verified review token: demo-review-token-verified-abc');
+      console.log('  ✓ Unverified review token: demo-review-token-unverified-xyz');
+    }
+  }
+
   console.log('\n✅ Demo seed complete!');
   console.log('   - 3 roles (active + urgent + archived)');
   console.log('   - 8 candidates in review queue (3 match-ready)');
   console.log('   - 4 existing matches (not_contacted, outreach_sent, replied, not_contacted)');
+  console.log('   - Review share with verdicts from 2 reviewers');
+  console.log('   - Review tokens for demo (verified + unverified)');
   console.log('\n   Login as uvhireee@gmail.com to see the full demo.');
+  console.log('   Review page: /review/demo-review-token-verified-abc');
   process.exit(0);
 }
 
