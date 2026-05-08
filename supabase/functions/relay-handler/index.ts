@@ -37,13 +37,13 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const SENDGRID_API_KEY = Deno.env.get("SENDGRID_API_KEY") ?? "";
 const SENDGRID_INBOUND_PARSE_API_KEY = Deno.env.get("SENDGRID_INBOUND_PARSE_API_KEY") ?? "";
-const MAIL_DOMAIN = Deno.env.get("MAIL_DOMAIN") ?? "mail.cutthecrap.io";
+const MAIL_DOMAIN = Deno.env.get("MAIL_DOMAIN") ?? "cutthecrapp.me";
 
 const RELAY_DAILY_LIMIT = 50;
 const RELAY_EXPIRY_DAYS = 30;
 const SENDGRID_SEND_URL = "https://api.sendgrid.com/v3/mail/send";
-const SENDGRID_FROM_EMAIL = `noreply@${MAIL_DOMAIN}`;
-const SENDGRID_FROM_NAME = "CutTheCrap";
+const SENDGRID_FROM_EMAIL = Deno.env.get("FROM_EMAIL") ?? `noreply@${MAIL_DOMAIN}`;
+const SENDGRID_FROM_NAME = Deno.env.get("FROM_NAME") ?? "CutTheCrapp";
 
 // ---------------------------------------------------------------------------
 // Client factory

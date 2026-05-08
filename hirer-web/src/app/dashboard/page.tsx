@@ -18,6 +18,7 @@ import { MatchMoment } from '@/components/animations/MatchMoment';
 import { useShortlistFly, usePassAnimation, useSkipAnimation, useNextCardSlideUp } from '@/components/animations/ShortlistFly';
 import ShareMatchesSlideOver, { type ShareableMatch } from '@/components/ShareMatchesSlideOver';
 import OutreachComposeModal from '@/components/OutreachComposeModal';
+import VerdictDetailSlideOver from '@/components/VerdictDetailSlideOver';
 
 const supabase = createClient();
 
@@ -250,7 +251,7 @@ export default function DashboardPage() {
   // Match-sharing state
   const [shareOpen, setShareOpen] = useState(false);
   const [verdictSummaries, setVerdictSummaries] = useState<Record<string, VerdictSummary>>({});
-  const [expandedVerdictMatchId, setExpandedVerdictMatchId] = useState<string | null>(null);
+  const [verdictSlideOverMatch, setVerdictSlideOverMatch] = useState<MatchRecord | null>(null);
 
   // Missed matches (happened while hirer was offline)
   const [missedMatchCount, setMissedMatchCount] = useState(0);
@@ -1034,7 +1035,7 @@ export default function DashboardPage() {
         {/* ----------------------------------------------------------------- */}
         {/* LEFT PANEL — Roles */}
         {/* ----------------------------------------------------------------- */}
-        <aside className="bg-white flex flex-col" style={{ borderRight: '0.5px solid var(--border)' }}>
+        <aside className="bg-white flex flex-col min-h-0" style={{ borderRight: '0.5px solid var(--border)' }}>
           {/* Sticky header + search */}
           <div className="p-4 pb-2 bg-white" style={{ borderBottom: '0.5px solid var(--border)' }}>
             <div className="flex items-center justify-between mb-2">
@@ -1061,7 +1062,7 @@ export default function DashboardPage() {
             </Link>
           </div>
           {/* Scrollable role list */}
-          <div className="flex-1 overflow-y-auto p-4 pt-2">
+          <div className="flex-1 overflow-y-auto p-4 pt-2 min-h-0">
 
           {roles.length > 0 && (
             <div className="flex flex-col gap-2">
@@ -1392,14 +1393,14 @@ export default function DashboardPage() {
         {/* ----------------------------------------------------------------- */}
         {/* RIGHT PANEL — Matches */}
         {/* ----------------------------------------------------------------- */}
-        <aside id="matches-panel" className="bg-white flex flex-col" style={{ borderLeft: '0.5px solid var(--border)' }}>
+        <aside id="matches-panel" className="bg-white flex flex-col min-h-0" style={{ borderLeft: '0.5px solid var(--border)' }}>
           {/* Sticky header */}
           <div className="p-4 pb-2 bg-white" style={{ borderBottom: '0.5px solid var(--border)' }}>
             <div className="flex items-center justify-between mb-2">
               <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 m-0">Matches — {matches.length}</p>
               {matches.length > 1 && (
                 <button
-                  onClick={() => setMatchSort(prev => prev === 'newest' ? 'score' : 'newest')}
+                  onClick={() => setMatchSort(prev => prev === 'newest' ? 'status' : 'newest')}
                   className="text-[9px] bg-transparent border-none cursor-pointer p-0"
                   style={{ color: 'var(--teal)' }}
                 >
@@ -1428,7 +1429,7 @@ export default function DashboardPage() {
             )}
           </div>
           {/* Scrollable matches list */}
-          <div className="flex-1 overflow-y-auto p-4 pt-2">
+          <div className="flex-1 overflow-y-auto p-4 pt-2 min-h-0">
 
           {/* Missed matches banner */}
           {missedMatchCount > 0 && (
@@ -1477,31 +1478,16 @@ export default function DashboardPage() {
                       if (!vs) {
                         return null; // No verdict info — match is ready to act on
                       }
-                      const expanded = expandedVerdictMatchId === m.id;
                       return (
                         <div className="mt-1">
                           <button
-                            onClick={(e) => { e.stopPropagation(); setExpandedVerdictMatchId(expanded ? null : m.id); }}
+                            onClick={(e) => { e.stopPropagation(); setVerdictSlideOverMatch(m); }}
                             className="bg-transparent border-none cursor-pointer p-0 text-[10px] font-semibold flex items-center gap-1.5"
                           >
                             {vs.recommend > 0 && <span style={{ color: 'var(--teal)' }}>✓ {vs.recommend} recommend</span>}
                             {vs.pass > 0 && <span style={{ color: '#6b7280' }}>✗ {vs.pass} pass</span>}
                             {vs.note_only > 0 && <span style={{ color: '#6b7280' }}>💬 {vs.note_only} note</span>}
                           </button>
-                          {expanded && (
-                            <div className="mt-2 p-2 rounded-[var(--radius-md)]" style={{ background: '#f9fafb', border: '0.5px solid var(--border)' }}>
-                              {vs.details.map((d, i) => (
-                                <div key={i} className="mb-2 last:mb-0">
-                                  <p className="text-[10px] font-semibold m-0" style={{ color: d.verdict === 'recommend' ? 'var(--teal)' : d.verdict === 'pass' ? '#EF4444' : '#6b7280' }}>
-                                    {d.reviewer_email}
-                                    {' — '}
-                                    {d.verdict === 'recommend' ? '✓ Recommended' : d.verdict === 'pass' ? '✗ Pass' : 'No verdict'}
-                                  </p>
-                                  {d.note && <p className="text-[10px] text-gray-700 m-0 mt-0.5 italic">&ldquo;{d.note}&rdquo;</p>}
-                                </div>
-                              ))}
-                            </div>
-                          )}
                         </div>
                       );
                     })()}
@@ -1590,7 +1576,7 @@ export default function DashboardPage() {
           .filter(m => !selectedRoleId || m.role_id === selectedRoleId)
           .map<ShareableMatch>((m, i) => ({
             id: m.id,
-            label: `Candidate #${i + 1}`,
+            label: m.candidate_first_name || `Candidate #${i + 1}`,
             role_title: m.role_title,
             match_pct: m.match_pct ?? null,
           }))}
@@ -1616,6 +1602,18 @@ export default function DashboardPage() {
           setMatches(prev => prev.map(match => match.id === outreachMatch.id ? { ...match, outreach_status: 'outreach_sent', outreach_sent_at: new Date().toISOString() } : match));
           setOutreachMatch(null);
         }}
+      />
+
+      {/* Verdict detail slide-over */}
+      <VerdictDetailSlideOver
+        open={!!verdictSlideOverMatch}
+        onClose={() => setVerdictSlideOverMatch(null)}
+        candidateName={verdictSlideOverMatch ? `${verdictSlideOverMatch.candidate_first_name}${verdictSlideOverMatch.candidate_last_initial ? ` ${verdictSlideOverMatch.candidate_last_initial}.` : ''}` : ''}
+        matchPct={verdictSlideOverMatch?.match_pct ?? null}
+        verdicts={verdictSlideOverMatch ? (verdictSummaries[verdictSlideOverMatch.id]?.details ?? []) : []}
+        recommend={verdictSlideOverMatch ? (verdictSummaries[verdictSlideOverMatch.id]?.recommend ?? 0) : 0}
+        pass={verdictSlideOverMatch ? (verdictSummaries[verdictSlideOverMatch.id]?.pass ?? 0) : 0}
+        noteOnly={verdictSlideOverMatch ? (verdictSummaries[verdictSlideOverMatch.id]?.note_only ?? 0) : 0}
       />
     </div>
   );

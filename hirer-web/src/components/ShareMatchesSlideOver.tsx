@@ -95,11 +95,11 @@ export default function ShareMatchesSlideOver({ open, onClose, roleId, matches }
 
   const removeEmail = (e: string) => setEmails(prev => prev.filter(x => x !== e));
 
-  const submit = async (mode: 'copy' | 'email'): Promise<void> => {
+  const submit = async (): Promise<void> => {
     setError(null);
     if (selectedCount < 1) { setError('Select at least one candidate.'); return; }
     if (!roleId) { setError('No role context.'); return; }
-    if (mode === 'email' && emails.length === 0) {
+    if (emails.length === 0) {
       setError('Add at least one email address.');
       return;
     }
@@ -116,8 +116,8 @@ export default function ShareMatchesSlideOver({ open, onClose, roleId, matches }
         body: JSON.stringify({
           role_id: roleId,
           match_ids: Array.from(selected),
-          shared_with_emails: mode === 'email' ? emails : [],
-          include_copy_link: mode === 'copy',
+          shared_with_emails: emails,
+          include_copy_link: false,
           note: note.trim() || null,
           expiry_days: expiry,
         }),
@@ -129,18 +129,8 @@ export default function ShareMatchesSlideOver({ open, onClose, roleId, matches }
       }
 
       setCreated(body as CreatedShare);
-
-      if (mode === 'copy' && body.copy_link_url) {
-        try {
-          await navigator.clipboard.writeText(body.copy_link_url);
-          setToast(`Link copied — expires in ${expiry} days`);
-        } catch {
-          setToast('Link created — copy it from the list below.');
-        }
-      } else if (mode === 'email') {
-        const when = new Date(body.expires_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-        setToast(`Shared with ${emails.length} ${emails.length === 1 ? 'person' : 'people'} — expires ${when}`);
-      }
+      const when = new Date(body.expires_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+      setToast(`Shared with ${emails.length} ${emails.length === 1 ? 'person' : 'people'} — expires ${when}`);
       setTimeout(() => setToast(null), 4000);
     } catch (e) {
       setError('Network error. Try again.');
@@ -184,42 +174,20 @@ export default function ShareMatchesSlideOver({ open, onClose, roleId, matches }
         <div className="flex-1 px-6 py-5 flex flex-col gap-6">
           {created ? (
             <div className="flex flex-col gap-4">
-              <p className="text-sm text-gray-700 m-0">Share created. Expires {new Date(created.expires_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}.</p>
-
-              {created.copy_link_url && (
-                <div>
-                  <p className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold m-0 mb-1">Copy link</p>
-                  <div className="flex gap-2">
-                    <input
-                      readOnly
-                      value={created.copy_link_url}
-                      className="flex-1 rounded-[var(--radius-md)] px-3 py-2 text-xs font-mono"
-                      style={{ border: '0.5px solid var(--border)' }}
-                    />
-                    <button
-                      className="rounded-[var(--radius-md)] px-3 py-2 text-xs font-semibold text-white cursor-pointer border-none"
-                      style={{ background: 'var(--teal)' }}
-                      onClick={async () => {
-                        if (!created.copy_link_url) return;
-                        try { await navigator.clipboard.writeText(created.copy_link_url); setToast('Copied.'); setTimeout(() => setToast(null), 2000); } catch { /* noop */ }
-                      }}
-                    >
-                      Copy
-                    </button>
-                  </div>
-                </div>
-              )}
+              <p className="text-sm text-gray-700 m-0">Review shared. Expires {new Date(created.expires_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}.</p>
 
               {created.recipients.length > 0 && (
                 <div>
                   <p className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold m-0 mb-2">Sent to</p>
                   <ul className="list-none p-0 m-0 flex flex-col gap-1">
                     {created.recipients.map(r => (
-                      <li key={r.email} className="text-xs">
+                      <li key={r.email} className="text-xs flex items-center gap-2">
+                        <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--teal)' }} />
                         <span className="font-medium">{r.email}</span>
                       </li>
                     ))}
                   </ul>
+                  <p className="text-[10px] text-gray-400 m-0 mt-2">Each reviewer will verify their email before accessing candidate data.</p>
                 </div>
               )}
 
@@ -336,23 +304,16 @@ export default function ShareMatchesSlideOver({ open, onClose, roleId, matches }
         </div>
 
         {!created && (
-          <footer className="sticky bottom-0 bg-white px-6 py-4 flex gap-2" style={{ borderTop: '0.5px solid var(--border)' }}>
-            <button
-              disabled={submitting || selectedCount < 1}
-              onClick={() => submit('copy')}
-              className="flex-1 rounded-[var(--radius-md)] px-4 py-2 text-sm font-medium cursor-pointer bg-white disabled:opacity-50"
-              style={{ border: '0.5px solid var(--border)' }}
-            >
-              Copy link
-            </button>
+          <footer className="sticky bottom-0 bg-white px-6 py-4" style={{ borderTop: '0.5px solid var(--border)' }}>
             <button
               disabled={submitting || selectedCount < 1 || emails.length === 0}
-              onClick={() => submit('email')}
-              className="flex-1 rounded-[var(--radius-md)] px-4 py-2 text-sm font-semibold text-white cursor-pointer border-none disabled:opacity-50"
+              onClick={() => submit()}
+              className="w-full rounded-[var(--radius-md)] px-4 py-2.5 text-sm font-semibold text-white cursor-pointer border-none disabled:opacity-50"
               style={{ background: 'var(--teal)' }}
             >
-              {submitting ? 'Sending…' : 'Send email'}
+              {submitting ? 'Sending…' : `Send to ${emails.length} reviewer${emails.length === 1 ? '' : 's'}`}
             </button>
+            <p className="text-[10px] text-gray-400 text-center m-0 mt-2">Reviewers will verify their email before seeing candidate data.</p>
           </footer>
         )}
 

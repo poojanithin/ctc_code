@@ -103,11 +103,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
     // Look up link + group
     const { data: link } = await service
       .from("match_share_links")
-      .select("id, group_id, reviewer_email")
+      .select("id, group_id, reviewer_email, verified_at")
       .eq("token", token)
       .maybeSingle();
     if (!link) {
       return jsonResponse({ error: "Invalid token." }, 404);
+    }
+
+    // Require OTP verification before accepting verdicts
+    if (!link.verified_at) {
+      return jsonResponse({ error: "Email verification required before submitting verdicts." }, 403);
     }
 
     const { data: group } = await service

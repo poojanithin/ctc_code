@@ -214,10 +214,10 @@ async function main() {
   console.log('\n🤝 Creating existing matches...');
 
   const matchCandidates = [
-    { name: 'Aisha', status: 'not_contacted', exp: '6-10', skills: ['Node.js','TypeScript','PostgreSQL'] },
-    { name: 'Sofia', status: 'outreach_sent', exp: '6-10', skills: ['React','TypeScript','GraphQL'] },
-    { name: 'Priya', status: 'replied', exp: '3-5', skills: ['Node.js','AWS','DynamoDB'] },
-    { name: 'Marcus', status: 'not_contacted', exp: '6-10', skills: ['Java','Kafka','PostgreSQL'] },
+    { name: 'Aisha', status: 'not_contacted', exp: '6-10', skills: ['Node.js','TypeScript','PostgreSQL'], cvScore: 0.88 },
+    { name: 'Sofia', status: 'outreach_sent', exp: '6-10', skills: ['React','TypeScript','GraphQL'], cvScore: 0.84 },
+    { name: 'Priya', status: 'replied', exp: '3-5', skills: ['Node.js','AWS','DynamoDB'], cvScore: 0.79 },
+    { name: 'Marcus', status: 'not_contacted', exp: '6-10', skills: ['Java','Kafka','PostgreSQL'], cvScore: 0.76 },
   ];
 
   for (const mc of matchCandidates) {
@@ -233,6 +233,17 @@ async function main() {
       applied_at: new Date(Date.now() - 5*24*60*60*1000).toISOString(),
       expires_at: new Date(Date.now() + 2*24*60*60*1000).toISOString(),
     }).select('id').single();
+
+    // Create review_queue entry with cv_relevance_score (for match % display)
+    await svc.from('review_queue').upsert({
+      role_id: roleId, candidate_id: candId, rank: 99,
+      skills_overlap_count: mc.skills.filter(s => ['Node.js','TypeScript','PostgreSQL','Redis','Docker','AWS'].includes(s)).length,
+      mcq_score: 85, voice_score: 80, profile_completeness: 0.90,
+      cv_relevance_score: mc.cvScore,
+      score_domain_relevance: 3, score_scale_match: 2, score_skills_depth: 2,
+      score_seniority_signals: 2, score_trajectory: 2,
+      last_active_at: new Date().toISOString(), hirer_reviewed: true,
+    }, { onConflict: 'role_id,candidate_id' });
 
     const { data: match } = await svc.from('matches').insert({
       application_id: app.id, candidate_id: candId, role_id: roleId, hirer_id: HIRER_ID,
@@ -251,7 +262,7 @@ async function main() {
       });
     }
 
-    console.log(`  ✓ ${mc.name} (${mc.status})`);
+    console.log(`  ✓ ${mc.name} (${mc.status}, ${Math.round(mc.cvScore*100)}% match)`);
   }
 
   console.log('\n✅ Demo seed complete!');

@@ -67,8 +67,8 @@ const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
 const SENDGRID_SEND_URL = "https://api.sendgrid.com/v3/mail/send";
 
 /** Platform sender address for SendGrid emails. */
-const SENDGRID_FROM_EMAIL = "noreply@cutthecrap.io";
-const SENDGRID_FROM_NAME = "CutTheCrap";
+const SENDGRID_FROM_EMAIL = Deno.env.get("FROM_EMAIL") ?? "noreply@cutthecrapp.me";
+const SENDGRID_FROM_NAME = Deno.env.get("FROM_NAME") ?? "CutTheCrapp";
 
 // ---------------------------------------------------------------------------
 // Interfaces
@@ -777,7 +777,7 @@ async function handleMatchCreated(
     "",
     "You matched. Reach out to the candidate directly.",
     "",
-    "— The CutTheCrap Team",
+    "— The CutTheCrapp Team",
   ].join("\n");
 
   const htmlBody = `
@@ -809,7 +809,7 @@ async function handleMatchCreated(
   <ul>${linksHtml}</ul>
 
   <p style="margin-top: 24px; font-size: 1.1em; font-weight: bold;">You matched. Reach out to the candidate directly.</p>
-  <p style="color: #666; font-size: 0.9em;">— The CutTheCrap Team</p>
+  <p style="color: #666; font-size: 0.9em;">— The CutTheCrapp Team</p>
 </body>
 </html>
 `.trim();
@@ -906,8 +906,8 @@ async function handleQueueEmpty(
   await sendEmail(
     hirerData.contact_email,
     `You've reviewed all candidates for ${roleTitle}`,
-    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>You have reviewed all current candidates for <strong>${roleTitle}</strong>. New candidates may still be matching — check back soon.</p><p>— The CutTheCrap Team</p>`,
-    `Hi ${hirerData.company_name},\n\nYou have reviewed all current candidates for ${roleTitle}. New candidates may still be matching — check back soon.\n\n— The CutTheCrap Team`
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>You have reviewed all current candidates for <strong>${roleTitle}</strong>. New candidates may still be matching — check back soon.</p><p>— The CutTheCrapp Team</p>`,
+    `Hi ${hirerData.company_name},\n\nYou have reviewed all current candidates for ${roleTitle}. New candidates may still be matching — check back soon.\n\n— The CutTheCrapp Team`
   );
 }
 
@@ -931,8 +931,8 @@ async function handleRoleExpiredLowMatches(
   await sendEmail(
     hirerData.contact_email,
     `Your role has expired — ${matchCount} match${matchCount !== 1 ? 'es' : ''}`,
-    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>Your role <strong>${roleTitle}</strong> has expired with <strong>${matchCount}</strong> match${matchCount !== 1 ? 'es' : ''}. Repost to continue receiving candidates.</p><p>— The CutTheCrap Team</p>`,
-    `Hi ${hirerData.company_name},\n\nYour role "${roleTitle}" has expired with ${matchCount} match${matchCount !== 1 ? 'es' : ''}. Repost to continue receiving candidates.\n\n— The CutTheCrap Team`
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>Your role <strong>${roleTitle}</strong> has expired with <strong>${matchCount}</strong> match${matchCount !== 1 ? 'es' : ''}. Repost to continue receiving candidates.</p><p>— The CutTheCrapp Team</p>`,
+    `Hi ${hirerData.company_name},\n\nYour role "${roleTitle}" has expired with ${matchCount} match${matchCount !== 1 ? 'es' : ''}. Repost to continue receiving candidates.\n\n— The CutTheCrapp Team`
   );
 }
 
@@ -984,8 +984,8 @@ async function handleGhostJobNudge(
   await sendEmail(
     hirerData.contact_email,
     `Candidates are waiting for your review on ${roleTitle}`,
-    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>You have candidates waiting for review on <strong>${roleTitle}</strong>. Taking a few minutes to review them helps you find the right match faster.</p><p><a href="https://app.cutthecrap.io/roles/${ev.role_id}/review">Review candidates now</a></p><p>-- The CutTheCrap Team</p>`,
-    `Hi ${hirerData.company_name},\n\nYou have candidates waiting for review on ${roleTitle}. Taking a few minutes to review them helps you find the right match faster.\n\nReview candidates: https://app.cutthecrap.io/roles/${ev.role_id}/review\n\n-- The CutTheCrap Team`
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>You have candidates waiting for review on <strong>${roleTitle}</strong>. Taking a few minutes to review them helps you find the right match faster.</p><p><a href="https://app.cutthecrapp.me/roles/${ev.role_id}/review">Review candidates now</a></p><p>-- The CutTheCrapp Team</p>`,
+    `Hi ${hirerData.company_name},\n\nYou have candidates waiting for review on ${roleTitle}. Taking a few minutes to review them helps you find the right match faster.\n\nReview candidates: https://app.cutthecrapp.me/roles/${ev.role_id}/review\n\n-- The CutTheCrapp Team`
   );
 }
 
@@ -1000,8 +1000,8 @@ async function handleRepostWarning(
   await sendEmail(
     hirerData.contact_email,
     "Your engagement score needs attention",
-    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>Your engagement score on CutTheCrap has dropped below our threshold. Reviewing candidates promptly and engaging with your matches helps maintain a healthy hiring presence.</p><p><a href="https://app.cutthecrap.io/dashboard">Go to your dashboard</a></p><p>-- The CutTheCrap Team</p>`,
-    `Hi ${hirerData.company_name},\n\nYour engagement score on CutTheCrap has dropped below our threshold. Reviewing candidates promptly and engaging with your matches helps maintain a healthy hiring presence.\n\nGo to your dashboard: https://app.cutthecrap.io/dashboard\n\n-- The CutTheCrap Team`
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>Your engagement score on CutTheCrap has dropped below our threshold. Reviewing candidates promptly and engaging with your matches helps maintain a healthy hiring presence.</p><p><a href="https://app.cutthecrapp.me/dashboard">Go to your dashboard</a></p><p>-- The CutTheCrapp Team</p>`,
+    `Hi ${hirerData.company_name},\n\nYour engagement score on CutTheCrap has dropped below our threshold. Reviewing candidates promptly and engaging with your matches helps maintain a healthy hiring presence.\n\nGo to your dashboard: https://app.cutthecrapp.me/dashboard\n\n-- The CutTheCrapp Team`
   );
 }
 
@@ -1020,8 +1020,8 @@ async function handleNoMatchAdvice(
   await sendEmail(
     hirerData.contact_email,
     `Tips to improve matches for ${roleTitle}`,
-    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>Your role <strong>${roleTitle}</strong> has been reposted multiple times without matches. Here are some suggestions:</p><ul><li>Review and broaden the required skills list</li><li>Consider adjusting the experience level</li><li>Update the week-one description to be more specific</li><li>Check that the salary range is competitive</li></ul><p><a href="https://app.cutthecrap.io/dashboard">Update your role</a></p><p>-- The CutTheCrap Team</p>`,
-    `Hi ${hirerData.company_name},\n\nYour role "${roleTitle}" has been reposted multiple times without matches. Here are some suggestions:\n\n- Review and broaden the required skills list\n- Consider adjusting the experience level\n- Update the week-one description to be more specific\n- Check that the salary range is competitive\n\nUpdate your role: https://app.cutthecrap.io/dashboard\n\n-- The CutTheCrap Team`
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>Your role <strong>${roleTitle}</strong> has been reposted multiple times without matches. Here are some suggestions:</p><ul><li>Review and broaden the required skills list</li><li>Consider adjusting the experience level</li><li>Update the week-one description to be more specific</li><li>Check that the salary range is competitive</li></ul><p><a href="https://app.cutthecrapp.me/dashboard">Update your role</a></p><p>-- The CutTheCrapp Team</p>`,
+    `Hi ${hirerData.company_name},\n\nYour role "${roleTitle}" has been reposted multiple times without matches. Here are some suggestions:\n\n- Review and broaden the required skills list\n- Consider adjusting the experience level\n- Update the week-one description to be more specific\n- Check that the salary range is competitive\n\nUpdate your role: https://app.cutthecrapp.me/dashboard\n\n-- The CutTheCrapp Team`
   );
 }
 
@@ -1036,8 +1036,8 @@ async function handleInactivityWarning1(
   await sendEmail(
     hirerData.contact_email,
     "We noticed you have been away",
-    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>It has been a while since you last checked in on CutTheCrap. You may have candidates waiting for your review.</p><p><a href="https://app.cutthecrap.io/dashboard">Check your dashboard</a></p><p>-- The CutTheCrap Team</p>`,
-    `Hi ${hirerData.company_name},\n\nIt has been a while since you last checked in on CutTheCrap. You may have candidates waiting for your review.\n\nCheck your dashboard: https://app.cutthecrap.io/dashboard\n\n-- The CutTheCrap Team`
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>It has been a while since you last checked in on CutTheCrap. You may have candidates waiting for your review.</p><p><a href="https://app.cutthecrapp.me/dashboard">Check your dashboard</a></p><p>-- The CutTheCrapp Team</p>`,
+    `Hi ${hirerData.company_name},\n\nIt has been a while since you last checked in on CutTheCrap. You may have candidates waiting for your review.\n\nCheck your dashboard: https://app.cutthecrapp.me/dashboard\n\n-- The CutTheCrapp Team`
   );
 }
 
@@ -1052,8 +1052,8 @@ async function handleInactivityWarning2(
   await sendEmail(
     hirerData.contact_email,
     "Your roles may be archived soon",
-    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>You have not logged in for over 21 days. To keep your roles visible to candidates, please log in and review your dashboard. Roles from inactive accounts may be automatically archived.</p><p><a href="https://app.cutthecrap.io/dashboard">Log in now</a></p><p>-- The CutTheCrap Team</p>`,
-    `Hi ${hirerData.company_name},\n\nYou have not logged in for over 21 days. To keep your roles visible to candidates, please log in and review your dashboard. Roles from inactive accounts may be automatically archived.\n\nLog in now: https://app.cutthecrap.io/dashboard\n\n-- The CutTheCrap Team`
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>You have not logged in for over 21 days. To keep your roles visible to candidates, please log in and review your dashboard. Roles from inactive accounts may be automatically archived.</p><p><a href="https://app.cutthecrapp.me/dashboard">Log in now</a></p><p>-- The CutTheCrapp Team</p>`,
+    `Hi ${hirerData.company_name},\n\nYou have not logged in for over 21 days. To keep your roles visible to candidates, please log in and review your dashboard. Roles from inactive accounts may be automatically archived.\n\nLog in now: https://app.cutthecrapp.me/dashboard\n\n-- The CutTheCrapp Team`
   );
 }
 
@@ -1068,8 +1068,8 @@ async function handleAutoArchiveNotification(
   await sendEmail(
     hirerData.contact_email,
     "Your roles have been archived",
-    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>Due to extended inactivity, your active roles have been archived. This helps ensure candidates only see roles from actively hiring companies.</p><p>You can repost your roles at any time from your dashboard.</p><p><a href="https://app.cutthecrap.io/dashboard">Go to your dashboard</a></p><p>-- The CutTheCrap Team</p>`,
-    `Hi ${hirerData.company_name},\n\nDue to extended inactivity, your active roles have been archived. This helps ensure candidates only see roles from actively hiring companies.\n\nYou can repost your roles at any time from your dashboard.\n\nGo to your dashboard: https://app.cutthecrap.io/dashboard\n\n-- The CutTheCrap Team`
+    `<p>Hi <strong>${hirerData.company_name}</strong>,</p><p>Due to extended inactivity, your active roles have been archived. This helps ensure candidates only see roles from actively hiring companies.</p><p>You can repost your roles at any time from your dashboard.</p><p><a href="https://app.cutthecrapp.me/dashboard">Go to your dashboard</a></p><p>-- The CutTheCrapp Team</p>`,
+    `Hi ${hirerData.company_name},\n\nDue to extended inactivity, your active roles have been archived. This helps ensure candidates only see roles from actively hiring companies.\n\nYou can repost your roles at any time from your dashboard.\n\nGo to your dashboard: https://app.cutthecrapp.me/dashboard\n\n-- The CutTheCrapp Team`
   );
 }
 

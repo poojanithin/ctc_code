@@ -169,9 +169,8 @@ async function handleCreate(req: Request): Promise<Response> {
   const recipients = Array.isArray(body.shared_with_emails)
     ? Array.from(new Set(body.shared_with_emails.map((e) => e.trim().toLowerCase())))
     : [];
-  const includeCopyLink = body.include_copy_link !== false && recipients.length === 0
-    ? true
-    : !!body.include_copy_link;
+  // Copy-link removed — all tokens are email-bound for OTP security
+  const includeCopyLink = false;
   const note = typeof body.note === "string" ? body.note.trim() : null;
   const expiryDays = body.expiry_days ?? 7;
 
@@ -190,8 +189,8 @@ async function handleCreate(req: Request): Promise<Response> {
       return jsonResponse({ error: `Invalid email: ${e}` }, 400);
     }
   }
-  if (recipients.length === 0 && !includeCopyLink) {
-    return jsonResponse({ error: "Provide at least one recipient or enable copy-link." }, 400);
+  if (recipients.length === 0) {
+    return jsonResponse({ error: "Provide at least one recipient email." }, 400);
   }
   if (![3, 7, 14].includes(expiryDays)) {
     return jsonResponse({ error: "expiry_days must be 3, 7, or 14." }, 400);
@@ -320,7 +319,7 @@ async function handleGetByToken(token: string): Promise<Response> {
 
   const { data: link } = await service
     .from("match_share_links")
-    .select("id, token, reviewer_email, group_id")
+    .select("id, token, reviewer_email, group_id, verified_at")
     .eq("token", token)
     .maybeSingle();
   if (!link) {
@@ -338,6 +337,35 @@ async function handleGetByToken(token: string): Promise<Response> {
 
   if (new Date(group.expires_at).getTime() <= Date.now()) {
     return jsonResponse({ error: "This review link has expired." }, 410);
+  }
+
+  // -------------------------------------------------------------------------
+  // OTP verification gate — if not verified, return only header info
+  // Reviewer must complete OTP flow before seeing candidate data.
+  // A link is considered verified if verified_at is set AND within 24 hours.
+  // -------------------------------------------------------------------------
+  const isVerified = link.verified_at &&
+    (Date.now() - new Date(link.verified_at).getTime()) < 24 * 60 * 60 * 1000;
+
+  if (!isVerified) {
+    // Return minimal info — enough to show the verification UI
+    const [{ data: hirer }, { data: role }] = await Promise.all([
+      service.from("hirers").select("company_name").eq("id", group.hirer_id).single(),
+      service.from("roles").select("title").eq("id", group.role_id).single(),
+    ]);
+
+    return jsonResponse({
+      token,
+      reviewer_email: link.reviewer_email,
+      role_title: role?.title ?? null,
+      company_name: hirer?.company_name ?? null,
+      note: group.note ?? null,
+      expires_at: group.expires_at,
+      candidate_count: group.match_ids.length,
+      requires_verification: true,
+      candidates: [], // Empty — gated behind OTP
+      own_verdicts: [],
+    }, 200);
   }
 
   // Hirer company and role title for the header
@@ -443,6 +471,7 @@ async function handleGetByToken(token: string): Promise<Response> {
     company_name: hirer?.company_name ?? null,
     note: group.note ?? null,
     expires_at: group.expires_at,
+    requires_verification: false,
     candidates: candidates.filter((c) => c !== null),
     own_verdicts: verdictRows,
   }, 200);
