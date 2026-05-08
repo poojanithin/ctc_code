@@ -19,6 +19,7 @@ import { useShortlistFly, usePassAnimation, useSkipAnimation, useNextCardSlideUp
 import ShareMatchesSlideOver, { type ShareableMatch } from '@/components/ShareMatchesSlideOver';
 import OutreachComposeModal from '@/components/OutreachComposeModal';
 import VerdictDetailSlideOver from '@/components/VerdictDetailSlideOver';
+import NotificationBell from '@/components/NotificationBell';
 
 const supabase = createClient();
 
@@ -479,11 +480,16 @@ export default function DashboardPage() {
       if (!hirerData) { window.location.href = '/onboarding'; return; }
 
       setHirerId(hirerData.id);
-      await supabase.from('hirers').update({ last_login_at: new Date().toISOString() }).eq('id', hirerData.id);
+      // Fire login timestamp update (non-blocking)
+      supabase.from('hirers').update({ last_login_at: new Date().toISOString() }).eq('id', hirerData.id).then(() => {});
 
-      const fetchedRoles = await fetchRoles(hirerData.id);
-      await fetchMatches(hirerData.id);
+      // Fetch roles and matches in parallel
+      const [fetchedRoles] = await Promise.all([
+        fetchRoles(hirerData.id),
+        fetchMatches(hirerData.id),
+      ]);
 
+      // Then fetch queue for the top role
       if (fetchedRoles.length > 0) {
         const sorted = [...fetchedRoles].sort((a, b) => b._waiting_count - a._waiting_count);
         setSelectedRoleId(sorted[0].id);
@@ -546,6 +552,21 @@ export default function DashboardPage() {
             const name = candidate.first_name || `Candidate #${queueIndex + 1}`;
             setOptimisticMatch({ name, roleTitle: selectedRole?.title || '' });
             setSuppressRealtimeUntil(Date.now() + 10000); // Suppress realtime for 10s
+            // Optimistically add match to panel immediately
+            setMatches(prev => [{
+              id: `optimistic-${Date.now()}`,
+              matched_at: new Date().toISOString(),
+              candidate_first_name: name,
+              candidate_last_initial: '',
+              relay_email: null,
+              role_title: selectedRole?.title || '',
+              role_id: selectedRoleId || undefined,
+              match_pct: candidate.cv_relevance_score ? Math.round(candidate.cv_relevance_score * 100) : null,
+              skills: candidate.skills,
+              outreach_status: 'not_contacted',
+              outreach_sent_at: null,
+              replied_at: null,
+            }, ...prev]);
           }
         }
 
@@ -739,7 +760,33 @@ export default function DashboardPage() {
   // -------------------------------------------------------------------------
   // Render
   // -------------------------------------------------------------------------
-  if (loading) return <div className="flex items-center justify-center min-h-screen"><p className="text-gray-400 font-figtree">Loading...</p></div>;
+  if (loading) return (
+    <div className="h-screen overflow-hidden" style={{ background: 'var(--bg-tertiary)' }}>
+      <header className="h-[52px] bg-white flex items-center px-6" style={{ borderBottom: '0.5px solid var(--border)' }}>
+        <h1 className="font-syne text-base font-extrabold m-0">Cut<span style={{ color: 'var(--teal)' }}>The</span>Crapp</h1>
+      </header>
+      <div className="grid grid-cols-[260px_1fr_280px] h-[calc(100vh-52px)]">
+        <aside className="p-4 flex flex-col gap-3" style={{ borderRight: '0.5px solid var(--border)' }}>
+          <div className="skeleton-pulse h-4 w-24" />
+          <div className="skeleton-pulse h-9 w-full" />
+          <div className="skeleton-pulse h-16 w-full" />
+          <div className="skeleton-pulse h-16 w-full" />
+          <div className="skeleton-pulse h-16 w-full" />
+        </aside>
+        <main className="p-6 flex flex-col items-center justify-center">
+          <div className="skeleton-pulse h-[400px] w-full max-w-lg rounded-xl" />
+        </main>
+        <aside className="p-4 flex flex-col gap-3" style={{ borderLeft: '0.5px solid var(--border)' }}>
+          <div className="skeleton-pulse h-4 w-20" />
+          <div className="skeleton-pulse h-9 w-full" />
+          <div className="skeleton-pulse h-14 w-full" />
+          <div className="skeleton-pulse h-14 w-full" />
+          <div className="skeleton-pulse h-14 w-full" />
+          <div className="skeleton-pulse h-14 w-full" />
+        </aside>
+      </div>
+    </div>
+  );
   if (error) return <div className="flex flex-col items-center justify-center min-h-screen gap-4"><p className="text-red-600">{error}</p><button onClick={init} className="rounded-[var(--radius-md)] px-4 py-2 text-sm font-medium" style={{ background: 'var(--teal)', color: 'white' }}>Retry</button></div>;
 
   // -------------------------------------------------------------------------
@@ -979,13 +1026,16 @@ export default function DashboardPage() {
         />
       )}
       <header className="h-[52px] bg-white flex items-center justify-between px-6 sticky top-0 z-40" style={{ borderBottom: '0.5px solid var(--border)' }}>
-        <h1 className="font-syne text-base font-extrabold m-0">Cut<span style={{ color: 'var(--teal)' }}>The</span>Crap</h1>
-        <button
-          onClick={async () => { await supabase.auth.signOut(); window.location.href = '/auth'; }}
-          className="text-xs text-gray-400 bg-transparent border-none cursor-pointer hover:text-gray-600"
-        >
-          Log out
-        </button>
+        <h1 className="font-syne text-base font-extrabold m-0">Cut<span style={{ color: 'var(--teal)' }}>The</span>Crapp</h1>
+        <div className="flex items-center gap-3">
+          {hirerId && <NotificationBell hirerId={hirerId} />}
+          <button
+            onClick={async () => { await supabase.auth.signOut(); window.location.href = '/auth'; }}
+            className="text-xs text-gray-400 bg-transparent border-none cursor-pointer hover:text-gray-600"
+          >
+            Log out
+          </button>
+        </div>
       </header>
 
       {/* Welcome screen for new hirers with no roles */}
@@ -1247,7 +1297,7 @@ export default function DashboardPage() {
                   </div>
 
                   {/* Candidate card */}
-                  <div ref={(el) => { if (el) { (shortlistCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; (passCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; (skipCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; } }} className="bg-white rounded-[var(--radius-lg)] overflow-hidden flex flex-col" style={{ border: '0.5px solid var(--border)', maxHeight: 'calc(100vh - 200px)', boxShadow: '0 4px 24px rgba(0,0,0,0.06)' }}>
+                  <div key={focusCandidate.queue_id} ref={(el) => { if (el) { (shortlistCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; (passCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; (skipCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; } }} className="focus-card-enter bg-white rounded-[var(--radius-lg)] overflow-hidden flex flex-col" style={{ border: '0.5px solid var(--border)', maxHeight: 'calc(100vh - 200px)', boxShadow: '0 4px 24px rgba(0,0,0,0.06)' }}>
                     {/* Scrollable content */}
                     <div className="flex-1 overflow-y-auto p-6">
                       {/* Dimension arcs */}

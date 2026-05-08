@@ -815,6 +815,15 @@ async function handleMatchCreated(
 `.trim();
 
   await sendEmail(hirerData.contact_email, subject, htmlBody, textBody);
+
+  // Insert in-app notification for the hirer
+  await serviceClient.from("hirer_notifications").insert({
+    hirer_id: hirer_id,
+    type: "match_created",
+    title: `New match with ${firstName}`,
+    body: `You matched with a candidate for ${roleTitle}.`,
+    metadata: { role_id, candidate_id, application_id },
+  }).catch((err: Error) => console.warn("notification insert failed:", err.message));
 }
 
 /**

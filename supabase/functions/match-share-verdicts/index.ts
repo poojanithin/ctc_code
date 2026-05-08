@@ -177,6 +177,23 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse({ error: "Failed to save verdict." }, 500);
     }
 
+    // Insert in-app notification for the hirer (best-effort)
+    const { data: groupData } = await service
+      .from("match_share_groups")
+      .select("hirer_id, role_id")
+      .eq("id", group.id)
+      .single();
+    if (groupData) {
+      const verdictLabel = verdict === "recommend" ? "recommended" : verdict === "pass" ? "passed on" : "left a note on";
+      await service.from("hirer_notifications").insert({
+        hirer_id: groupData.hirer_id,
+        type: "verdict_submitted",
+        title: `Reviewer ${verdictLabel} a candidate`,
+        body: `${reviewerEmail} submitted feedback.`,
+        metadata: { match_id, reviewer_email: reviewerEmail, verdict },
+      }).catch(() => {});
+    }
+
     return jsonResponse({ ok: true }, 200);
   } catch (err) {
     console.error("[match-share-verdicts] unhandled error:", err);

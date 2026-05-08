@@ -324,6 +324,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
       .update({ outreach_status: "replied", replied_at: new Date().toISOString() })
       .eq("id", relay.match_id);
     console.info(`[relay-handler] Candidate replied — updated match ${relay.match_id} to 'replied'`);
+
+    // Insert in-app notification for the hirer
+    await serviceClient.from("hirer_notifications").insert({
+      hirer_id: relay.hirer_id,
+      type: "candidate_replied",
+      title: "A candidate replied to your outreach",
+      body: "Check your matches panel for the conversation.",
+      metadata: { match_id: relay.match_id },
+    }).catch(() => {});
   }
 
   console.info(`[relay-handler] Forwarded email from ${senderEmail} to ${recipientEmail} via relay ${relayAddress}`);

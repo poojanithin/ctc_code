@@ -53,3 +53,23 @@ button:active:not(:disabled) {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+/* Focus card enter animation — triggered by key change on candidate swap */
+@keyframes focusCardEnter {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.focus-card-enter {
+  animation: focusCardEnter 0.28s ease-out;
+}
+
+/* Skeleton pulse for loading state */
+@keyframes skeletonPulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 0.8; }
+}
+.skeleton-pulse {
+  animation: skeletonPulse 1.5s ease-in-out infinite;
+  background: #e5e7eb;
+  border-radius: 8px;
+}
