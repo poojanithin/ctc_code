@@ -9,7 +9,7 @@
  * Requirements: 12.1-12.7, 14.3, 20.1-20.3, 38
  */
 import { useState, useEffect, useCallback } from 'react';
-import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 import { computeGhostNudge } from '@/hooks/useGhostNudge';
 import { useMatchRealtime } from '@/hooks/useMatchRealtime';
@@ -18,8 +18,6 @@ import { MatchMoment } from '@/components/animations/MatchMoment';
 import { useShortlistFly, usePassAnimation, useSkipAnimation, useNextCardSlideUp } from '@/components/animations/ShortlistFly';
 import ShareMatchesSlideOver, { type ShareableMatch } from '@/components/ShareMatchesSlideOver';
 import OutreachComposeModal from '@/components/OutreachComposeModal';
-
-const NewRolePage = dynamic(() => import('@/app/roles/new/page'), { ssr: false });
 
 const supabase = createClient();
 
@@ -251,9 +249,6 @@ export default function DashboardPage() {
   const [shareOpen, setShareOpen] = useState(false);
   const [verdictSummaries, setVerdictSummaries] = useState<Record<string, VerdictSummary>>({});
   const [expandedVerdictMatchId, setExpandedVerdictMatchId] = useState<string | null>(null);
-
-  // Role posting overlay
-  const [showRoleForm, setShowRoleForm] = useState(false);
 
   // Missed matches (happened while hirer was offline)
   const [missedMatchCount, setMissedMatchCount] = useState(0);
@@ -556,8 +551,6 @@ export default function DashboardPage() {
       // Don't intercept keyboard when user is typing in an input/textarea/select
       const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-      // Don't intercept when role form overlay is showing
-      if (showRoleForm) return;
 
       if (detailCandidate) {
         if (detailCandidate.status !== 'unreviewed') return; // No actions on reviewed candidates
@@ -573,7 +566,7 @@ export default function DashboardPage() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [handleAction, viewMode, detailCandidate, showRoleForm]);
+  }, [handleAction, viewMode, detailCandidate]);
 
   const switchRole = async (roleId: string) => {
     setSelectedRoleId(roleId);
@@ -732,21 +725,6 @@ export default function DashboardPage() {
   // -------------------------------------------------------------------------
   if (loading) return <div className="flex items-center justify-center min-h-screen"><p className="text-gray-400 font-figtree">Loading...</p></div>;
   if (error) return <div className="flex flex-col items-center justify-center min-h-screen gap-4"><p className="text-red-600">{error}</p><button onClick={init} className="rounded-[var(--radius-md)] px-4 py-2 text-sm font-medium" style={{ background: 'var(--teal)', color: 'white' }}>Retry</button></div>;
-
-  // -------------------------------------------------------------------------
-  // Role posting overlay
-  // -------------------------------------------------------------------------
-  if (showRoleForm) {
-    return (
-      <div className="min-h-screen bg-white">
-        <header className="h-[52px] border-b flex items-center justify-between px-6 sticky top-0 bg-white z-40" style={{ borderColor: 'var(--border)' }}>
-          <button className="text-sm text-gray-500 bg-transparent border-none cursor-pointer font-figtree" onClick={() => setShowRoleForm(false)}>← Back to dashboard</button>
-          <span className="text-xs text-gray-400">Post a new role</span>
-        </header>
-        <NewRolePage />
-      </div>
-    );
-  }
 
   // -------------------------------------------------------------------------
   // Candidate Detail View
@@ -1017,13 +995,13 @@ export default function DashboardPage() {
                 </div>
               </div>
             </div>
-            <button
-              onClick={() => setShowRoleForm(true)}
-              className="rounded-[var(--radius-md)] px-6 py-3 text-sm font-semibold text-white cursor-pointer border-none"
+            <Link
+              href="/roles/new"
+              className="rounded-[var(--radius-md)] px-6 py-3 text-sm font-semibold text-white no-underline inline-block"
               style={{ background: 'var(--teal)' }}
             >
               + Post your first role
-            </button>
+            </Link>
             <p className="text-xs text-gray-400 m-0 mt-3">Takes about 5 minutes. Your role goes live immediately.</p>
           </div>
         </div>
@@ -1088,7 +1066,7 @@ export default function DashboardPage() {
                     )}
                     {/* Role actions */}
                     <div className="flex gap-2 mt-2">
-                      {!isArchived && <a href={`/roles/${role.id}/edit`} className="text-[10px] text-gray-400 hover:text-gray-700 no-underline" onClick={(e) => e.stopPropagation()}>Edit</a>}
+                      {!isArchived && <Link href={`/roles/${role.id}/edit`} className="text-[10px] text-gray-400 hover:text-gray-700 no-underline" onClick={(e) => e.stopPropagation()}>Edit</Link>}
                       {!isArchived && role._waiting_count > 0 && (
                         <button className="text-[10px] text-gray-400 hover:text-gray-700 bg-transparent border-none cursor-pointer p-0" onClick={(e) => { e.stopPropagation(); handleExportCsv(role.id, role.title); }}>Export</button>
                       )}
@@ -1176,10 +1154,10 @@ export default function DashboardPage() {
           </div>
           {/* Sticky add role button */}
           <div className="p-4 bg-white" style={{ borderTop: '0.5px solid var(--border)' }}>
-            <button onClick={() => setShowRoleForm(true)} className="flex items-center gap-2 text-xs font-medium bg-transparent border-none cursor-pointer p-0" style={{ color: 'var(--teal)' }}>
+            <Link href="/roles/new" className="flex items-center gap-2 text-xs font-medium no-underline" style={{ color: 'var(--teal)' }}>
               <span className="w-5 h-5 rounded-full flex items-center justify-center text-white text-xs" style={{ background: 'var(--teal)' }}>+</span>
               Add another role
-            </button>
+            </Link>
           </div>
         </aside>
 
