@@ -43,6 +43,8 @@ interface Role {
 interface ReviewCandidate {
   queue_id: string;
   candidate_id: string;
+  first_name: string | null;
+  candidate_yes: boolean;
   application_id: string;
   skills_overlap_count: number;
   skills: string[];
@@ -259,6 +261,10 @@ export default function DashboardPage() {
   // Matches search
   const [matchSearch, setMatchSearch] = useState('');
 
+  // Sort toggles
+  const [roleSort, setRoleSort] = useState<'newest' | 'expiring'>('newest');
+  const [matchSort, setMatchSort] = useState<'newest' | 'status'>('newest');
+
   // Outreach compose modal
   const [outreachMatch, setOutreachMatch] = useState<MatchRecord | null>(null);
 
@@ -336,13 +342,15 @@ export default function DashboardPage() {
 
     const enriched = await Promise.all((queueData ?? []).map(async (entry) => {
       const [{ data: candidate }, { data: assessment }, { data: application }] = await Promise.all([
-        supabase.from('candidates').select('skills,years_experience,city,work_preference,extracted_projects,extracted_scale').eq('id', entry.candidate_id).single(),
+        supabase.from('candidates').select('first_name,skills,years_experience,city,work_preference,extracted_projects,extracted_scale').eq('id', entry.candidate_id).single(),
         supabase.from('assessments').select('voice_summary,integrity_score,raw_transcript,filler_word_ratio,mcq_breakdown,tab_flag_count,speed_flagged,screenshot_attempts').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
-        supabase.from('applications').select('id,decision_id').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
+        supabase.from('applications').select('id,decision_id,candidate_yes').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
       ]);
       return {
         queue_id: entry.id,
         candidate_id: entry.candidate_id,
+        first_name: candidate?.first_name ?? null,
+        candidate_yes: (application as { candidate_yes?: boolean } | null)?.candidate_yes ?? false,
         application_id: application?.id ?? '',
         skills_overlap_count: entry.skills_overlap_count,
         skills: (candidate?.skills ?? []) as string[],
@@ -389,10 +397,11 @@ export default function DashboardPage() {
       .limit(20);
 
     const enriched = await Promise.all((matchData ?? []).map(async (m) => {
-      const [{ data: candidate }, { data: role }, { data: relay }] = await Promise.all([
+      const [{ data: candidate }, { data: role }, { data: relay }, { data: queueEntry }] = await Promise.all([
         supabase.from('candidates').select('first_name').eq('id', m.candidate_id).single(),
         supabase.from('roles').select('title').eq('id', m.role_id).single(),
         supabase.from('match_relays').select('relay_address').eq('match_id', m.id).eq('is_active', true).maybeSingle(),
+        supabase.from('review_queue').select('cv_relevance_score').eq('candidate_id', m.candidate_id).eq('role_id', m.role_id).maybeSingle(),
       ]);
       const firstName = candidate?.first_name ?? 'Candidate';
       return {
@@ -403,6 +412,7 @@ export default function DashboardPage() {
         relay_email: relay?.relay_address ?? null,
         role_title: role?.title ?? '',
         role_id: m.role_id,
+        match_pct: queueEntry?.cv_relevance_score ? Math.round(queueEntry.cv_relevance_score * 100) : null,
         skills: [],
         outreach_status: (m.outreach_status ?? 'not_contacted') as MatchRecord['outreach_status'],
         outreach_sent_at: m.outreach_sent_at ?? null,
@@ -521,14 +531,14 @@ export default function DashboardPage() {
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
             body: JSON.stringify({ application_id: candidate.application_id, decision }),
           });
-          // Check if a match was created (optimistic celebration)
-          if (res.ok && action === 'shortlist') {
-            const resBody = await res.json().catch(() => null);
-            if (resBody?.matched) {
-              setOptimisticMatch({
-                name: resBody.candidate_first_name || `Candidate #${queueIndex + 1}`,
-                roleTitle: selectedRole?.title || '',
-              });
+          // If candidate already said yes and we shortlisted → it's a match. Show celebration immediately.
+          if (action === 'shortlist' && candidate.candidate_yes) {
+            const name = candidate.first_name || `Candidate #${queueIndex + 1}`;
+            setOptimisticMatch({ name, roleTitle: selectedRole?.title || '' });
+            // Mark as seen so realtime doesn't show a duplicate
+            if (res.ok) {
+              const resBody = await res.json().catch(() => null);
+              if (resBody?.id) localStorage.setItem(`match_seen_${resBody.id}`, 'true');
             }
           }
         }
@@ -923,18 +933,12 @@ export default function DashboardPage() {
   return (
     <div className="min-h-screen" style={{ background: 'var(--bg-tertiary)' }}>
       {/* Match Moment overlay — optimistic (from hirer-decision response) or realtime */}
-      {(optimisticMatch || (currentMatch && selectedRole)) && (
+      {(optimisticMatch || (currentMatch && selectedRole)) && !optimisticMatch && currentMatch && selectedRole && (
         <MatchMoment
-          candidateNumber={0}
-          candidateName={optimisticMatch?.name}
-          roleTitle={optimisticMatch?.roleTitle || selectedRole?.title || ''}
+          candidateNumber={queue.length + 1}
+          roleTitle={selectedRole.title}
           onDismiss={() => {
-            if (optimisticMatch) {
-              setOptimisticMatch(null);
-            } else {
-              dismissMatch();
-            }
-            // Glow the matches panel
+            dismissMatch();
             const panel = document.getElementById('matches-panel');
             if (panel) {
               panel.animate([
@@ -943,7 +947,27 @@ export default function DashboardPage() {
                 { boxShadow: 'inset 0 0 0 0 rgba(15,155,142,0)', backgroundColor: 'white' },
               ], { duration: 800, easing: 'ease-out' });
             }
-            // Refetch matches to show the new one at the top
+            if (hirerId) fetchMatches(hirerId);
+          }}
+        />
+      )}
+      {optimisticMatch && (
+        <MatchMoment
+          candidateNumber={queueIndex + 1}
+          candidateName={optimisticMatch.name}
+          roleTitle={optimisticMatch.roleTitle}
+          onDismiss={() => {
+            setOptimisticMatch(null);
+            // Also dismiss any realtime match that might come in
+            if (currentMatch) dismissMatch();
+            const panel = document.getElementById('matches-panel');
+            if (panel) {
+              panel.animate([
+                { boxShadow: 'inset 0 0 0 0 rgba(15,155,142,0)', backgroundColor: 'white' },
+                { boxShadow: 'inset 0 0 0 3px rgba(15,155,142,0.4)', backgroundColor: 'rgba(225,245,238,0.6)' },
+                { boxShadow: 'inset 0 0 0 0 rgba(15,155,142,0)', backgroundColor: 'white' },
+              ], { duration: 800, easing: 'ease-out' });
+            }
             if (hirerId) fetchMatches(hirerId);
           }}
         />
@@ -1006,27 +1030,52 @@ export default function DashboardPage() {
           </div>
         </div>
       ) : (
-      <div className="grid grid-cols-[220px_1fr_220px] h-[calc(100vh-52px)]" style={{ borderLeft: '0.5px solid var(--border)', borderRight: '0.5px solid var(--border)' }}>
+      <div className="grid grid-cols-[220px_1fr_220px] h-[calc(100vh-52px)] overflow-hidden" style={{ borderLeft: '0.5px solid var(--border)', borderRight: '0.5px solid var(--border)' }}>
         {/* ----------------------------------------------------------------- */}
         {/* LEFT PANEL — Roles */}
         {/* ----------------------------------------------------------------- */}
         <aside className="bg-white flex flex-col" style={{ borderRight: '0.5px solid var(--border)' }}>
-          <div className="flex-1 overflow-y-auto p-4">
-            <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 mb-2 m-0">Your Roles</p>
-            {/* Search */}
+          {/* Sticky header + search */}
+          <div className="p-4 pb-2 bg-white" style={{ borderBottom: '0.5px solid var(--border)' }}>
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 m-0">Your Roles</p>
+              <button
+                onClick={() => setRoleSort(prev => prev === 'newest' ? 'expiring' : 'newest')}
+                className="text-[9px] bg-transparent border-none cursor-pointer p-0"
+                style={{ color: roleSort === 'newest' ? 'var(--teal)' : '#F59E0B' }}
+              >
+                {roleSort === 'newest' ? 'Newest ↕' : 'Expiring ↕'}
+              </button>
+            </div>
             <input
               type="text"
               placeholder="Search roles..."
               value={roleSearch}
               onChange={(e) => setRoleSearch(e.target.value)}
-              className="w-full rounded-[var(--radius-md)] px-2.5 py-1.5 text-[11px] mb-3 outline-none bg-gray-50"
+              className="w-full rounded-[var(--radius-md)] px-2.5 py-1.5 text-[11px] outline-none bg-gray-50 mb-2"
               style={{ border: '0.5px solid var(--border)' }}
             />
+            <Link href="/roles/new" className="flex items-center gap-2 text-[11px] font-medium no-underline" style={{ color: 'var(--teal)' }}>
+              <span className="w-4 h-4 rounded-full flex items-center justify-center text-white text-[10px]" style={{ background: 'var(--teal)' }}>+</span>
+              Add another role
+            </Link>
+          </div>
+          {/* Scrollable role list */}
+          <div className="flex-1 overflow-y-auto p-4 pt-2">
 
           {roles.length > 0 && (
             <div className="flex flex-col gap-2">
               {roles
                 .filter(role => !roleSearch || role.title.toLowerCase().includes(roleSearch.toLowerCase()))
+                .sort((a, b) => {
+                  // Active roles always before archived
+                  if (a.is_active && !b.is_active) return -1;
+                  if (!a.is_active && b.is_active) return 1;
+                  if (roleSort === 'expiring') {
+                    return new Date(a.expires_at).getTime() - new Date(b.expires_at).getTime();
+                  }
+                  return new Date(b.posted_at).getTime() - new Date(a.posted_at).getTime();
+                })
                 .map(role => {
                 const isActive = role.id === selectedRoleId;
                 const isArchived = !role.is_active;
@@ -1151,13 +1200,6 @@ export default function DashboardPage() {
             </div>
           )}
 
-          </div>
-          {/* Sticky add role button */}
-          <div className="p-4 bg-white" style={{ borderTop: '0.5px solid var(--border)' }}>
-            <Link href="/roles/new" className="flex items-center gap-2 text-xs font-medium no-underline" style={{ color: 'var(--teal)' }}>
-              <span className="w-5 h-5 rounded-full flex items-center justify-center text-white text-xs" style={{ background: 'var(--teal)' }}>+</span>
-              Add another role
-            </Link>
           </div>
         </aside>
 
@@ -1350,19 +1392,43 @@ export default function DashboardPage() {
         {/* ----------------------------------------------------------------- */}
         {/* RIGHT PANEL — Matches */}
         {/* ----------------------------------------------------------------- */}
-        <aside id="matches-panel" className="bg-white p-4 overflow-y-auto" style={{ borderLeft: '0.5px solid var(--border)' }}>
-          <div className="flex items-center justify-between mb-3">
-            <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 m-0">Matches — {matches.length}</p>
+        <aside id="matches-panel" className="bg-white flex flex-col" style={{ borderLeft: '0.5px solid var(--border)' }}>
+          {/* Sticky header */}
+          <div className="p-4 pb-2 bg-white" style={{ borderBottom: '0.5px solid var(--border)' }}>
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 m-0">Matches — {matches.length}</p>
+              {matches.length > 1 && (
+                <button
+                  onClick={() => setMatchSort(prev => prev === 'newest' ? 'score' : 'newest')}
+                  className="text-[9px] bg-transparent border-none cursor-pointer p-0"
+                  style={{ color: 'var(--teal)' }}
+                >
+                  {matchSort === 'newest' ? 'Newest ↕' : 'Score ↕'}
+                </button>
+              )}
+            </div>
+            {matches.length > 3 && (
+              <input
+                type="text"
+                placeholder="Search matches..."
+                value={matchSearch}
+                onChange={(e) => setMatchSearch(e.target.value)}
+                className="w-full rounded-[var(--radius-md)] px-2.5 py-1.5 text-[11px] outline-none bg-gray-50 mb-2"
+                style={{ border: '0.5px solid var(--border)' }}
+              />
+            )}
             {matches.length > 0 && (
               <button
                 onClick={() => setShareOpen(true)}
-                className="rounded-[var(--radius-md)] px-2.5 py-1 text-[10px] font-semibold cursor-pointer bg-white"
-                style={{ border: '0.5px solid var(--teal)', color: 'var(--teal)' }}
+                className="flex items-center gap-1 text-[11px] font-medium bg-transparent border-none cursor-pointer p-0"
+                style={{ color: 'var(--teal)' }}
               >
-                Share for review
+                Request review
               </button>
             )}
           </div>
+          {/* Scrollable matches list */}
+          <div className="flex-1 overflow-y-auto p-4 pt-2">
 
           {/* Missed matches banner */}
           {missedMatchCount > 0 && (
@@ -1380,24 +1446,19 @@ export default function DashboardPage() {
             </div>
           )}
 
-          {/* Matches search */}
-          {matches.length > 3 && (
-            <input
-              type="text"
-              placeholder="Search matches..."
-              value={matchSearch}
-              onChange={(e) => setMatchSearch(e.target.value)}
-              className="w-full rounded-[var(--radius-md)] px-2.5 py-1.5 text-[11px] mb-3 outline-none bg-gray-50"
-              style={{ border: '0.5px solid var(--border)' }}
-            />
-          )}
-
           {matches.length === 0 ? (
             <p className="text-xs text-gray-400">No matches yet. Keep reviewing.</p>
           ) : (
             <div className="flex flex-col gap-2">
               {matches
                 .filter(m => !matchSearch || m.candidate_first_name.toLowerCase().includes(matchSearch.toLowerCase()) || m.role_title.toLowerCase().includes(matchSearch.toLowerCase()))
+                .sort((a, b) => {
+                  if (matchSort === 'status') {
+                    const order = { not_contacted: 0, outreach_sent: 1, replied: 2 };
+                    return (order[a.outreach_status] ?? 3) - (order[b.outreach_status] ?? 3);
+                  }
+                  return new Date(b.matched_at).getTime() - new Date(a.matched_at).getTime();
+                })
                 .map(m => {
                 const isToday = new Date(m.matched_at).toDateString() === new Date().toDateString();
                 return (
@@ -1515,6 +1576,7 @@ export default function DashboardPage() {
               })}
             </div>
           )}
+          </div>
         </aside>
       </div>
       )}
