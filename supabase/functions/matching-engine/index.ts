@@ -859,6 +859,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: "Method not allowed." }, 405);
   }
 
+  // -------------------------------------------------------------------------
+  // Authorization: only internal calls with service-role key are allowed.
+  // Prevents external abuse (e.g., passing arbitrary candidate_id).
+  // -------------------------------------------------------------------------
+  const authHeader = req.headers.get("Authorization");
+  const expectedKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  if (!authHeader || !authHeader.includes(expectedKey)) {
+    return jsonResponse({ error: "Unauthorized. Internal use only." }, 401);
+  }
+
   // Parse request body
   let rawBody: unknown;
   try {
