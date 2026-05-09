@@ -311,14 +311,13 @@ test.describe('View dashboard', () => {
   test('should display roles panel or welcome screen', async ({ page }) => {
     await login(page);
 
-    // Either "Your Roles" (has roles) or welcome screen (no roles) should show
-    // Wait for loading to finish first
-    await page.waitForTimeout(3000);
+    // Wait for dashboard to fully load (skeleton disappears, content appears)
     const yourRoles = page.getByText('Your Roles');
     const welcome = page.getByText(/Welcome to CutTheCrapp/);
 
-    const hasRoles = await yourRoles.isVisible({ timeout: 15000 }).catch(() => false);
-    const hasWelcome = await welcome.isVisible({ timeout: 5000 }).catch(() => false);
+    // Wait up to 20s for either to appear (covers slow data fetch)
+    const hasRoles = await yourRoles.isVisible({ timeout: 20000 }).catch(() => false);
+    const hasWelcome = !hasRoles ? await welcome.isVisible({ timeout: 5000 }).catch(() => false) : false;
 
     expect(hasRoles || hasWelcome).toBeTruthy();
 
