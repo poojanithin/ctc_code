@@ -586,7 +586,7 @@ export default function DashboardPage() {
       }
       if (viewMode === 'focus') {
         if (e.key === 'ArrowLeft') handleAction(null, 'pass');
-        if (e.key === ' ') { e.preventDefault(); handleAction(null, 'skip'); }
+        if (e.key === ' ') { e.preventDefault(); if (unreviewedQueue.length > 1) handleAction(null, 'skip'); }
         if (e.key === 'ArrowRight') handleAction(null, 'shortlist');
       }
     };
@@ -1335,7 +1335,7 @@ export default function DashboardPage() {
                       </div>
                       <div className="flex justify-center gap-3">
                         <button className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-medium bg-white cursor-pointer" style={{ border: '0.5px solid var(--border)', color: '#6B7280' }} onClick={() => handleAction(null, 'pass')} disabled={deciding}>← Pass</button>
-                        <button className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-medium bg-white cursor-pointer" style={{ border: '0.5px solid var(--amber)', color: 'var(--amber-dark)' }} onClick={() => handleAction(null, 'skip')} disabled={deciding}>⟳ Skip</button>
+                        <button className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-medium bg-white cursor-pointer" style={{ border: '0.5px solid var(--amber)', color: 'var(--amber-dark)' }} onClick={() => handleAction(null, 'skip')} disabled={deciding || unreviewedQueue.length <= 1}>⟳ Skip</button>
                         <button className="rounded-[var(--radius-md)] px-5 py-2.5 text-sm font-semibold text-white cursor-pointer border-none" style={{ background: 'var(--teal)' }} onClick={() => handleAction(null, 'shortlist')} disabled={deciding}>Shortlist →</button>
                       </div>
                       <p className="text-center text-[11px] text-gray-400 mt-2 m-0">← Pass · Space Skip · → Shortlist</p>
