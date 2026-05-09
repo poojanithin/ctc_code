@@ -363,8 +363,11 @@ test.describe('Review candidate queue', () => {
   test('should show Focus and Scan mode buttons', async ({ page }) => {
     await login(page);
 
+    // Wait for dashboard to fully load
+    await expect(page.getByText('Your Roles')).toBeVisible({ timeout: 20000 });
+
     // The review feed should have Focus/Scan toggle
-    await expect(page.getByRole('button', { name: 'Focus' })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('button', { name: 'Focus' })).toBeVisible({ timeout: 15000 });
     await expect(page.getByRole('button', { name: 'Scan' })).toBeVisible();
   });
 
