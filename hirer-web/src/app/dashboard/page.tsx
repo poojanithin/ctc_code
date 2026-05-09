@@ -1431,26 +1431,22 @@ export default function DashboardPage() {
           <div className="p-4 pb-2 bg-white" style={{ borderBottom: '0.5px solid var(--border)' }}>
             <div className="flex items-center justify-between mb-2">
               <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 m-0">Matches — {matches.filter(m => !selectedRoleId || m.role_id === selectedRoleId).length}</p>
-              {matches.filter(m => !selectedRoleId || m.role_id === selectedRoleId).length > 1 && (
-                <button
-                  onClick={() => setMatchSort(prev => prev === 'newest' ? 'status' : 'newest')}
-                  className="text-[9px] bg-transparent border-none cursor-pointer p-0"
-                  style={{ color: 'var(--teal)' }}
-                >
-                  {matchSort === 'newest' ? 'Newest ↕' : 'Score ↕'}
-                </button>
-              )}
+              <button
+                onClick={() => setMatchSort(prev => prev === 'newest' ? 'status' : 'newest')}
+                className="text-[9px] bg-transparent border-none cursor-pointer p-0"
+                style={{ color: 'var(--teal)' }}
+              >
+                {matchSort === 'newest' ? 'Newest ↕' : 'Score ↕'}
+              </button>
             </div>
-            {matches.filter(m => !selectedRoleId || m.role_id === selectedRoleId).length > 3 && (
-              <input
-                type="text"
-                placeholder="Search matches..."
-                value={matchSearch}
-                onChange={(e) => setMatchSearch(e.target.value)}
-                className="w-full rounded-[var(--radius-md)] px-2.5 py-1.5 text-[11px] outline-none bg-gray-50 mb-2"
-                style={{ border: '0.5px solid var(--border)' }}
-              />
-            )}
+            <input
+              type="text"
+              placeholder="Search matches..."
+              value={matchSearch}
+              onChange={(e) => setMatchSearch(e.target.value)}
+              className="w-full rounded-[var(--radius-md)] px-2.5 py-1.5 text-[11px] outline-none bg-gray-50 mb-2"
+              style={{ border: '0.5px solid var(--border)' }}
+            />
             {matches.filter(m => !selectedRoleId || m.role_id === selectedRoleId).length > 0 && (
               <button
                 onClick={() => setShareOpen(true)}
