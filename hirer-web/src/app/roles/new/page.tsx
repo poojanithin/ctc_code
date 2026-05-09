@@ -232,25 +232,27 @@ export default function NewRolePage() {
 
       if (!hirerData) { setError('Hirer account not found.'); return; }
 
-      // Save new MCQ questions to question_bank and collect IDs
+      // Save new MCQ questions to questions table and collect IDs
       const mcqIds: string[] = [];
       for (const q of mcqQuestions) {
         if (q.id) {
-          // Already saved (e.g. from question bank)
+          // Already saved (e.g. from question picker)
           mcqIds.push(q.id);
         } else {
-          // New question — insert into question_bank
+          // New custom question — insert into questions table
           const { data: inserted, error: insertErr } = await supabase
-            .from('question_bank')
+            .from('questions')
             .insert({
               hirer_id: hirerData.id,
-              question_text: q.question_text.trim(),
+              text: q.question_text.trim(),
               option_a: q.option_a.trim(),
               option_b: q.option_b.trim(),
               option_c: q.option_c.trim(),
               option_d: q.option_d.trim(),
               correct_answer: q.correct_answer,
-              tag: q.tag.trim(),
+              tags: q.tags || [q.tag?.trim() || 'General'],
+              source: 'hirer_custom',
+              status: 'approved',
             })
             .select('id')
             .single();
@@ -696,11 +698,22 @@ export default function NewRolePage() {
                           <span className="inline-block bg-blue-50 text-blue-700 rounded-full px-2.5 py-0.5 text-xs font-semibold">{q.tags?.[0] || q.tag}</span>
                           <span className="text-xs text-amber-600 font-medium">★ Custom</span>
                         </div>
+                        <div className="mt-3 grid grid-cols-2 gap-2">
+                          {(['A','B','C','D'] as const).map(letter => {
+                            const optKey = `option_${letter.toLowerCase()}` as keyof typeof q;
+                            const isCorrect = q.correct_answer === letter;
+                            return (
+                              <div key={letter} className={`text-xs px-2.5 py-1.5 rounded-md ${isCorrect ? 'bg-green-50 text-green-700 font-medium' : 'bg-gray-50 text-gray-600'}`}>
+                                <span className="font-semibold mr-1">{letter}.</span>{q[optKey] as string}
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => setMcqQuestions(mcqQuestions.filter(mq => mq !== q))}
-                        className="bg-white text-red-600 border border-red-200 hover:bg-red-50 rounded-lg px-4 py-2 text-sm font-medium"
+                        className="bg-white text-red-600 border border-red-200 hover:bg-red-50 rounded-lg px-4 py-2 text-sm font-medium ml-3 flex-shrink-0"
                       >
                         Remove
                       </button>
@@ -717,13 +730,24 @@ export default function NewRolePage() {
                         <p className="text-sm font-medium text-gray-900 mb-1">{q.question_text}</p>
                         <div className="flex items-center gap-2">
                           <span className="inline-block bg-blue-50 text-blue-700 rounded-full px-2.5 py-0.5 text-xs font-semibold">{q.tags?.[0] || q.tag}</span>
-                          <span className="text-xs text-gray-400">CutTheCrap bank</span>
+                          <span className="text-xs text-gray-400">CutTheCrapp bank</span>
+                        </div>
+                        <div className="mt-3 grid grid-cols-2 gap-2">
+                          {(['A','B','C','D'] as const).map(letter => {
+                            const optKey = `option_${letter.toLowerCase()}` as keyof typeof q;
+                            const isCorrect = q.correct_answer === letter;
+                            return (
+                              <div key={letter} className={`text-xs px-2.5 py-1.5 rounded-md ${isCorrect ? 'bg-green-50 text-green-700 font-medium' : 'bg-gray-50 text-gray-600'}`}>
+                                <span className="font-semibold mr-1">{letter}.</span>{q[optKey] as string}
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => setMcqQuestions(mcqQuestions.filter(mq => mq !== q))}
-                        className="bg-white text-red-600 border border-red-200 hover:bg-red-50 rounded-lg px-4 py-2 text-sm font-medium"
+                        className="bg-white text-red-600 border border-red-200 hover:bg-red-50 rounded-lg px-4 py-2 text-sm font-medium ml-3 flex-shrink-0"
                       >
                         Remove
                       </button>
