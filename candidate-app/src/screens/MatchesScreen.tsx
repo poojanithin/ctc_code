@@ -18,6 +18,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity,
 } from 'react-native';
+import Constants from 'expo-constants';
+import * as Notifications from 'expo-notifications';
 import { supabase } from '../lib/supabase';
 
 interface Match {
@@ -37,12 +39,34 @@ interface Match {
 
 export default function MatchesScreen(): React.JSX.Element {
   const [matches, setMatches] = useState<Match[]>([]);
+  const [candidateId, setCandidateId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const registerPushToken = useCallback(async (_candidateId: string) => {
-    // expo-notifications not supported in Expo Go SDK 53+
-    // Will be enabled in production development build
+  const registerPushToken = useCallback(async (currentCandidateId: string) => {
+    try {
+      const existingPermission = await Notifications.getPermissionsAsync();
+      let finalStatus = existingPermission.status;
+
+      if (finalStatus !== 'granted') {
+        const requestedPermission = await Notifications.requestPermissionsAsync();
+        finalStatus = requestedPermission.status;
+      }
+
+      if (finalStatus !== 'granted') return;
+
+      const easExtra = Constants.expoConfig?.extra?.eas as { projectId?: string } | undefined;
+      const projectId = Constants.easConfig?.projectId ?? easExtra?.projectId;
+      const tokenResult = await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined);
+      const token = tokenResult.data;
+      if (!token) return;
+
+      await supabase
+        .from('push_tokens')
+        .upsert({ candidate_id: currentCandidateId, token }, { onConflict: 'candidate_id,token' });
+    } catch (err) {
+      console.warn('[Matches] Push token registration skipped:', err);
+    }
   }, []);
 
   const fetchMatches = useCallback(async () => {
@@ -59,6 +83,7 @@ export default function MatchesScreen(): React.JSX.Element {
         .single();
 
       if (!candidateData) { setError('Profile not found.'); setLoading(false); return; }
+      setCandidateId(candidateData.id);
 
       await registerPushToken(candidateData.id);
 
@@ -72,15 +97,12 @@ export default function MatchesScreen(): React.JSX.Element {
         .order('matched_at', { ascending: false });
 
       if (dbErr) { setError('Failed to load matches.'); setLoading(false); return; }
-      setMatches((data ?? []) as Match[]);
-
-      // Realtime subscription — Requirement 14.2
-      const channel = supabase
-        .channel(`matches:${candidateData.id}`)
-        .on('broadcast', { event: 'match_created' }, () => { fetchMatches(); })
-        .subscribe();
-
-      return () => { supabase.removeChannel(channel); };
+      const normalized = (data ?? []).map((match) => ({
+        ...match,
+        roles: Array.isArray(match.roles) ? match.roles[0] ?? null : match.roles,
+        hirers: Array.isArray(match.hirers) ? match.hirers[0] ?? null : match.hirers,
+      }));
+      setMatches(normalized as Match[]);
     } catch {
       setError('Network error. Please try again.');
     } finally {
@@ -89,6 +111,18 @@ export default function MatchesScreen(): React.JSX.Element {
   }, [registerPushToken]);
 
   useEffect(() => { fetchMatches(); }, [fetchMatches]);
+
+  useEffect(() => {
+    if (!candidateId) return undefined;
+
+    // Realtime subscription — Requirement 14.2
+    const channel = supabase
+      .channel(`matches:${candidateId}`)
+      .on('broadcast', { event: 'match_created' }, () => { fetchMatches(); })
+      .subscribe();
+
+    return () => { supabase.removeChannel(channel); };
+  }, [candidateId, fetchMatches]);
 
   if (loading) {
     return <View style={styles.center}><ActivityIndicator size="large" color="#111827" accessibilityLabel="Loading matches" /></View>;

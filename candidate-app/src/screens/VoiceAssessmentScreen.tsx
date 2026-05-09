@@ -36,6 +36,11 @@ export default function VoiceAssessmentScreen({ roleId, assessmentId, question, 
 
   const startRecording = useCallback(async () => {
     setErrorMsg(null);
+    if (!assessmentId) {
+      setErrorMsg('Assessment is still being prepared. Please go back and try again.');
+      setState('error');
+      return;
+    }
     try {
       const { status } = await Audio.requestPermissionsAsync();
       if (status !== 'granted') {
@@ -66,7 +71,7 @@ export default function VoiceAssessmentScreen({ roleId, assessmentId, question, 
     } catch {
       setErrorMsg('Failed to start recording. Please try again.');
     }
-  }, []);
+  }, [assessmentId]);
 
   const stopRecording = useCallback(async () => {
     if (isStoppingRef.current) {
@@ -84,20 +89,32 @@ export default function VoiceAssessmentScreen({ roleId, assessmentId, question, 
       await recordingRef.current.stopAndUnloadAsync();
       const uri = recordingRef.current.getURI();
       recordingRef.current = null;
-      if (!uri) { setErrorMsg('Recording failed. Please try again.'); setState('error'); return; }
+      if (!uri) {
+        setErrorMsg('Recording failed. Please try again.');
+        setState('error');
+        isStoppingRef.current = false;
+        return;
+      }
 
       // Upload to voice-upload edge function — Requirement 4.3
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) { setErrorMsg('Not authenticated.'); setState('error'); return; }
+      if (!session) {
+        setErrorMsg('Not authenticated.');
+        setState('error');
+        isStoppingRef.current = false;
+        return;
+      }
+      if (!assessmentId) {
+        setErrorMsg('Assessment is still being prepared. Please go back and try again.');
+        setState('error');
+        isStoppingRef.current = false;
+        return;
+      }
 
       const formData = new FormData();
       formData.append('audio', { uri, name: 'voice.m4a', type: 'audio/m4a' } as unknown as Blob);
       formData.append('role_id', roleId);
-      if (assessmentId) {
-        formData.append('assessment_id', assessmentId);
-      } else {
-        console.warn('[Voice] No assessment_id available — upload may fail');
-      }
+      formData.append('assessment_id', assessmentId);
 
       console.log('[Voice] Uploading audio, role_id:', roleId, 'assessment_id:', assessmentId);
 
@@ -120,6 +137,10 @@ export default function VoiceAssessmentScreen({ roleId, assessmentId, question, 
       isStoppingRef.current = false;
     }
   }, [roleId, assessmentId, onComplete, stopTimer]);
+
+  useEffect(() => {
+    if (voiceFailed) setState('failed');
+  }, [voiceFailed]);
 
   // Cleanup on unmount
   useEffect(() => {

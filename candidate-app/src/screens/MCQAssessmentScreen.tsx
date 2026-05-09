@@ -124,8 +124,9 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
 
         if (res.status === 409) {
           console.log('[MCQ] Assessment already completed — skipping to voice');
+          if (data.assessment_id) setAssessmentId(data.assessment_id);
           setLoading(false);
-          onComplete?.(assessmentIdRef.current ?? undefined);
+          onComplete?.(data.assessment_id ?? assessmentIdRef.current ?? undefined);
           return;
         }
 
@@ -262,6 +263,12 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
     const currentAnswers = answersRef.current;
     const currentAssessmentId = assessmentIdRef.current;
 
+    if (!currentAssessmentId) {
+      setError('Assessment could not be started. Please try again.');
+      hasSubmittedRef.current = false;
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -301,9 +308,16 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
       const data = await res.json() as { score_recorded?: boolean; message?: string; error?: string };
       console.log('[MCQ] POST response status:', res.status, '| body:', JSON.stringify(data));
 
+      if (!res.ok) {
+        setError(data.error ?? data.message ?? 'Could not submit your assessment. Please try again.');
+        hasSubmittedRef.current = false;
+        return;
+      }
+
       onComplete?.(currentAssessmentId ?? undefined);
     } catch {
-      onComplete?.();
+      setError('Could not submit your assessment. Please check your connection and try again.');
+      hasSubmittedRef.current = false;
     } finally {
       setSubmitting(false);
     }
@@ -323,7 +337,26 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
   }
 
   if (error) {
-    return <View style={styles.center}><Text style={styles.errorText} accessibilityRole="alert">{error}</Text></View>;
+    const canRetrySubmit = hasSubmittedRef.current === false && assessmentIdRef.current && Object.keys(answersRef.current).length > 0;
+    return (
+      <View style={styles.center}>
+        <Text style={styles.errorText} accessibilityRole="alert">{error}</Text>
+        {canRetrySubmit ? (
+          <TouchableOpacity
+            style={styles.retryBtn}
+            onPress={() => {
+              setError(null);
+              hasSubmittedRef.current = true;
+              void doSubmit();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Retry assessment submission"
+          >
+            <Text style={styles.retryBtnText}>Retry submit</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    );
   }
 
   if (invalidated) {
@@ -452,4 +485,6 @@ const styles = StyleSheet.create({
   heading: { fontSize: 20, fontWeight: '700', color: '#111827', marginBottom: 12, textAlign: 'center' },
   body: { fontSize: 15, color: '#6b7280', textAlign: 'center', lineHeight: 22, marginTop: 12 },
   errorText: { fontSize: 15, color: '#dc2626', textAlign: 'center' },
+  retryBtn: { marginTop: 16, backgroundColor: '#111827', borderRadius: 8, paddingVertical: 12, paddingHorizontal: 24 },
+  retryBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
 });

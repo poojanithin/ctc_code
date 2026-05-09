@@ -45,6 +45,15 @@ interface Props {
   onSlotLimitReached?: () => void;
 }
 
+const parseEdgeError = async (res: Response, fallback: string) => {
+  try {
+    const data = await res.json() as { error?: string; message?: string };
+    return data.error ?? data.message ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+
 export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.JSX.Element {
   const [roles, setRoles] = useState<CardWithCity[]>([]);
   const [loading, setLoading] = useState(true);
@@ -165,14 +174,25 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
       if (res.status === 429) {
         setSlotLimitMsg('You have reached your 10 application limit. Withdraw one to apply here.');
         onSlotLimitReached?.();
+        await fetchRoles();
+        return;
+      }
+
+      if (!res.ok) {
+        const msg = await parseEdgeError(res, 'Could not apply to this role. Please try again.');
+        setSlotLimitMsg(msg);
+        await fetchRoles();
         return;
       }
     } catch (err) {
       console.error('swipe-candidate (apply) error:', err);
+      setSlotLimitMsg('Could not apply to this role. Please check your connection and try again.');
+      await fetchRoles();
+      return;
     }
 
     setAssessmentRole({ id: role.id, title: role.title });
-  }, [roles, onSlotLimitReached]);
+  }, [roles, onSlotLimitReached, fetchRoles]);
 
   // ---------------------------------------------------------------------------
   // Not interested — swipe left
@@ -190,15 +210,25 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      await fetch(edgeFunctionUrl('swipe-candidate'), {
+      const res = await fetch(edgeFunctionUrl('swipe-candidate'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
         body: JSON.stringify({ role_id: role.id, direction: 'no' }),
       });
+
+      if (!res.ok) {
+        dismissedIds.current.delete(role.id);
+        const msg = await parseEdgeError(res, 'Could not save that choice. Please try again.');
+        setSlotLimitMsg(msg);
+        await fetchRoles();
+      }
     } catch (err) {
       console.error('swipe-candidate (not interested) error:', err);
+      dismissedIds.current.delete(role.id);
+      setSlotLimitMsg('Could not save that choice. Please check your connection and try again.');
+      await fetchRoles();
     }
-  }, [roles]);
+  }, [roles, fetchRoles]);
 
   // ---------------------------------------------------------------------------
   // Skip for now — swipe down

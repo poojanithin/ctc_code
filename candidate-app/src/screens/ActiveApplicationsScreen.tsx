@@ -23,6 +23,7 @@ interface Application {
   assessment_complete: boolean;
   assessment_mcq_done: boolean;
   assessment_voice_done: boolean;
+  assessment_voice_failed: boolean;
 }
 
 export default function ActiveApplicationsScreen(): React.JSX.Element {
@@ -61,16 +62,20 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
       const enriched = await Promise.all((data ?? []).map(async (app) => {
         const { data: assessment } = await supabase
           .from('assessments')
-          .select('is_complete, is_valid, mcq_completed_at, voice_completed_at')
+          .select('is_complete, is_valid, mcq_completed_at, voice_completed_at, voice_failed')
           .eq('candidate_id', candidateData.id)
           .eq('role_id', app.role_id)
           .maybeSingle();
 
+        const role = Array.isArray(app.roles) ? app.roles[0] ?? null : app.roles;
+
         return {
           ...app,
+          roles: role,
           assessment_complete: assessment?.is_complete === true && assessment?.is_valid === true,
           assessment_mcq_done: !!assessment?.mcq_completed_at,
           assessment_voice_done: !!assessment?.voice_completed_at,
+          assessment_voice_failed: assessment?.voice_failed === true,
         } as Application;
       }));
 
@@ -195,7 +200,11 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
             let assessmentBadgeStyle = styles.badgePending;
             let assessmentTextStyle = styles.badgeTextPending;
 
-            if (item.assessment_complete) {
+            if (item.assessment_voice_failed) {
+              assessmentLabel = 'Voice needs retry';
+              assessmentBadgeStyle = styles.badgeRejected;
+              assessmentTextStyle = styles.badgeTextRejected;
+            } else if (item.assessment_complete) {
               assessmentLabel = '✓ Assessment done';
               assessmentBadgeStyle = styles.badgeDone;
               assessmentTextStyle = styles.badgeTextDone;

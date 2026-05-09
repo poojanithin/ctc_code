@@ -28,7 +28,7 @@ import {
 } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import * as AuthSession from 'expo-auth-session';
-import { supabase, edgeFunctionUrl } from '../lib/supabase';
+import { supabase, edgeFunctionUrl, edgeFunctionAnonHeaders } from '../lib/supabase';
 
 // Required so the auth session can redirect back to the app after OAuth.
 WebBrowser.maybeCompleteAuthSession();
@@ -137,7 +137,7 @@ export default function AuthScreen(): React.JSX.Element {
       const url = edgeFunctionUrl('auth-signup');
       const response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...edgeFunctionAnonHeaders() },
         body: JSON.stringify({
           type: 'email',
           email: form.email.trim().toLowerCase(),

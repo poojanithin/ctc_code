@@ -12,7 +12,7 @@
  */
 import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
-import { supabase, edgeFunctionUrl } from '../lib/supabase';
+import { supabase } from '../lib/supabase';
 import MCQAssessmentScreen from './MCQAssessmentScreen';
 import VoiceAssessmentScreen from './VoiceAssessmentScreen';
 import CalmMomentScreen from './CalmMomentScreen';
@@ -28,6 +28,7 @@ export default function AssessmentFlowScreen({ roleId, onComplete }: Props): Rea
   const [stage, setStage] = useState<Stage>('loading');
   const [voiceQuestion, setVoiceQuestion] = useState<string>('Tell us about a challenge you solved and how you approached it.');
   const [assessmentId, setAssessmentId] = useState<string | null>(null);
+  const [voiceFailed, setVoiceFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Fetch the voice question and assessment_id for this role on mount
@@ -66,7 +67,7 @@ export default function AssessmentFlowScreen({ roleId, onComplete }: Props): Rea
         if (candidateData) {
           const { data: assessmentData } = await supabase
             .from('assessments')
-            .select('id')
+            .select('id, voice_failed')
             .eq('candidate_id', candidateData.id)
             .eq('role_id', roleId)
             .maybeSingle();
@@ -74,6 +75,7 @@ export default function AssessmentFlowScreen({ roleId, onComplete }: Props): Rea
           if (assessmentData?.id) {
             console.log('[AssessmentFlow] Found existing assessment_id:', assessmentData.id);
             setAssessmentId(assessmentData.id);
+            setVoiceFailed(assessmentData.voice_failed === true);
           } else {
             console.log('[AssessmentFlow] No existing assessment — MCQ screen will create one');
           }
@@ -95,32 +97,6 @@ export default function AssessmentFlowScreen({ roleId, onComplete }: Props): Rea
   const handleVoiceComplete = useCallback(async () => {
     console.log('[AssessmentFlow] Voice complete — advancing to send-off stage');
     setStage('sendoff');
-
-    // Trigger matching engine after both assessments complete
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      const { data: candidateData } = await supabase
-        .from('candidates')
-        .select('id')
-        .eq('auth_user_id', session.user.id)
-        .single();
-
-      if (candidateData) {
-        await fetch(edgeFunctionUrl('matching-engine'), {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${session.access_token}`,
-          },
-          body: JSON.stringify({
-            trigger: 'candidate_swipe',
-            candidate_id: candidateData.id,
-          }),
-        });
-      }
-    } catch { /* non-fatal */ }
 
     // Small delay so user sees the "done" state before returning
     setTimeout(() => onComplete?.(), 2000);
@@ -176,6 +152,7 @@ export default function AssessmentFlowScreen({ roleId, onComplete }: Props): Rea
           roleId={roleId}
           assessmentId={assessmentId}
           question={voiceQuestion}
+          voiceFailed={voiceFailed}
           onComplete={handleVoiceComplete}
         />
       </View>

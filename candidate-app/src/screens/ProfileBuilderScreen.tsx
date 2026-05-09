@@ -18,6 +18,12 @@ type RoleCategory = typeof ROLE_CATEGORIES[number];
 
 const YEARS_EXPERIENCE = ['0-2','3-5','6-10','10+'] as const;
 const WORK_PREFERENCES = ['Remote','Hybrid','On-site'] as const;
+const LOCATION_FLEXIBILITY = [
+  'city_only',
+  'same_country',
+  'same_region',
+  'anywhere',
+] as const;
 
 // ALL_SKILLS is now fetched from the skills table — see useEffect in ProfileBuilderScreen
 
@@ -56,6 +62,16 @@ const CATEGORY_FIELDS: Record<RoleCategory, Array<{ key: string; label: string; 
   Other: [],
 };
 
+function displayOption(value: string): string {
+  switch (value) {
+    case 'city_only': return 'City only';
+    case 'same_country': return 'Same country';
+    case 'same_region': return 'Same region';
+    case 'anywhere': return 'Anywhere';
+    default: return value;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -69,6 +85,9 @@ interface ProfileForm {
   what_you_want_next: string[];
   work_preference: string;
   city: string;
+  country: string;
+  location_flexibility: string;
+  requires_visa_sponsorship: boolean;
   category_fields: Record<string, string>;
   portfolio_url: string;
   github_url: string;
@@ -102,7 +121,7 @@ function DropdownField({
         accessibilityHint={`Tap to ${open ? 'close' : 'open'} ${label} options`}
       >
         <Text style={value ? styles.dropdownValue : styles.dropdownPlaceholder}>
-          {value || `Select ${label.toLowerCase()}`}
+          {value ? displayOption(value) : `Select ${label.toLowerCase()}`}
         </Text>
         <Text style={styles.dropdownChevron}>{open ? '▲' : '▼'}</Text>
       </TouchableOpacity>
@@ -118,7 +137,7 @@ function DropdownField({
               accessibilityState={{ selected: value === opt }}
             >
               <Text style={[styles.dropdownItemText, value === opt && styles.dropdownItemTextSelected]}>
-                {opt}
+                {displayOption(opt)}
               </Text>
             </TouchableOpacity>
           ))}
@@ -172,7 +191,8 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
     first_name: '', last_name: '', contact_email: '',
     role_category: '', years_experience: '',
     skills: [], what_you_want_next: [], work_preference: '',
-    city: '', category_fields: {},
+    city: '', country: '', location_flexibility: '', requires_visa_sponsorship: false,
+    category_fields: {},
     portfolio_url: '', github_url: '', linkedin_url: '',
   });
   const [errors, setErrors] = useState<FormErrors>({});
@@ -207,7 +227,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
       // Load existing profile if it exists
       const { data: candidate } = await supabase
         .from('candidates')
-        .select('first_name,role_category,years_experience,skills,what_you_want_next,work_preference,city,category_fields,portfolio_url,github_url,linkedin_url')
+        .select('first_name,role_category,years_experience,skills,what_you_want_next,work_preference,city,country,location_flexibility,requires_visa_sponsorship,category_fields,portfolio_url,github_url,linkedin_url')
         .eq('auth_user_id', session.user.id)
         .single();
 
@@ -221,7 +241,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
         ...prev,
         first_name: candidate?.first_name ?? prev.first_name,
         last_name: identity?.last_name ?? prev.last_name,
-        contact_email: identity?.contact_email ?? email,
+        contact_email: identity?.contact_email ?? session.user.email ?? prev.contact_email,
         role_category: (candidate?.role_category as RoleCategory) ?? prev.role_category,
         years_experience: candidate?.years_experience ?? prev.years_experience,
         skills: candidate?.skills ?? prev.skills,
@@ -230,6 +250,9 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           : prev.what_you_want_next,
         work_preference: candidate?.work_preference ?? prev.work_preference,
         city: candidate?.city ?? prev.city,
+        country: candidate?.country ?? prev.country,
+        location_flexibility: candidate?.location_flexibility ?? prev.location_flexibility,
+        requires_visa_sponsorship: candidate?.requires_visa_sponsorship ?? prev.requires_visa_sponsorship,
         category_fields: (candidate?.category_fields as Record<string, string>) ?? prev.category_fields,
         portfolio_url: candidate?.portfolio_url ?? prev.portfolio_url,
         github_url: candidate?.github_url ?? prev.github_url,
@@ -349,6 +372,8 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
     if (form.what_you_want_next.length === 0) e.what_you_want_next = 'Select at least 1 preference.';
     if (!form.work_preference) e.work_preference = 'Work preference is required.';
     if (!form.city.trim()) e.city = 'City is required.';
+    if (!form.country.trim()) e.country = 'Country is required.';
+    if (!form.location_flexibility) e.location_flexibility = 'Location flexibility is required.';
     return e;
   }
 
@@ -405,6 +430,9 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           what_you_want_next: form.what_you_want_next.join(', '),
           work_preference: form.work_preference,
           city: form.city.trim(),
+          country: form.country.trim(),
+          location_flexibility: form.location_flexibility,
+          requires_visa_sponsorship: form.requires_visa_sponsorship,
           category_fields: form.category_fields,
           portfolio_url: form.portfolio_url.trim() || null,
           github_url: form.github_url.trim() || null,
@@ -501,7 +529,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
 
         <DropdownField
           label="Role category" value={form.role_category}
-          options={ROLE_CATEGORIES} onSelect={handleCategoryChange}
+          options={ROLE_CATEGORIES} onSelect={(v) => handleCategoryChange(v as RoleCategory)}
           error={errors.role_category} required
         />
 
@@ -555,6 +583,40 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           />
           {errors.city ? <Text style={styles.fieldError} accessibilityRole="alert">{errors.city}</Text> : null}
         </View>
+
+        {/* Country */}
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Country *</Text>
+          <TextInput
+            style={[styles.input, errors.country ? styles.inputError : null]}
+            value={form.country}
+            onChangeText={(v) => setField('country', v)}
+            placeholder="e.g. United Arab Emirates"
+            placeholderTextColor="#9ca3af"
+            autoCapitalize="words"
+            accessibilityLabel="Country"
+          />
+          {errors.country ? <Text style={styles.fieldError} accessibilityRole="alert">{errors.country}</Text> : null}
+        </View>
+
+        <DropdownField
+          label="Location flexibility" value={form.location_flexibility}
+          options={LOCATION_FLEXIBILITY} onSelect={(v) => setField('location_flexibility', v)}
+          error={errors.location_flexibility} required
+        />
+
+        <TouchableOpacity
+          style={styles.checkboxRow}
+          onPress={() => setField('requires_visa_sponsorship', !form.requires_visa_sponsorship)}
+          accessibilityRole="checkbox"
+          accessibilityLabel="Requires visa sponsorship"
+          accessibilityState={{ checked: form.requires_visa_sponsorship }}
+        >
+          <View style={[styles.checkbox, form.requires_visa_sponsorship && styles.checkboxChecked]}>
+            {form.requires_visa_sponsorship ? <Text style={styles.checkboxTick}>✓</Text> : null}
+          </View>
+          <Text style={styles.checkboxLabel}>I require visa sponsorship</Text>
+        </TouchableOpacity>
 
         {/* Optional links */}
         <Text style={styles.sectionLabel}>Links (optional)</Text>
@@ -717,6 +779,17 @@ const styles = StyleSheet.create({
   tagDisabled: { opacity: 0.4 },
   tagText: { fontSize: 13, color: BRAND },
   tagTextActive: { color: '#fff', fontWeight: '600' },
+  checkboxRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    marginBottom: 18, paddingVertical: 4,
+  },
+  checkbox: {
+    width: 22, height: 22, borderRadius: 4, borderWidth: 2,
+    borderColor: '#d1d5db', alignItems: 'center', justifyContent: 'center',
+  },
+  checkboxChecked: { backgroundColor: ACCENT, borderColor: ACCENT },
+  checkboxTick: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  checkboxLabel: { fontSize: 14, color: BRAND, flex: 1 },
   // Submit
   submitButton: {
     backgroundColor: BRAND, borderRadius: 8, paddingVertical: 14,

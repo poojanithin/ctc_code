@@ -24,6 +24,7 @@ import { supabase, edgeFunctionUrl } from '../lib/supabase';
 const ROLE_CATEGORIES = ['Engineering','Design','Product','Marketing','Operations','Finance','Other'] as const;
 const YEARS_EXPERIENCE = ['0-2','3-5','6-10','10+'] as const;
 const WORK_PREFERENCES = ['Remote','Hybrid','On-site'] as const;
+const LOCATION_FLEXIBILITY = ['city_only','same_country','same_region','anywhere'] as const;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -37,6 +38,9 @@ interface ExtractedProfile {
   skills: string[];
   work_preference: string;
   city: string;
+  country: string;
+  location_flexibility: string;
+  requires_visa_sponsorship: boolean;
   portfolio_url: string;
   github_url: string;
   linkedin_url: string;
@@ -55,6 +59,16 @@ type Step = 'upload' | 'processing' | 'review' | 'submitting';
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------
+function displayOption(value: string): string {
+  switch (value) {
+    case 'city_only': return 'City only';
+    case 'same_country': return 'Same country';
+    case 'same_region': return 'Same region';
+    case 'anywhere': return 'Anywhere';
+    default: return value;
+  }
+}
+
 function Field({
   label, value, onChangeText, placeholder, keyboardType, hint, multiline,
 }: {
@@ -107,7 +121,7 @@ function SegmentedPicker({
             accessibilityState={{ selected: value === opt }}
           >
             <Text style={[styles.segmentText, value === opt && styles.segmentTextActive]}>
-              {opt}
+              {displayOption(opt)}
             </Text>
           </TouchableOpacity>
         ))}
@@ -139,7 +153,8 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
   const [profile, setProfile] = useState<ExtractedProfile>({
     first_name: '', last_name: '', contact_email: '',
     role_category: '', years_experience: '', skills: [],
-    work_preference: '', city: '',
+    work_preference: '', city: '', country: '',
+    location_flexibility: '', requires_visa_sponsorship: false,
     portfolio_url: '', github_url: '', linkedin_url: '',
     extracted_projects: [], extracted_scale: '',
     extracted_experience_timeline: [],
@@ -203,6 +218,11 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         skills: Array.isArray(ext.skills) ? (ext.skills as string[]).slice(0, 5) : [],
         work_preference: (ext.work_preference as string) ?? '',
         city: (ext.city as string) ?? '',
+        country: (ext.country as string) ?? '',
+        location_flexibility: (ext.location_flexibility as string) ?? '',
+        requires_visa_sponsorship: typeof ext.requires_visa_sponsorship === 'boolean'
+          ? ext.requires_visa_sponsorship as boolean
+          : false,
         portfolio_url: (ext.portfolio_url as string) ?? '',
         github_url: (ext.github_url as string) ?? '',
         linkedin_url: (ext.linkedin_url as string) ?? '',
@@ -253,6 +273,9 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
           what_you_want_next: 'New challenge', // default — candidate can update in settings
           work_preference: profile.work_preference,
           city: profile.city.trim(),
+          country: profile.country.trim(),
+          location_flexibility: profile.location_flexibility,
+          requires_visa_sponsorship: profile.requires_visa_sponsorship,
           category_fields: {},
           portfolio_url: profile.portfolio_url.trim() || null,
           github_url: profile.github_url.trim() || null,
@@ -387,7 +410,9 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
     profile.years_experience &&
     profile.skills.filter(Boolean).length >= 1 &&
     profile.work_preference &&
-    profile.city.trim();
+    profile.city.trim() &&
+    profile.country.trim() &&
+    profile.location_flexibility;
 
   return (
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
@@ -413,6 +438,20 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         <SegmentedPicker label="Years of experience *" value={profile.years_experience} options={YEARS_EXPERIENCE} onSelect={(v) => setField('years_experience', v)} />
         <SegmentedPicker label="Work preference *" value={profile.work_preference} options={WORK_PREFERENCES} onSelect={(v) => setField('work_preference', v)} />
         <Field label="City *" value={profile.city} onChangeText={(v) => setField('city', v)} placeholder="e.g. London" />
+        <Field label="Country *" value={profile.country} onChangeText={(v) => setField('country', v)} placeholder="e.g. United Arab Emirates" />
+        <SegmentedPicker label="Location flexibility *" value={profile.location_flexibility} options={LOCATION_FLEXIBILITY} onSelect={(v) => setField('location_flexibility', v)} />
+        <TouchableOpacity
+          style={styles.visaRow}
+          onPress={() => setField('requires_visa_sponsorship', !profile.requires_visa_sponsorship)}
+          accessibilityRole="checkbox"
+          accessibilityLabel="Requires visa sponsorship"
+          accessibilityState={{ checked: profile.requires_visa_sponsorship }}
+        >
+          <View style={[styles.checkbox, profile.requires_visa_sponsorship && styles.checkboxChecked]}>
+            {profile.requires_visa_sponsorship ? <Text style={styles.checkboxTick}>✓</Text> : null}
+          </View>
+          <Text style={styles.visaLabel}>I require visa sponsorship</Text>
+        </TouchableOpacity>
 
         {/* Skills */}
         <View style={styles.fieldGroup}>
@@ -632,6 +671,8 @@ const styles = StyleSheet.create({
   segmentActive: { backgroundColor: ACCENT, borderColor: ACCENT },
   segmentText: { fontSize: 13, color: BRAND },
   segmentTextActive: { color: '#fff', fontWeight: '600' },
+  visaRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16, paddingVertical: 4 },
+  visaLabel: { fontSize: 14, color: BRAND, flex: 1 },
   // Skills
   skillRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8, gap: 8 },
   skillInput: { flex: 1, marginBottom: 0 },

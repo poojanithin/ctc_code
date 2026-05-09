@@ -5,17 +5,26 @@
  */
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 
-// Values baked into app.json extra — always available at runtime
-const SUPABASE_URL = 'https://qddgfxilizyqlybxrlsy.supabase.co';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFkZGdmeGlsaXp5cWx5YnhybHN5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc2MzUxMzIsImV4cCI6MjA5MzIxMTEzMn0.N6wbdhd8N_Z-JXQsYJX2Wa4o2_EDPLVEE3TEc6gZpxE';
+function getSupabaseConfig(): { url: string; anonKey: string } {
+  const url = Constants.expoConfig?.extra?.supabaseUrl as string | undefined;
+  const anonKey = Constants.expoConfig?.extra?.supabaseAnonKey as string | undefined;
+
+  if (!url || !anonKey) {
+    throw new Error('Supabase config missing from Expo app config.');
+  }
+
+  return { url, anonKey };
+}
 
 let _client: SupabaseClient | null = null;
 
 export const supabase: SupabaseClient = new Proxy({} as SupabaseClient, {
   get(_target, prop) {
     if (!_client) {
-      _client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      const { url, anonKey } = getSupabaseConfig();
+      _client = createClient(url, anonKey, {
         auth: {
           storage: AsyncStorage,
           autoRefreshToken: true,
@@ -29,5 +38,14 @@ export const supabase: SupabaseClient = new Proxy({} as SupabaseClient, {
 });
 
 export function edgeFunctionUrl(name: string): string {
-  return `${SUPABASE_URL}/functions/v1/${name}`;
+  const { url } = getSupabaseConfig();
+  return `${url}/functions/v1/${name}`;
+}
+
+export function edgeFunctionAnonHeaders(): Record<string, string> {
+  const { anonKey } = getSupabaseConfig();
+  return {
+    apikey: anonKey,
+    Authorization: `Bearer ${anonKey}`,
+  };
 }

@@ -22,6 +22,9 @@ export default function SettingsScreen({ onAccountDeleted }: Props): React.JSX.E
     years_experience: string;
     work_preference: string;
     city: string;
+    country: string;
+    location_flexibility: string;
+    requires_visa_sponsorship: boolean;
     extracted_projects: Array<{ description: string; scale: string | null }>;
     extracted_scale: string | null;
   } | null>(null);
@@ -32,12 +35,22 @@ export default function SettingsScreen({ onAccountDeleted }: Props): React.JSX.E
       if (!session) return;
       const { data } = await supabase
         .from('candidates')
-        .select('skills,years_experience,work_preference,city,extracted_projects,extracted_scale')
+        .select('skills,years_experience,work_preference,city,country,location_flexibility,requires_visa_sponsorship,extracted_projects,extracted_scale')
         .eq('auth_user_id', session.user.id)
         .single();
       if (data) setHirerPreview(data as typeof hirerPreview);
     });
   }, []);
+
+  const formatLocationFlexibility = (value: string | null | undefined) => {
+    switch (value) {
+      case 'city_only': return 'City only';
+      case 'same_country': return 'Same country';
+      case 'same_region': return 'Same region';
+      case 'anywhere': return 'Anywhere';
+      default: return value ?? 'Not set';
+    }
+  };
 
   const handleLogout = useCallback(async () => {
     await supabase.auth.signOut();
@@ -135,6 +148,15 @@ export default function SettingsScreen({ onAccountDeleted }: Props): React.JSX.E
 
             <Text style={styles.hirerPreviewLabel}>City</Text>
             <Text style={styles.hirerPreviewValue}>{hirerPreview.city}</Text>
+
+            <Text style={styles.hirerPreviewLabel}>Country</Text>
+            <Text style={styles.hirerPreviewValue}>{hirerPreview.country}</Text>
+
+            <Text style={styles.hirerPreviewLabel}>Location flexibility</Text>
+            <Text style={styles.hirerPreviewValue}>{formatLocationFlexibility(hirerPreview.location_flexibility)}</Text>
+
+            <Text style={styles.hirerPreviewLabel}>Visa sponsorship</Text>
+            <Text style={styles.hirerPreviewValue}>{hirerPreview.requires_visa_sponsorship ? 'Required' : 'Not required'}</Text>
 
             {hirerPreview.extracted_scale ? (
               <>
