@@ -17,7 +17,7 @@
  * Requirements: 9.1, 9.2, 9.3
  */
 import { useState, useCallback, useEffect, FormEvent } from 'react';
-import { createClient } from '@/lib/supabase';
+import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 
 type Tab = 'signup' | 'login';
 
@@ -33,11 +33,20 @@ export default function AuthPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [showResendButton, setShowResendButton] = useState(false);
+  const [inviteToken, setInviteToken] = useState<string | null>(null);
 
   // Check URL params and hash for errors (e.g. OTP expired from confirmation link)
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
+
+      // Read invite token from URL
+      const invite = params.get('invite');
+      if (invite) {
+        setInviteToken(invite);
+        setTab('signup');
+      }
+
       if (params.get('confirmed') === 'true') {
         setTab('login');
         setSuccess('Email confirmed. You can now log in.');
@@ -74,11 +83,29 @@ export default function AuthPage() {
     if (!email.trim() || !password) { setError('Email and password are required.'); return; }
     if (password.length < 8) { setError('Password must be at least 8 characters.'); return; }
 
+    // Invite token required for hirer signup
+    if (!inviteToken) {
+      setError('Signup is invite-only. You need a valid invite link to create an account.');
+      return;
+    }
+
     setLoading(true);
     setError(null);
     setSuccess(null);
 
     try {
+      // Step 0: Validate invite token
+      const validateRes = await fetch(edgeFunctionUrl('validate-invite'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '' },
+        body: JSON.stringify({ token: inviteToken, email: email.trim().toLowerCase() }),
+      });
+      const validateBody = await validateRes.json().catch(() => ({}));
+      if (!validateRes.ok || !validateBody.valid) {
+        setError(validateBody.error || 'Invalid invite token. Contact us for access.');
+        return;
+      }
+
       // Step 1: Create auth user
       const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
         email: email.trim().toLowerCase(),
@@ -127,7 +154,7 @@ export default function AuthPage() {
     } finally {
       setLoading(false);
     }
-  }, [email, password]);
+  }, [email, password, inviteToken]);
 
   const handleLogin = useCallback(async () => {
     if (!email.trim() || !password) { setError('Email and password are required.'); return; }
@@ -211,7 +238,7 @@ export default function AuthPage() {
   return (
     <main className="min-h-screen flex items-center justify-center p-6" style={{ background: 'var(--bg-tertiary)' }}>
       <div className="bg-white rounded-[var(--radius-lg)] p-10 w-full max-w-md" style={{ border: '0.5px solid var(--border)' }}>
-        <h1 className="font-syne text-2xl font-extrabold text-gray-900 text-center m-0 mb-1">Cut<span style={{ color: 'var(--teal)' }}>The</span>Crap</h1>
+        <h1 className="font-syne text-2xl font-extrabold text-gray-900 text-center m-0 mb-1">Cut<span style={{ color: 'var(--teal)' }}>The</span>Crapp</h1>
         <p className="text-sm text-gray-500 text-center mb-7 font-figtree">Hire without the noise.</p>
 
         {/* Tab switcher */}
@@ -231,6 +258,16 @@ export default function AuthPage() {
         </div>
 
         <form onSubmit={handleSubmit} noValidate>
+          {tab === 'signup' && !inviteToken && (
+            <div className="rounded-[var(--radius-md)] p-3.5 mb-4 text-sm" style={{ background: '#FEF3C7', border: '0.5px solid #F59E0B', color: '#92400E' }}>
+              Signup is invite-only. You need an invite link to create an account. Already have an account? <button type="button" className="bg-transparent border-none cursor-pointer font-semibold p-0 underline" style={{ color: '#92400E' }} onClick={() => setTab('login')}>Log in</button>
+            </div>
+          )}
+          {tab === 'signup' && inviteToken && (
+            <div className="rounded-[var(--radius-md)] p-3.5 mb-4 text-sm" style={{ background: 'var(--teal-light)', border: '0.5px solid var(--teal)', color: 'var(--teal-dark)' }}>
+              ✓ Valid invite link detected. Create your account below.
+            </div>
+          )}
           {success && (
             <p className="text-green-600 bg-green-50 border border-green-200 rounded-lg px-3.5 py-2.5 mb-4 text-sm leading-relaxed" role="status">
               {success}
