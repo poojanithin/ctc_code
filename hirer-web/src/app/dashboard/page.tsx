@@ -1484,8 +1484,7 @@ export default function DashboardPage() {
                 .filter(m => !matchSearch || m.candidate_first_name.toLowerCase().includes(matchSearch.toLowerCase()) || m.role_title.toLowerCase().includes(matchSearch.toLowerCase()))
                 .sort((a, b) => {
                   if (matchSort === 'status') {
-                    const order = { not_contacted: 0, outreach_sent: 1, replied: 2 };
-                    return (order[a.outreach_status] ?? 3) - (order[b.outreach_status] ?? 3);
+                    return (b.match_pct ?? 0) - (a.match_pct ?? 0);
                   }
                   return new Date(b.matched_at).getTime() - new Date(a.matched_at).getTime();
                 })
