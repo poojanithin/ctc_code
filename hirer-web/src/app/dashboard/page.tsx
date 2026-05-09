@@ -1500,6 +1500,9 @@ export default function DashboardPage() {
                     <div className="flex items-center gap-1.5">
                       {isToday && <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: 'var(--teal)' }} />}
                       <span className="text-[13px] font-semibold">{m.candidate_first_name}{m.candidate_last_initial ? ` ${m.candidate_last_initial}.` : ''}</span>
+                      {m.match_pct != null && (
+                        <span className="ml-auto text-[11px] font-semibold" style={{ color: 'var(--teal)' }}>{m.match_pct}%</span>
+                      )}
                     </div>
                     {(() => {
                       const vs = verdictSummaries[m.id];
