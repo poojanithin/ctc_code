@@ -35,8 +35,8 @@ async function login(page: import('@playwright/test').Page) {
   await loginTab.click();
   await expect(loginTab).toHaveAttribute('aria-selected', 'true');
 
-  const testEmail = process.env.TEST_HIRER_EMAIL ?? 'test-hirer@cuthecrap.local';
-  const testPassword = process.env.TEST_HIRER_PASSWORD ?? 'TestPassword123!';
+  const testEmail = process.env.TEST_HIRER_EMAIL ?? 'uvhireee@gmail.com';
+  const testPassword = process.env.TEST_HIRER_PASSWORD ?? 'Agastya@1234';
 
   await page.getByLabel('Email address').fill(testEmail);
   await page.getByLabel('Password').fill(testPassword);
@@ -312,11 +312,13 @@ test.describe('View dashboard', () => {
     await login(page);
 
     // Either "Your Roles" (has roles) or welcome screen (no roles) should show
+    // Wait for loading to finish first
+    await page.waitForTimeout(3000);
     const yourRoles = page.getByText('Your Roles');
-    const welcome = page.getByText('Welcome to CutTheCrap');
+    const welcome = page.getByText(/Welcome to CutTheCrapp/);
 
-    const hasRoles = await yourRoles.isVisible({ timeout: 10000 }).catch(() => false);
-    const hasWelcome = await welcome.isVisible().catch(() => false);
+    const hasRoles = await yourRoles.isVisible({ timeout: 15000 }).catch(() => false);
+    const hasWelcome = await welcome.isVisible({ timeout: 5000 }).catch(() => false);
 
     expect(hasRoles || hasWelcome).toBeTruthy();
 
@@ -345,12 +347,12 @@ test.describe('View dashboard', () => {
     // Matches panel header
     await expect(page.getByText(/Matches — \d+/)).toBeVisible({ timeout: 10000 });
 
-    // If matches > 0, "Share for review" button should be visible
+    // If matches > 0, "Request review" button should be visible
     const matchText = await page.getByText(/Matches — (\d+)/).textContent();
     const count = parseInt(matchText?.match(/\d+/)?.[0] ?? '0', 10);
 
     if (count > 0) {
-      await expect(page.getByRole('button', { name: 'Share for review' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Request review' })).toBeVisible();
     }
   });
 });

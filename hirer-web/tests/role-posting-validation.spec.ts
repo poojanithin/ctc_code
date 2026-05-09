@@ -34,8 +34,8 @@ async function loginAndGoToNewRole(page: import('@playwright/test').Page) {
   const loginTab = page.getByRole('tab', { name: 'Log In' });
   await loginTab.click();
 
-  const testEmail = process.env.TEST_HIRER_EMAIL ?? 'test-hirer@cuthecrap.local';
-  const testPassword = process.env.TEST_HIRER_PASSWORD ?? 'TestPassword123!';
+  const testEmail = process.env.TEST_HIRER_EMAIL ?? 'uvhireee@gmail.com';
+  const testPassword = process.env.TEST_HIRER_PASSWORD ?? 'Agastya@1234';
 
   await page.getByLabel('Email address').fill(testEmail);
   await page.getByLabel('Password').fill(testPassword);

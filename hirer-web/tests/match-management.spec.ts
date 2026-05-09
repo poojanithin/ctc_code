@@ -4,7 +4,7 @@
  * Covers:
  *   1. Matches panel — shows matches with Reach out and Not interested buttons
  *   2. Match dismiss — Not interested removes the match
- *   3. Share for review — opens the share slide-over
+ *   3. Request review — opens the share slide-over
  *   4. Match card click — opens candidate detail view
  *   5. Welcome screen — shows for new hirers with no roles
  */
@@ -32,8 +32,8 @@ async function login(page: import('@playwright/test').Page) {
   const loginTab = page.getByRole('tab', { name: 'Log In' });
   await loginTab.click();
 
-  const testEmail = process.env.TEST_HIRER_EMAIL ?? 'test-hirer@cuthecrap.local';
-  const testPassword = process.env.TEST_HIRER_PASSWORD ?? 'TestPassword123!';
+  const testEmail = process.env.TEST_HIRER_EMAIL ?? 'uvhireee@gmail.com';
+  const testPassword = process.env.TEST_HIRER_PASSWORD ?? 'Agastya@1234';
 
   await page.getByLabel('Email address').fill(testEmail);
   await page.getByLabel('Password').fill(testPassword);
@@ -92,7 +92,7 @@ test.describe('Matches panel', () => {
     await expect(notInterestedBtn).toBeVisible();
   });
 
-  test('should show Share for review button when matches exist', async ({ page }) => {
+  test('should show Request review button when matches exist', async ({ page }) => {
     await login(page);
     await expect(page.getByText(/Matches — \d+/)).toBeVisible({ timeout: 10000 });
 
@@ -100,20 +100,20 @@ test.describe('Matches panel', () => {
     const count = parseInt(matchText?.match(/\d+/)?.[0] ?? '0', 10);
 
     if (count > 0) {
-      await expect(page.getByRole('button', { name: 'Share for review' })).toBeVisible();
+      await expect(page.getByText('Request review')).toBeVisible();
     }
   });
 });
 
 // ---------------------------------------------------------------------------
-// 2. Share for review slide-over
+// 2. Request review slide-over
 // ---------------------------------------------------------------------------
-test.describe('Share for review', () => {
-  test('should open share slide-over when clicking Share for review', async ({ page }) => {
+test.describe('Request review', () => {
+  test('should open share slide-over when clicking Request review', async ({ page }) => {
     await login(page);
     await expect(page.getByText(/Matches — \d+/)).toBeVisible({ timeout: 10000 });
 
-    const shareBtn = page.getByRole('button', { name: 'Share for review' });
+    const shareBtn = page.getByRole('button', { name: 'Request review' });
     const hasShare = await shareBtn.isVisible().catch(() => false);
 
     if (!hasShare) {

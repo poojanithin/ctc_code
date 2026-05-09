@@ -1023,7 +1023,7 @@ export default function DashboardPage() {
             <div className="w-16 h-16 rounded-full mx-auto mb-6 flex items-center justify-center" style={{ background: 'var(--teal-light)' }}>
               <span className="text-2xl">👋</span>
             </div>
-            <h2 className="font-syne text-2xl font-extrabold m-0 mb-3">Welcome to CutTheCrap</h2>
+            <h2 className="font-syne text-2xl font-extrabold m-0 mb-3">Welcome to CutTheCrapp</h2>
             <p className="text-sm text-gray-600 m-0 mb-6 leading-relaxed">
               No noise. No bias. Just structured matching between you and the right candidates.
             </p>
