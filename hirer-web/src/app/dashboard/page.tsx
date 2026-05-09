@@ -12,7 +12,6 @@ import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 import { computeGhostNudge } from '@/hooks/useGhostNudge';
-import { useMatchRealtime } from '@/hooks/useMatchRealtime';
 import { useQueueRealtime } from '@/hooks/useQueueRealtime';
 import { MatchMoment } from '@/components/animations/MatchMoment';
 import { useShortlistFly, usePassAnimation, useSkipAnimation, useNextCardSlideUp } from '@/components/animations/ShortlistFly';
@@ -270,24 +269,14 @@ export default function DashboardPage() {
   // Outreach compose modal
   const [outreachMatch, setOutreachMatch] = useState<MatchRecord | null>(null);
 
-  // Optimistic match celebration (shown immediately from hirer-decision response)
+  // Optimistic match celebration (shown immediately from shortlist action)
   const [optimisticMatch, setOptimisticMatch] = useState<{ name: string; roleTitle: string } | null>(null);
-  // Suppress realtime match celebrations for 10s after an optimistic match (prevents duplicate)
-  const [suppressRealtimeUntil, setSuppressRealtimeUntil] = useState(0);
 
   // Animation hooks
-  const { currentMatch, dismissMatch } = useMatchRealtime(hirerId);
   const { cardRef: shortlistCardRef, triggerFly } = useShortlistFly();
   const { cardRef: passCardRef, triggerPass } = usePassAnimation();
   const { cardRef: skipCardRef, triggerSkip } = useSkipAnimation();
   const { nextCardRef, triggerSlideUp } = useNextCardSlideUp();
-
-  // Auto-dismiss realtime matches that arrive during suppression window (prevents duplicate celebration)
-  useEffect(() => {
-    if (currentMatch && Date.now() < suppressRealtimeUntil) {
-      dismissMatch();
-    }
-  }, [currentMatch, suppressRealtimeUntil, dismissMatch]);
 
   // Realtime: refetch queue when new candidates arrive
   useQueueRealtime(selectedRoleId, {
@@ -528,6 +517,27 @@ export default function DashboardPage() {
       });
     }
 
+    // Show match celebration IMMEDIATELY (before network calls) if candidate already swiped right
+    if (action === 'shortlist' && candidate.candidate_yes) {
+      const name = candidate.first_name || `Candidate #${queueIndex + 1}`;
+      setOptimisticMatch({ name, roleTitle: selectedRole?.title || '' });
+      // Optimistically add match to panel immediately
+      setMatches(prev => [{
+        id: `optimistic-${Date.now()}`,
+        matched_at: new Date().toISOString(),
+        candidate_first_name: name,
+        candidate_last_initial: '',
+        relay_email: null,
+        role_title: selectedRole?.title || '',
+        role_id: selectedRoleId || undefined,
+        match_pct: candidate.cv_relevance_score ? Math.round(candidate.cv_relevance_score * 100) : null,
+        skills: candidate.skills,
+        outreach_status: 'not_contacted',
+        outreach_sent_at: null,
+        replied_at: null,
+      }, ...prev]);
+    }
+
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
@@ -542,32 +552,11 @@ export default function DashboardPage() {
 
         const decision = action === 'shortlist' ? 'yes' : 'no';
         if (candidate.application_id) {
-          const res = await fetch(edgeFunctionUrl('hirer-decision'), {
+          await fetch(edgeFunctionUrl('hirer-decision'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
             body: JSON.stringify({ application_id: candidate.application_id, decision }),
           });
-          // If candidate already said yes and we shortlisted → it's a match. Show celebration immediately.
-          if (action === 'shortlist' && candidate.candidate_yes) {
-            const name = candidate.first_name || `Candidate #${queueIndex + 1}`;
-            setOptimisticMatch({ name, roleTitle: selectedRole?.title || '' });
-            setSuppressRealtimeUntil(Date.now() + 10000); // Suppress realtime for 10s
-            // Optimistically add match to panel immediately
-            setMatches(prev => [{
-              id: `optimistic-${Date.now()}`,
-              matched_at: new Date().toISOString(),
-              candidate_first_name: name,
-              candidate_last_initial: '',
-              relay_email: null,
-              role_title: selectedRole?.title || '',
-              role_id: selectedRoleId || undefined,
-              match_pct: candidate.cv_relevance_score ? Math.round(candidate.cv_relevance_score * 100) : null,
-              skills: candidate.skills,
-              outreach_status: 'not_contacted',
-              outreach_sent_at: null,
-              replied_at: null,
-            }, ...prev]);
-          }
         }
 
         setQueue(prev => prev.map(c => c.queue_id === candidate.queue_id ? { ...c, status: action === 'shortlist' ? 'shortlisted' : 'passed' } : c));
@@ -985,7 +974,7 @@ export default function DashboardPage() {
   // -------------------------------------------------------------------------
   return (
     <div className="min-h-screen" style={{ background: 'var(--bg-tertiary)' }}>
-      {/* Match Moment overlay — optimistic (with name) takes priority over realtime */}
+      {/* Match Moment overlay — optimistic celebration with candidate name */}
       {optimisticMatch && (
         <MatchMoment
           candidateNumber={queueIndex + 1}
@@ -993,26 +982,6 @@ export default function DashboardPage() {
           roleTitle={optimisticMatch.roleTitle}
           onDismiss={() => {
             setOptimisticMatch(null);
-            // Also dismiss any realtime match that came in (it's the same match)
-            if (currentMatch) dismissMatch();
-            const panel = document.getElementById('matches-panel');
-            if (panel) {
-              panel.animate([
-                { boxShadow: 'inset 0 0 0 0 rgba(15,155,142,0)', backgroundColor: 'white' },
-                { boxShadow: 'inset 0 0 0 3px rgba(15,155,142,0.4)', backgroundColor: 'rgba(225,245,238,0.6)' },
-                { boxShadow: 'inset 0 0 0 0 rgba(15,155,142,0)', backgroundColor: 'white' },
-              ], { duration: 800, easing: 'ease-out' });
-            }
-            if (hirerId) fetchMatches(hirerId);
-          }}
-        />
-      )}
-      {!optimisticMatch && currentMatch && selectedRole && Date.now() > suppressRealtimeUntil && (
-        <MatchMoment
-          candidateNumber={queue.length + 1}
-          roleTitle={selectedRole.title}
-          onDismiss={() => {
-            dismissMatch();
             const panel = document.getElementById('matches-panel');
             if (panel) {
               panel.animate([
