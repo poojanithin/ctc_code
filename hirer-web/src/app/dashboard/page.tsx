@@ -19,6 +19,7 @@ import ShareMatchesSlideOver, { type ShareableMatch } from '@/components/ShareMa
 import OutreachComposeModal from '@/components/OutreachComposeModal';
 import VerdictDetailSlideOver from '@/components/VerdictDetailSlideOver';
 import NotificationBell from '@/components/NotificationBell';
+import MatchDetailSlideOver from '@/components/MatchDetailSlideOver';
 
 const supabase = createClient();
 
@@ -268,6 +269,9 @@ export default function DashboardPage() {
 
   // Outreach compose modal
   const [outreachMatch, setOutreachMatch] = useState<MatchRecord | null>(null);
+
+  // Match detail slide-over
+  const [matchDetailMatch, setMatchDetailMatch] = useState<MatchRecord | null>(null);
 
   // Optimistic match celebration (shown immediately from shortlist action)
   const [optimisticMatch, setOptimisticMatch] = useState<{ name: string; roleTitle: string } | null>(null);
@@ -1426,8 +1430,8 @@ export default function DashboardPage() {
           {/* Sticky header */}
           <div className="p-4 pb-2 bg-white" style={{ borderBottom: '0.5px solid var(--border)' }}>
             <div className="flex items-center justify-between mb-2">
-              <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 m-0">Matches — {matches.length}</p>
-              {matches.length > 1 && (
+              <p className="text-[10px] uppercase tracking-wider font-semibold text-gray-400 m-0">Matches — {matches.filter(m => !selectedRoleId || m.role_id === selectedRoleId).length}</p>
+              {matches.filter(m => !selectedRoleId || m.role_id === selectedRoleId).length > 1 && (
                 <button
                   onClick={() => setMatchSort(prev => prev === 'newest' ? 'status' : 'newest')}
                   className="text-[9px] bg-transparent border-none cursor-pointer p-0"
@@ -1437,7 +1441,7 @@ export default function DashboardPage() {
                 </button>
               )}
             </div>
-            {matches.length > 3 && (
+            {matches.filter(m => !selectedRoleId || m.role_id === selectedRoleId).length > 3 && (
               <input
                 type="text"
                 placeholder="Search matches..."
@@ -1447,7 +1451,7 @@ export default function DashboardPage() {
                 style={{ border: '0.5px solid var(--border)' }}
               />
             )}
-            {matches.length > 0 && (
+            {matches.filter(m => !selectedRoleId || m.role_id === selectedRoleId).length > 0 && (
               <button
                 onClick={() => setShareOpen(true)}
                 className="flex items-center gap-1 text-[11px] font-medium bg-transparent border-none cursor-pointer p-0"
@@ -1476,11 +1480,12 @@ export default function DashboardPage() {
             </div>
           )}
 
-          {matches.length === 0 ? (
+          {matches.filter(m => !selectedRoleId || m.role_id === selectedRoleId).length === 0 ? (
             <p className="text-xs text-gray-400">No matches yet. Keep reviewing.</p>
           ) : (
             <div className="flex flex-col gap-2">
               {matches
+                .filter(m => !selectedRoleId || m.role_id === selectedRoleId)
                 .filter(m => !matchSearch || m.candidate_first_name.toLowerCase().includes(matchSearch.toLowerCase()) || m.role_title.toLowerCase().includes(matchSearch.toLowerCase()))
                 .sort((a, b) => {
                   if (matchSort === 'status') {
@@ -1492,9 +1497,7 @@ export default function DashboardPage() {
                 const isToday = new Date(m.matched_at).toDateString() === new Date().toDateString();
                 return (
                   <div key={m.id} className="rounded-[var(--radius-lg)] p-3 cursor-pointer hover:bg-gray-50 transition-colors" style={{ border: '0.5px solid var(--border)' }} onClick={() => {
-                    // Find this candidate in the queue to show detail view
-                    const inQueue = queue.find(c => c.application_id && matches.some(match => match.id === m.id));
-                    if (inQueue) { setDetailCandidate(inQueue); }
+                    setMatchDetailMatch(m);
                   }}>
                     <p className="text-[10px] text-gray-400 m-0 mb-0.5">{m.role_title}</p>
                     <div className="flex items-center gap-1.5">
@@ -1645,6 +1648,30 @@ export default function DashboardPage() {
         recommend={verdictSlideOverMatch ? (verdictSummaries[verdictSlideOverMatch.id]?.recommend ?? 0) : 0}
         pass={verdictSlideOverMatch ? (verdictSummaries[verdictSlideOverMatch.id]?.pass ?? 0) : 0}
         noteOnly={verdictSlideOverMatch ? (verdictSummaries[verdictSlideOverMatch.id]?.note_only ?? 0) : 0}
+      />
+
+      {/* Match detail slide-over */}
+      <MatchDetailSlideOver
+        open={!!matchDetailMatch}
+        match={matchDetailMatch}
+        onClose={() => setMatchDetailMatch(null)}
+        onReachOut={(m) => { setMatchDetailMatch(null); setOutreachMatch(m); }}
+        onDismiss={async (m) => {
+          if (!confirm('Not interested in this match? The candidate will be notified that the match has closed.')) return;
+          try {
+            const { data: { session } } = await supabase.auth.getSession();
+            if (!session) return;
+            const res = await fetch(edgeFunctionUrl('match-dismiss'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+              body: JSON.stringify({ match_id: m.id }),
+            });
+            if (res.ok) {
+              setMatches(prev => prev.filter(match => match.id !== m.id));
+              setMatchDetailMatch(null);
+            }
+          } catch { /* non-fatal */ }
+        }}
       />
     </div>
   );
