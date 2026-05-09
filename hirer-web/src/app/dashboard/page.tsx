@@ -235,7 +235,7 @@ export default function DashboardPage() {
   const [roles, setRoles] = useState<Role[]>([]);
   const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null);
   const [queue, setQueue] = useState<ReviewCandidate[]>([]);
-  const [queueIndex, setQueueIndex] = useState(0);
+  const [reviewedCount, setReviewedCount] = useState(0); // tracks how many candidates have been reviewed this session
   const [matches, setMatches] = useState<MatchRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [deciding, setDeciding] = useState(false);
@@ -384,7 +384,7 @@ export default function DashboardPage() {
     // Sort by match score descending
     enriched.sort((a, b) => computeMatchScore(b) - computeMatchScore(a));
     setQueue(enriched);
-    setQueueIndex(0);
+    setReviewedCount(0);
   }, []);
 
   const fetchMatches = useCallback(async (hId: string) => {
@@ -497,7 +497,9 @@ export default function DashboardPage() {
   // Actions: Pass / Skip / Shortlist
   // -------------------------------------------------------------------------
   const handleAction = useCallback(async (candidateOrNull: ReviewCandidate | null, action: 'pass' | 'skip' | 'shortlist') => {
-    const candidate = candidateOrNull ?? queue[queueIndex];
+    // Use provided candidate, or the first unreviewed/skipped in queue (the focus card)
+    const focusCand = queue.find(c => c.status === 'unreviewed' || c.status === 'skipped');
+    const candidate = candidateOrNull ?? focusCand;
     if (!candidate || deciding) return;
     setDeciding(true);
 
@@ -519,7 +521,7 @@ export default function DashboardPage() {
 
     // Show match celebration IMMEDIATELY (before network calls) if candidate already swiped right
     if (action === 'shortlist' && candidate.candidate_yes) {
-      const name = candidate.first_name || `Candidate #${queueIndex + 1}`;
+      const name = candidate.first_name || `Candidate #${reviewedCount + 1}`;
       setOptimisticMatch({ name, roleTitle: selectedRole?.title || '' });
       // Optimistically add match to panel immediately
       setMatches(prev => [{
@@ -543,11 +545,13 @@ export default function DashboardPage() {
       if (!session) return;
 
       if (action === 'skip') {
-        // Mark as skipped locally — stays in queue but moves to end
-        setQueue(prev => prev.map(c => c.queue_id === candidate.queue_id ? { ...c, status: 'skipped' } : c));
-        if (viewMode === 'focus') setQueueIndex(i => i + 1);
+        // Move to end of queue — stays reviewable but next candidate shows
+        setQueue(prev => {
+          const without = prev.filter(c => c.queue_id !== candidate.queue_id);
+          return [...without, { ...candidate, status: 'skipped' as const }];
+        });
       } else {
-        // Pass or Shortlist — mark as reviewed
+        // Pass or Shortlist — mark as reviewed on server
         await supabase.from('review_queue').update({ hirer_reviewed: true, updated_at: new Date().toISOString() }).eq('id', candidate.queue_id);
 
         const decision = action === 'shortlist' ? 'yes' : 'no';
@@ -559,8 +563,9 @@ export default function DashboardPage() {
           });
         }
 
+        // Update status — candidate leaves the focus deck, stays for scan mode
         setQueue(prev => prev.map(c => c.queue_id === candidate.queue_id ? { ...c, status: action === 'shortlist' ? 'shortlisted' : 'passed' } : c));
-        if (viewMode === 'focus') setQueueIndex(i => i + 1);
+        setReviewedCount(prev => prev + 1);
 
         // Update role counts
         setRoles(prev => prev.map(r => r.id === selectedRoleId ? { ...r, _waiting_count: Math.max(0, r._waiting_count - 1) } : r));
@@ -569,7 +574,7 @@ export default function DashboardPage() {
       setDeciding(false);
       setDetailCandidate(null);
     }
-  }, [queue, queueIndex, deciding, selectedRoleId, viewMode, triggerFly, triggerPass, triggerSlideUp]);
+  }, [queue, deciding, selectedRoleId, viewMode, reviewedCount, triggerFly, triggerPass, triggerSlideUp]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -737,7 +742,7 @@ export default function DashboardPage() {
   const unreviewedQueue = queue.filter(c => c.status === 'unreviewed' || c.status === 'skipped');
   const skippedQueue = queue.filter(c => c.status === 'skipped');
   const shortlistedQueue = queue.filter(c => c.status === 'shortlisted');
-  const focusCandidate = unreviewedQueue[queueIndex] ?? null;
+  const focusCandidate = unreviewedQueue[0] ?? null;
   const selectedRole = roles.find(r => r.id === selectedRoleId);
 
   const scanCandidates = (() => {
@@ -977,7 +982,7 @@ export default function DashboardPage() {
       {/* Match Moment overlay — optimistic celebration with candidate name */}
       {optimisticMatch && (
         <MatchMoment
-          candidateNumber={queueIndex + 1}
+          candidateNumber={reviewedCount + 1}
           candidateName={optimisticMatch.name}
           roleTitle={optimisticMatch.roleTitle}
           onDismiss={() => {
@@ -1261,8 +1266,8 @@ export default function DashboardPage() {
                 <>
                   {/* Header row */}
                   <div className="flex justify-between items-center mb-3">
-                    <span className="font-syne text-[11px] uppercase tracking-wider text-gray-400">Candidate #{queueIndex + 1}</span>
-                    <span className="text-xs text-gray-400"><span className="font-semibold" style={{ color: 'var(--teal)' }}>{unreviewedQueue.length - queueIndex}</span> remaining</span>
+                    <span className="font-syne text-[11px] uppercase tracking-wider text-gray-400">Candidate #{reviewedCount + 1}</span>
+                    <span className="text-xs text-gray-400"><span className="font-semibold" style={{ color: 'var(--teal)' }}>{unreviewedQueue.length}</span> remaining</span>
                   </div>
 
                   {/* Candidate card */}
