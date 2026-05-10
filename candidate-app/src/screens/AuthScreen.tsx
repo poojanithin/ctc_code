@@ -444,7 +444,7 @@ export default function AuthScreen(): React.JSX.Element {
               {'I accept the '}
               <Text
                 style={styles.termsLink}
-                onPress={() => Linking.openURL('https://cuthecrap.com/privacy')}
+                onPress={() => Linking.openURL('https://cutthecrapp.me/privacy')}
                 accessibilityRole="link"
                 accessibilityLabel="Privacy Policy (opens in browser)"
               >
@@ -453,7 +453,7 @@ export default function AuthScreen(): React.JSX.Element {
               {' and '}
               <Text
                 style={styles.termsLink}
-                onPress={() => Linking.openURL('https://cuthecrap.com/terms')}
+                onPress={() => Linking.openURL('https://cutthecrapp.me/terms')}
                 accessibilityRole="link"
                 accessibilityLabel="Terms of Service (opens in browser)"
               >
