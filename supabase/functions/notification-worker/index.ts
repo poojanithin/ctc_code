@@ -1270,67 +1270,18 @@ async function handleCandidateWelcome(
 
 /**
  * Handle 'outreach_sent' event.
- * Send email to candidate: "A company wants to connect"
+ * Push notification only — no email.
  */
 async function handleOutreachSent(
   serviceClient: ReturnType<typeof getServiceClient>,
   ev: OutreachSentEvent
 ): Promise<void> {
-  const { data: identityData } = await serviceClient
-    .from("candidate_identity").select("contact_email").eq("candidate_id", ev.candidate_id).single();
-  if (!identityData?.contact_email) return;
-
-  const { data: candidateData } = await serviceClient
-    .from("candidates").select("first_name").eq("id", ev.candidate_id).single();
-  const firstName = candidateData?.first_name ?? "there";
-
-  const { data: roleData } = await serviceClient
-    .from("roles").select("title").eq("id", ev.role_id).single();
-  const roleTitle = roleData?.title ?? "a role";
-
-  const subject = "A company wants to connect with you";
-
-  const htmlBody = `
-<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="UTF-8"><title>${subject}</title></head>
-<body style="margin:0;padding:0;background:#f9fafb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;padding:40px 20px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.08);">
-          <tr>
-            <td style="padding:40px 40px 32px;">
-              <h1 style="margin:0 0 8px;font-size:22px;color:#111827;">🤝 A company wants to connect</h1>
-              <p style="margin:0 0 24px;font-size:16px;color:#4b5563;">Hi <strong>${firstName}</strong>,</p>
-              <p style="margin:0 0 16px;font-size:15px;color:#4b5563;">A company reached out to you for <strong>${roleTitle}</strong>. They liked your profile and want to take the conversation further.</p>
-              <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:20px;margin:20px 0;">
-                <p style="margin:0;font-size:15px;color:#374151;">Check your matches to see the details and respond.</p>
-              </div>
-              <table role="presentation" cellpadding="0" cellspacing="0" style="margin:28px 0;">
-                <tr>
-                  <td style="background:#0F9B8E;border-radius:8px;padding:14px 28px;">
-                    <a href="https://app.cutthecrapp.me/matches" style="color:#ffffff;font-size:16px;font-weight:600;text-decoration:none;display:inline-block;">View your matches</a>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:0 40px 40px;">
-              <p style="margin:0;font-size:14px;color:#9ca3af;text-align:center;">— The CutTheCrapp Team</p>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>`.trim();
-
-  const textBody = `Hi ${firstName},\n\nA company reached out to you for ${roleTitle}. They liked your profile and want to take the conversation further.\n\nCheck your matches to see the details and respond.\n\nView your matches: https://app.cutthecrapp.me/matches\n\n— The CutTheCrapp Team`;
-
-  await sendEmail(identityData.contact_email, subject, htmlBody, textBody);
+  await pushToCandidate(
+    serviceClient,
+    ev.candidate_id,
+    "A company reached out to you — check your email.",
+    { event: "outreach_sent", role_id: ev.role_id, match_id: ev.match_id }
+  );
 }
 
 /**
