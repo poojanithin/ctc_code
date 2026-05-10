@@ -122,6 +122,7 @@ export async function seedTestHirer(
       company_size: '11-50',
       industry: 'Technology',
       contact_email: email,
+      approved_at: new Date().toISOString(),
     })
     .select('id')
     .single();
