@@ -35,38 +35,44 @@ describeE2E('Matching Weights Integration', () => {
     const mcqQuestions = [
       {
         hirer_id: hirer.hirerId,
-        question_text: 'Weights E2E Q1',
+        text: 'Weights E2E Q1',
         option_a: 'A',
         option_b: 'B',
         option_c: 'C',
         option_d: 'D',
         correct_answer: 'A',
-        tag: 'E2E',
+        tags: ['E2E'],
+        source: 'hirer_custom',
+        status: 'approved',
       },
       {
         hirer_id: hirer.hirerId,
-        question_text: 'Weights E2E Q2',
+        text: 'Weights E2E Q2',
         option_a: 'A',
         option_b: 'B',
         option_c: 'C',
         option_d: 'D',
         correct_answer: 'B',
-        tag: 'E2E',
+        tags: ['E2E'],
+        source: 'hirer_custom',
+        status: 'approved',
       },
       {
         hirer_id: hirer.hirerId,
-        question_text: 'Weights E2E Q3',
+        text: 'Weights E2E Q3',
         option_a: 'A',
         option_b: 'B',
         option_c: 'C',
         option_d: 'D',
         correct_answer: 'C',
-        tag: 'E2E',
+        tags: ['E2E'],
+        source: 'hirer_custom',
+        status: 'approved',
       },
     ];
 
     const { data: mcqData, error: mcqError } = await serviceClient
-      .from('question_bank')
+      .from('questions')
       .insert(mcqQuestions)
       .select('id');
 
@@ -129,6 +135,14 @@ describeE2E('Matching Weights Integration', () => {
         team_size: '5-10',
         mcq_question_ids: mcqQuestionIds,
         voice_question: 'Describe a technical challenge you solved.',
+        private_job_context:
+          'We are building a real-time collaborative platform for enterprise teams. ' +
+          'The ideal candidate has deep TypeScript and React experience with a focus on performance. ' +
+          'They should have shipped production systems handling thousands of concurrent users. ' +
+          'Experience with WebSocket architectures and event-driven patterns is highly valued. ' +
+          'Strong PostgreSQL skills including query optimization are essential for this role. ' +
+          'The team operates async-first across multiple time zones with weekly syncs. ' +
+          'We value clear technical communication and ownership of the full delivery lifecycle.',
         ...overrides,
       }),
     });

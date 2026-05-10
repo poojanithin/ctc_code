@@ -267,38 +267,44 @@ export async function seedTestRole(
   const mcqQuestions = [
     {
       hirer_id: hirerId,
-      question_text: 'E2E Q1: What is TypeScript?',
+      text: 'E2E Q1: What is TypeScript?',
       option_a: 'A language',
       option_b: 'A framework',
       option_c: 'A database',
       option_d: 'A protocol',
       correct_answer: 'A',
-      tag: 'TypeScript',
+      tags: ['TypeScript'],
+      source: 'hirer_custom',
+      status: 'approved',
     },
     {
       hirer_id: hirerId,
-      question_text: 'E2E Q2: What is React?',
+      text: 'E2E Q2: What is React?',
       option_a: 'A database',
       option_b: 'A UI library',
       option_c: 'An OS',
       option_d: 'A language',
       correct_answer: 'B',
-      tag: 'React',
+      tags: ['React'],
+      source: 'hirer_custom',
+      status: 'approved',
     },
     {
       hirer_id: hirerId,
-      question_text: 'E2E Q3: What is Node.js?',
+      text: 'E2E Q3: What is Node.js?',
       option_a: 'A browser',
       option_b: 'A CSS framework',
       option_c: 'A runtime',
       option_d: 'A compiler',
       correct_answer: 'C',
-      tag: 'Node.js',
+      tags: ['Node.js'],
+      source: 'hirer_custom',
+      status: 'approved',
     },
   ];
 
   const { data: mcqData, error: mcqError } = await serviceClient
-    .from('question_bank')
+    .from('questions')
     .insert(mcqQuestions)
     .select('id');
 

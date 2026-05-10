@@ -39,38 +39,44 @@ describeE2E('Ghost Job Detection', () => {
     const mcqQuestions = [
       {
         hirer_id: hirer.hirerId,
-        question_text: 'Ghost E2E Q1',
+        text: 'Ghost E2E Q1',
         option_a: 'A',
         option_b: 'B',
         option_c: 'C',
         option_d: 'D',
         correct_answer: 'A',
-        tag: 'E2E',
+        tags: ['E2E'],
+        source: 'hirer_custom',
+        status: 'approved',
       },
       {
         hirer_id: hirer.hirerId,
-        question_text: 'Ghost E2E Q2',
+        text: 'Ghost E2E Q2',
         option_a: 'A',
         option_b: 'B',
         option_c: 'C',
         option_d: 'D',
         correct_answer: 'B',
-        tag: 'E2E',
+        tags: ['E2E'],
+        source: 'hirer_custom',
+        status: 'approved',
       },
       {
         hirer_id: hirer.hirerId,
-        question_text: 'Ghost E2E Q3',
+        text: 'Ghost E2E Q3',
         option_a: 'A',
         option_b: 'B',
         option_c: 'C',
         option_d: 'D',
         correct_answer: 'C',
-        tag: 'E2E',
+        tags: ['E2E'],
+        source: 'hirer_custom',
+        status: 'approved',
       },
     ];
 
     const { data: mcqData, error: mcqError } = await serviceClient
-      .from('question_bank')
+      .from('questions')
       .insert(mcqQuestions)
       .select('id');
 
@@ -135,6 +141,14 @@ describeE2E('Ghost Job Detection', () => {
         team_size: '5-10',
         mcq_question_ids: mcqQuestionIds,
         voice_question: 'Describe a technical challenge you solved.',
+        private_job_context:
+          'We are hiring a senior engineer to build our next-generation data pipeline. ' +
+          'The role requires deep experience with TypeScript and Node.js in production environments. ' +
+          'Candidates should have shipped systems processing millions of events per day. ' +
+          'Experience with PostgreSQL query optimization and schema design is essential. ' +
+          'The team is fully remote and operates across European and Middle Eastern time zones. ' +
+          'We value ownership, clear async communication, and iterative delivery. ' +
+          'This is a high-impact role with direct visibility to the founding team.',
         ...overrides,
       }),
     });
