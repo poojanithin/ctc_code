@@ -28,6 +28,7 @@ interface MatchRecord {
 
 interface CandidateDetail {
   skills: string[];
+  secondary_skills: string[];
   years_experience: string;
   work_preference: string;
   extracted_projects: Array<{ description: string; scale: string | null }>;
@@ -67,13 +68,14 @@ export default function MatchDetailSlideOver({ open, match, onClose, onReachOut,
       if (!matchRow) { setLoading(false); return; }
 
       const [{ data: candidate }, { data: assessment }, { data: queueEntry }] = await Promise.all([
-        supabase.from('candidates').select('skills, years_experience, work_preference, extracted_projects').eq('id', matchRow.candidate_id).single(),
+        supabase.from('candidates').select('skills, secondary_skills, years_experience, work_preference, extracted_projects').eq('id', matchRow.candidate_id).single(),
         supabase.from('assessments').select('voice_summary, raw_transcript, mcq_score').eq('candidate_id', matchRow.candidate_id).eq('role_id', matchRow.role_id).single(),
         supabase.from('review_queue').select('score_domain_relevance, score_scale_match, score_skills_depth, score_seniority_signals, score_trajectory').eq('candidate_id', matchRow.candidate_id).eq('role_id', matchRow.role_id).maybeSingle(),
       ]);
 
       setDetail({
         skills: (candidate?.skills ?? []) as string[],
+        secondary_skills: ((candidate as Record<string, unknown>)?.secondary_skills ?? []) as string[],
         years_experience: candidate?.years_experience ?? '',
         work_preference: candidate?.work_preference ?? '',
         extracted_projects: (candidate?.extracted_projects ?? []) as Array<{ description: string; scale: string | null }>,
@@ -185,6 +187,16 @@ export default function MatchDetailSlideOver({ open, match, onClose, onReachOut,
                       <span key={s} className="rounded-full px-2.5 py-0.5 text-[11px] font-medium" style={{ background: 'var(--teal-light)', color: 'var(--teal-dark)' }}>{s}</span>
                     ))}
                   </div>
+                  {detail.secondary_skills.length > 0 && (
+                    <div className="mt-2.5">
+                      <p className="text-[9px] uppercase tracking-wider text-gray-300 font-semibold m-0 mb-1">Additional skills</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {detail.secondary_skills.slice(0, 10).map(s => (
+                          <span key={s} className="rounded-full px-2 py-0.5 text-[10px] text-gray-400">{s}</span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </section>
               )}
 

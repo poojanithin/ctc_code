@@ -860,6 +860,16 @@ export default function DashboardPage() {
                   <span key={s} className="rounded-full px-2.5 py-1 text-[11px] font-medium" style={{ background: 'var(--teal-light)', color: 'var(--teal-dark)', border: '0.5px solid var(--border)' }}>{s}</span>
                 ))}
               </div>
+              {detailCandidate.secondary_skills.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-[9px] uppercase tracking-wider text-gray-300 font-semibold m-0 mb-1.5">Additional skills</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {detailCandidate.secondary_skills.slice(0, 10).map(s => (
+                      <span key={s} className="rounded-full px-2 py-0.5 text-[10px] text-gray-400">{s}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Meta */}
