@@ -277,8 +277,8 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
   if (roles.length === 0 || cardIndex >= roles.length) {
     return (
       <View style={styles.center}>
-        <Text style={styles.emptyText}>You have seen everything available right now.</Text>
-        <Text style={styles.emptySubtext}>New roles are coming. We will let you know.</Text>
+        <Text style={styles.emptyText}>No matching roles right now.</Text>
+        <Text style={styles.emptySubtext}>We show you roles that match your profile. Make sure your profile is complete with skills and projects — new roles are added daily.</Text>
         <TouchableOpacity
           style={styles.refreshBtn}
           onPress={fetchRoles}
