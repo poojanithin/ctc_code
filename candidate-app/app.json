@@ -1,22 +1,40 @@
 {
   "expo": {
-    "name": "CutTheCrap",
+    "name": "CutTheCrapp",
     "slug": "cuthecrap-candidate",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "sdkVersion": "54.0.0",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0F9B8E"
+    },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.cuthecrap.candidate"
+      "bundleIdentifier": "com.cuthecrap.candidate",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "CutTheCrapp needs microphone access to record your voice response for assessments.",
+        "NSCameraUsageDescription": "CutTheCrapp needs camera access for document scanning."
+      }
     },
     "android": {
-      "package": "com.cuthecrap.candidate"
+      "package": "com.cuthecrap.candidate",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0F9B8E"
+      },
+      "permissions": ["RECORD_AUDIO"]
     },
     "scheme": "cuthecrap",
     "extra": {
       "supabaseUrl": "https://qddgfxilizyqlybxrlsy.supabase.co",
-      "supabaseAnonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFkZGdmeGlsaXp5cWx5YnhybHN5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc2MzUxMzIsImV4cCI6MjA5MzIxMTEzMn0.N6wbdhd8N_Z-JXQsYJX2Wa4o2_EDPLVEE3TEc6gZpxE"
+      "supabaseAnonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFkZGdmeGlsaXp5cWx5YnhybHN5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc2MzUxMzIsImV4cCI6MjA5MzIxMTEzMn0.N6wbdhd8N_Z-JXQsYJX2Wa4o2_EDPLVEE3TEc6gZpxE",
+      "eas": {
+        "projectId": ""
+      }
     },
     "plugins": [
       "expo-web-browser",
@@ -28,6 +46,7 @@
           "organization": "cutthecrap"
         }
       ]
-    ]
+    ],
+    "owner": "cutthecrapp"
   }
 }
