@@ -337,7 +337,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const jobId: string = jobData.id;
 
   // -------------------------------------------------------------------------
-  // 8. Update assessments row: set voice_job_id = new job id
+  // 8. Update assessments row: set voice_job_id = new job id.
+  //    voice_completed_at will be set by the voice-scorer after transcription.
   //    Requirement 4.3
   // -------------------------------------------------------------------------
   const { error: assessmentUpdateError } = await serviceClient
@@ -350,16 +351,32 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (assessmentUpdateError) {
     console.error("assessments update error:", assessmentUpdateError.message);
-    // Non-fatal: the job is queued and the scorer will still run.
-    // Log the error but do not fail the request — the job_id is returned so
-    // the client can poll for status.
     console.warn(
       `voice_job_id not linked to assessment ${assessmentId}. Job ${jobId} is still queued.`
     );
   }
 
   // -------------------------------------------------------------------------
-  // 9. Return 202 Accepted
+  // 9. Fire-and-forget: call voice-scorer to process the job immediately.
+  //    The DB trigger/pg_cron fallback may not be configured, so we invoke
+  //    the voice-scorer directly. This is non-blocking.
+  // -------------------------------------------------------------------------
+  const voiceScorerUrl = `${SUPABASE_URL}/functions/v1/voice-scorer`;
+  fetch(voiceScorerUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    },
+    body: JSON.stringify({ job_id: jobId }),
+  }).then((res) => {
+    console.info(`voice-scorer invoked for job ${jobId}, status: ${res.status}`);
+  }).catch((err) => {
+    console.warn(`voice-scorer invocation failed (non-fatal) for job ${jobId}:`, err instanceof Error ? err.message : String(err));
+  });
+
+  // -------------------------------------------------------------------------
+  // 10. Return 202 Accepted
   //    Requirement 4.3
   // -------------------------------------------------------------------------
   return jsonResponse(

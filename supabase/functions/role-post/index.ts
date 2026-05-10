@@ -10,7 +10,7 @@
  * Client flow:
  *   1. Authenticate — verify JWT belongs to a hirer
  *   2. Validate all request fields
- *   3. Verify mcq_question_ids exist in question_bank and belong to this hirer
+ *   3. Verify mcq_question_ids exist in questions table and belong to this hirer or are platform questions
  *   4. Insert into roles (hirer-scoped client — RLS enforces hirer_id ownership)
  *   5. Insert into role_questions (service role — bypasses RLS for join table)
  *   6. Return 201 { role_id, message, expires_at }
@@ -57,7 +57,7 @@ function getHirerClient(authHeader: string) {
 /**
  * Service-role client — bypasses RLS.
  * Used for:
- *   - Verifying question ownership (question_bank)
+ *   - Verifying question ownership (questions table)
  *   - Inserting into role_questions join table
  */
 function getServiceClient() {
@@ -194,16 +194,17 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   // -------------------------------------------------------------------------
-  // 3. Verify all mcq_question_ids exist in question_bank and belong to this hirer
+  // 3. Verify all mcq_question_ids exist in questions table and belong to
+  //    this hirer OR are platform questions (hirer_id IS NULL)
   // -------------------------------------------------------------------------
   const { data: mcqRows, error: mcqLookupError } = await serviceClient
-    .from("question_bank")
-    .select("id")
+    .from("questions")
+    .select("id, hirer_id")
     .in("id", body.mcq_question_ids)
-    .eq("hirer_id", hirerId);
+    .or(`hirer_id.eq.${hirerId},hirer_id.is.null`);
 
   if (mcqLookupError) {
-    console.error("question_bank lookup error:", mcqLookupError.message);
+    console.error("questions lookup error:", mcqLookupError.message);
     captureException(mcqLookupError, { functionName: 'role-post' });
     return jsonResponse({ error: "Failed to verify MCQ questions." }, 500);
   }
