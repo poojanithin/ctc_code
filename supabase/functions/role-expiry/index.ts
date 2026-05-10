@@ -172,7 +172,7 @@ Deno.serve(async (_req: Request): Promise<Response> => {
   //    Fire-and-forget via SendGrid directly (no notification-worker dependency).
   // -------------------------------------------------------------------------
   const SENDGRID_API_KEY = Deno.env.get("SENDGRID_API_KEY") ?? "";
-  const SENDGRID_FROM = "noreply@cutthecrap.io";
+  const SENDGRID_FROM = Deno.env.get("FROM_EMAIL") ?? "noreply@cutthecrapp.me";
 
   if (SENDGRID_API_KEY) {
     for (const role of (expiredRoles ?? []) as Array<{ id: string; title: string; hirer_id: string }>) {
@@ -186,8 +186,8 @@ Deno.serve(async (_req: Request): Promise<Response> => {
       if (!hirer?.contact_email) continue;
 
       const subject = `Your role "${role.title}" has expired`;
-      const textBody = `Hi ${hirer.company_name},\n\nYour role "${role.title}" has expired. Repost to keep receiving candidates.\n\n— The CutTheCrap Team`;
-      const htmlBody = `<p>Hi <strong>${hirer.company_name}</strong>,</p><p>Your role <strong>${role.title}</strong> has expired. <a href="https://app.cutthecrap.io/dashboard">Repost to keep receiving candidates.</a></p><p>— The CutTheCrap Team</p>`;
+      const textBody = `Hi ${hirer.company_name},\n\nYour role "${role.title}" has expired. Repost to keep receiving candidates.\n\n— The CutTheCrapp Team`;
+      const htmlBody = `<p>Hi <strong>${hirer.company_name}</strong>,</p><p>Your role <strong>${role.title}</strong> has expired. <a href="https://app.cutthecrapp.me/dashboard">Repost to keep receiving candidates.</a></p><p>— The CutTheCrapp Team</p>`;
 
       fetch("https://api.sendgrid.com/v3/mail/send", {
         method: "POST",
@@ -197,7 +197,7 @@ Deno.serve(async (_req: Request): Promise<Response> => {
         },
         body: JSON.stringify({
           personalizations: [{ to: [{ email: hirer.contact_email }], subject }],
-          from: { email: SENDGRID_FROM, name: "CutTheCrap" },
+          from: { email: SENDGRID_FROM, name: "CutTheCrapp" },
           content: [
             { type: "text/plain", value: textBody },
             { type: "text/html", value: htmlBody },
