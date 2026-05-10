@@ -8,7 +8,7 @@
  *
  * Requirements: 12.1-12.7, 14.3, 20.1-20.3, 38
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 import { computeGhostNudge } from '@/hooks/useGhostNudge';
@@ -48,6 +48,7 @@ interface ReviewCandidate {
   first_name: string | null;
   candidate_yes: boolean;
   application_id: string;
+  rank: number | null;
   skills_overlap_count: number;
   skills: string[];
   secondary_skills: string[];
@@ -283,6 +284,17 @@ export default function DashboardPage() {
   const { cardRef: passCardRef, triggerPass } = usePassAnimation();
   const { cardRef: skipCardRef, triggerSkip } = useSkipAnimation();
   const { nextCardRef, triggerSlideUp } = useNextCardSlideUp();
+  const candidateSeenAtRef = useRef<Record<string, number>>({});
+  const candidateSeenOrderRef = useRef<Record<string, number>>({});
+  const seenCandidateCountRef = useRef(0);
+
+  const markCandidateSeen = useCallback((queueId: string) => {
+    if (!candidateSeenAtRef.current[queueId]) {
+      candidateSeenAtRef.current[queueId] = Date.now();
+      candidateSeenOrderRef.current[queueId] = seenCandidateCountRef.current;
+      seenCandidateCountRef.current += 1;
+    }
+  }, []);
 
   // Realtime: refetch queue when new candidates arrive
   useQueueRealtime(selectedRoleId, {
@@ -340,7 +352,7 @@ export default function DashboardPage() {
 
     const { data: queueData } = await supabase
       .from('review_queue')
-      .select('id,candidate_id,skills_overlap_count,mcq_score,voice_score,profile_completeness,cv_relevance_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory,hirer_reviewed')
+      .select('id,candidate_id,rank,skills_overlap_count,mcq_score,voice_score,profile_completeness,cv_relevance_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory,hirer_reviewed')
       .eq('role_id', roleId)
       .eq('hirer_reviewed', false)
       .order('rank', { ascending: true })
@@ -358,6 +370,7 @@ export default function DashboardPage() {
         first_name: candidate?.first_name ?? null,
         candidate_yes: (application as { candidate_yes?: boolean } | null)?.candidate_yes ?? false,
         application_id: application?.id ?? '',
+        rank: (entry as { rank?: number | null }).rank ?? null,
         skills_overlap_count: entry.skills_overlap_count,
         skills: (candidate?.skills ?? []) as string[],
         secondary_skills: ((candidate as Record<string, unknown>)?.secondary_skills ?? []) as string[],
@@ -515,6 +528,10 @@ export default function DashboardPage() {
     const focusCand = queue.find(c => c.status === 'unreviewed' || c.status === 'skipped');
     const candidate = candidateOrNull ?? focusCand;
     if (!candidate || deciding) return;
+    markCandidateSeen(candidate.queue_id);
+    const seenAt = candidateSeenAtRef.current[candidate.queue_id] ?? Date.now();
+    const timeSpentMs = Math.max(0, Date.now() - seenAt);
+    const cardsSeenBefore = candidateSeenOrderRef.current[candidate.queue_id] ?? 0;
     setDeciding(true);
 
     // Trigger animations in focus mode before state changes
@@ -536,7 +553,8 @@ export default function DashboardPage() {
     // Show match celebration IMMEDIATELY (before network calls) if candidate already swiped right
     if (action === 'shortlist' && candidate.candidate_yes) {
       const name = candidate.first_name || `Candidate #${reviewedCount + 1}`;
-      setOptimisticMatch({ name, roleTitle: selectedRole?.title || '' });
+      const roleTitle = roles.find(r => r.id === selectedRoleId)?.title || '';
+      setOptimisticMatch({ name, roleTitle });
       // Optimistically add match to panel immediately
       setMatches(prev => [{
         id: `optimistic-${Date.now()}`,
@@ -544,7 +562,7 @@ export default function DashboardPage() {
         candidate_first_name: name,
         candidate_last_initial: '',
         relay_email: null,
-        role_title: selectedRole?.title || '',
+        role_title: roleTitle,
         role_id: selectedRoleId || undefined,
         match_pct: candidate.cv_relevance_score ? Math.round(candidate.cv_relevance_score * 100) : null,
         skills: candidate.skills,
@@ -573,7 +591,13 @@ export default function DashboardPage() {
           await fetch(edgeFunctionUrl('hirer-decision'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-            body: JSON.stringify({ application_id: candidate.application_id, decision }),
+            body: JSON.stringify({
+              application_id: candidate.application_id,
+              decision,
+              time_spent_ms: timeSpentMs,
+              rank_position: candidate.rank ?? undefined,
+              cards_seen_before: cardsSeenBefore,
+            }),
           });
         }
 
@@ -588,7 +612,7 @@ export default function DashboardPage() {
       setDeciding(false);
       setDetailCandidate(null);
     }
-  }, [queue, deciding, selectedRoleId, viewMode, reviewedCount, triggerFly, triggerPass, triggerSlideUp]);
+  }, [queue, deciding, markCandidateSeen, roles, selectedRoleId, viewMode, reviewedCount, triggerFly, triggerPass, triggerSkip, triggerSlideUp]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -764,6 +788,16 @@ export default function DashboardPage() {
     if (scanFilter === 'shortlisted') return shortlistedQueue;
     return queue.filter(c => c.status !== 'passed');
   })();
+
+  useEffect(() => {
+    candidateSeenAtRef.current = {};
+    candidateSeenOrderRef.current = {};
+    seenCandidateCountRef.current = 0;
+  }, [selectedRoleId]);
+
+  useEffect(() => {
+    if (focusCandidate) markCandidateSeen(focusCandidate.queue_id);
+  }, [focusCandidate, markCandidateSeen]);
 
   // -------------------------------------------------------------------------
   // Render

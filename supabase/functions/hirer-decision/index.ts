@@ -92,6 +92,9 @@ function sanitiseHirerResponse(obj: unknown): unknown {
 interface HirerDecisionRequest {
   application_id: string;
   decision: "yes" | "no";
+  time_spent_ms?: number;
+  rank_position?: number;
+  cards_seen_before?: number;
 }
 
 /**
@@ -195,11 +198,26 @@ function validateDecisionBody(
     };
   }
 
+  const optionalNonNegativeIntegerFields = ["time_spent_ms", "rank_position", "cards_seen_before"] as const;
+  for (const field of optionalNonNegativeIntegerFields) {
+    const value = body[field];
+    if (value !== undefined && (!Number.isInteger(value) || value < 0)) {
+      return {
+        valid: false,
+        error: `${field} must be a non-negative integer when provided.`,
+        status: 400,
+      };
+    }
+  }
+
   return {
     valid: true,
     body: {
       application_id: body.application_id.trim(),
       decision: body.decision as "yes" | "no",
+      time_spent_ms: typeof body.time_spent_ms === "number" ? body.time_spent_ms : undefined,
+      rank_position: typeof body.rank_position === "number" ? body.rank_position : undefined,
+      cards_seen_before: typeof body.cards_seen_before === "number" ? body.cards_seen_before : undefined,
     },
   };
 }
@@ -364,6 +382,302 @@ async function broadcastMatchEvent(
 }
 
 // ---------------------------------------------------------------------------
+// Training example capture — Phase 1 model data foundation
+// ---------------------------------------------------------------------------
+
+const TRAINING_FEATURE_VERSION = "v1";
+
+const TRAINING_FEATURE_NAMES = [
+  "years_experience_encoded",
+  "skills_overlap_ratio",
+  "team_size_managed",
+  "leadership_composite",
+  "scale_encoded",
+  "trajectory_length",
+  "hired_team",
+  "cross_functional",
+  "budget_ownership",
+  "mentoring",
+  "stakeholder_management",
+  "mcq_score",
+  "mcq_correct_count",
+  "mcq_total_count",
+  "transcript_word_count",
+  "unique_word_ratio",
+  "filler_word_ratio",
+  "first_person_ratio",
+  "numbers_mentioned",
+  "hedge_word_ratio",
+  "sentence_count",
+  "sentence_length_variance",
+  "transcript_jd_similarity",
+  "transcript_mcq_consistency",
+  "words_per_minute",
+  "pause_count",
+  "avg_pause_duration_ms",
+  "longest_pause_ms",
+  "rubric_seniority_encoded",
+  "rubric_leadership_encoded",
+  "rubric_scale_encoded",
+  "rubric_trajectory_encoded",
+  "weight_domain",
+  "weight_scale",
+  "weight_skills",
+  "weight_seniority",
+  "weight_trajectory",
+  "seniority_rubric_match",
+  "scale_rubric_match",
+  "skills_above_threshold",
+  "rules_engine_score",
+  "time_spent_ms",
+  "rank_position",
+  "cards_seen_before",
+] as const;
+
+type TrainingFeatureName = typeof TRAINING_FEATURE_NAMES[number];
+
+function encodeYearsExperience(value: string | null | undefined): number {
+  const map: Record<string, number> = { "0-2": 1, "3-5": 2, "6-10": 3, "10+": 4 };
+  return map[value ?? ""] ?? 0;
+}
+
+function encodeScale(value: string | null | undefined): number {
+  const text = (value ?? "").toLowerCase();
+  if (text.includes("enterprise") || /[1-9]\d{3,}/.test(text)) return 4;
+  if (text.includes("series b") || text.includes("series c") || /[1-9]\d{2}/.test(text)) return 3;
+  if (text.includes("series a") || text.includes("growth") || text.includes("startup") || /\d{2}/.test(text)) return 2;
+  if (text.trim()) return 1;
+  return 0;
+}
+
+function encodeRubric(value: string | null | undefined, values: string[]): number {
+  const index = values.indexOf(value ?? "");
+  return index >= 0 ? index + 1 : 0;
+}
+
+function boolToNumber(value: unknown): number {
+  return value === true ? 1 : 0;
+}
+
+function overlapRatio(candidateSkills: string[], requiredSkills: string[]): number {
+  if (!requiredSkills.length) return 0;
+  const candidateSet = new Set(candidateSkills.map((skill) => skill.toLowerCase().trim()));
+  const overlap = requiredSkills.filter((skill) => candidateSet.has(skill.toLowerCase().trim())).length;
+  return Math.min(overlap / requiredSkills.length, 1);
+}
+
+function countMcqCorrect(mcqBreakdown: unknown): { correct: number; total: number } {
+  if (!Array.isArray(mcqBreakdown)) return { correct: 0, total: 0 };
+  return {
+    correct: mcqBreakdown.filter((item) => (item as Record<string, unknown>)?.is_correct === true).length,
+    total: mcqBreakdown.length,
+  };
+}
+
+function computeRecencyScore(lastActiveAt: string | null | undefined): number {
+  if (!lastActiveAt) return 0;
+  const diffDays = (Date.now() - new Date(lastActiveAt).getTime()) / (1000 * 60 * 60 * 24);
+  if (!Number.isFinite(diffDays)) return 0;
+  if (diffDays <= 7) return 1;
+  if (diffDays <= 30) return 0.5;
+  return 0;
+}
+
+function computeTrainingRankScore(args: {
+  skillsOverlapRatio: number;
+  mcqScore: number;
+  cvRelevanceScore: number;
+  selectivityScore: number;
+  profileComplete: boolean;
+  lastActiveAt: string | null | undefined;
+}): number {
+  const mcqNormalized = Math.min(Math.max(args.mcqScore / 100, 0), 1);
+  const cvNormalized = Math.min(Math.max(args.cvRelevanceScore, 0), 1);
+  const selectivity = Math.min(Math.max(args.selectivityScore, 0), 1);
+  const profile = args.profileComplete ? 1 : 0.5;
+  const recency = computeRecencyScore(args.lastActiveAt);
+
+  return (
+    args.skillsOverlapRatio * 0.44 +
+    mcqNormalized * 0.31 +
+    cvNormalized * 0.12 +
+    selectivity * 0.06 +
+    profile * 0.04 +
+    recency * 0.03
+  ) * 100;
+}
+
+async function captureTrainingExample(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  args: {
+    applicationId: string;
+    candidateId: string;
+    roleId: string;
+    hirerId: string;
+    decision: "yes" | "no";
+    isMutualMatch: boolean;
+    timeSpentMs?: number;
+    rankPosition?: number;
+    cardsSeenBefore?: number;
+  }
+): Promise<void> {
+  try {
+    const [{ data: candidate }, { data: role }, { data: assessment }, { data: queueEntry }] = await Promise.all([
+      serviceClient
+        .from("candidates")
+        .select("skills,years_experience,extracted_scale,extracted_experience_timeline,leadership_signals,profile_complete,last_active_at")
+        .eq("id", args.candidateId)
+        .single(),
+      serviceClient
+        .from("roles")
+        .select("required_skills,experience_needed,scoring_rubric,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory")
+        .eq("id", args.roleId)
+        .single(),
+      serviceClient
+        .from("assessments")
+        .select("mcq_score,mcq_breakdown,transcript_word_count,unique_word_ratio,filler_word_ratio,first_person_ratio,numbers_mentioned,hedge_word_ratio,sentence_count,sentence_length_variance,transcript_jd_similarity,transcript_mcq_consistency,words_per_minute,pause_count,avg_pause_duration_ms,longest_pause_ms,voice_score")
+        .eq("candidate_id", args.candidateId)
+        .eq("role_id", args.roleId)
+        .single(),
+      serviceClient
+        .from("review_queue")
+        .select("rank,skills_overlap_count,mcq_score,voice_score,selectivity_score,profile_completeness,last_active_at,cv_relevance_score")
+        .eq("candidate_id", args.candidateId)
+        .eq("role_id", args.roleId)
+        .maybeSingle(),
+    ]);
+
+    if (!candidate || !role) {
+      console.warn("captureTrainingExample skipped: candidate or role missing", {
+        application_id: args.applicationId,
+      });
+      return;
+    }
+
+    const candidateRecord = candidate as Record<string, unknown>;
+    const roleRecord = role as Record<string, unknown>;
+    const assessmentRecord = (assessment ?? {}) as Record<string, unknown>;
+    const queueRecord = (queueEntry ?? {}) as Record<string, unknown>;
+
+    const candidateSkills = (candidateRecord.skills as string[] | null) ?? [];
+    const requiredSkills = (roleRecord.required_skills as string[] | null) ?? [];
+    const skillsOverlapRatio = overlapRatio(candidateSkills, requiredSkills);
+    const leadershipSignals = (candidateRecord.leadership_signals ?? {}) as Record<string, unknown>;
+    const teamSizeManaged = Number(leadershipSignals.team_size_managed ?? 0);
+    const leadershipComposite =
+      Math.min(teamSizeManaged * 3, 40) +
+      boolToNumber(leadershipSignals.hired_team) * 15 +
+      boolToNumber(leadershipSignals.cross_functional) * 15 +
+      boolToNumber(leadershipSignals.budget_ownership) * 10 +
+      boolToNumber(leadershipSignals.mentoring) * 10 +
+      boolToNumber(leadershipSignals.stakeholder_management) * 10;
+
+    const rubric = ((roleRecord.scoring_rubric as Record<string, string> | null) ?? {
+      seniority: "mid",
+      leadership: "individual",
+      trajectory: "ic_lead",
+      scale: "growth",
+    });
+    const weights = {
+      domain_relevance: Number(roleRecord.weight_domain_relevance ?? 25),
+      scale_match: Number(roleRecord.weight_scale_match ?? 20),
+      skills_depth: Number(roleRecord.weight_skills_depth ?? 25),
+      seniority_signals: Number(roleRecord.weight_seniority_signals ?? 20),
+      trajectory: Number(roleRecord.weight_trajectory ?? 10),
+    };
+
+    const candidateYearsExperience = String(candidateRecord.years_experience ?? "");
+    const candidateScaleEncoded = encodeScale((candidateRecord.extracted_scale as string | null) ?? null);
+    const candidateTimeline = (candidateRecord.extracted_experience_timeline as Array<{ domain: string; years: number }> | null) ?? [];
+    const cvRelevanceScore = Number(queueRecord.cv_relevance_score ?? 0.5);
+    const mcqScore = Number(assessmentRecord.mcq_score ?? queueRecord.mcq_score ?? 0);
+    const queueRankScore = computeTrainingRankScore({
+      skillsOverlapRatio,
+      mcqScore,
+      cvRelevanceScore,
+      selectivityScore: typeof queueRecord.selectivity_score === "number" ? queueRecord.selectivity_score : 0.5,
+      profileComplete: candidateRecord.profile_complete === true,
+      lastActiveAt: String(candidateRecord.last_active_at ?? ""),
+    });
+
+    const mcqCounts = countMcqCorrect(assessmentRecord.mcq_breakdown);
+    const features: Record<TrainingFeatureName, number> = {
+      years_experience_encoded: encodeYearsExperience(candidateYearsExperience),
+      skills_overlap_ratio: skillsOverlapRatio,
+      team_size_managed: teamSizeManaged,
+      leadership_composite: Math.min(leadershipComposite, 100),
+      scale_encoded: candidateScaleEncoded,
+      trajectory_length: candidateTimeline.length,
+      hired_team: boolToNumber(leadershipSignals.hired_team),
+      cross_functional: boolToNumber(leadershipSignals.cross_functional),
+      budget_ownership: boolToNumber(leadershipSignals.budget_ownership),
+      mentoring: boolToNumber(leadershipSignals.mentoring),
+      stakeholder_management: boolToNumber(leadershipSignals.stakeholder_management),
+      mcq_score: Number(assessmentRecord.mcq_score ?? 0),
+      mcq_correct_count: mcqCounts.correct,
+      mcq_total_count: mcqCounts.total,
+      transcript_word_count: Number(assessmentRecord.transcript_word_count ?? 0),
+      unique_word_ratio: Number(assessmentRecord.unique_word_ratio ?? 0),
+      filler_word_ratio: Number(assessmentRecord.filler_word_ratio ?? 0),
+      first_person_ratio: Number(assessmentRecord.first_person_ratio ?? 0),
+      numbers_mentioned: Number(assessmentRecord.numbers_mentioned ?? 0),
+      hedge_word_ratio: Number(assessmentRecord.hedge_word_ratio ?? 0),
+      sentence_count: Number(assessmentRecord.sentence_count ?? 0),
+      sentence_length_variance: Number(assessmentRecord.sentence_length_variance ?? 0),
+      transcript_jd_similarity: Number(assessmentRecord.transcript_jd_similarity ?? 0),
+      transcript_mcq_consistency: Number(assessmentRecord.transcript_mcq_consistency ?? 0),
+      words_per_minute: Number(assessmentRecord.words_per_minute ?? 0),
+      pause_count: Number(assessmentRecord.pause_count ?? 0),
+      avg_pause_duration_ms: Number(assessmentRecord.avg_pause_duration_ms ?? 0),
+      longest_pause_ms: Number(assessmentRecord.longest_pause_ms ?? 0),
+      rubric_seniority_encoded: encodeRubric(rubric.seniority, ["junior", "mid", "senior", "principal"]),
+      rubric_leadership_encoded: encodeRubric(rubric.leadership, ["individual", "tech_lead", "manager", "senior_leader"]),
+      rubric_scale_encoded: encodeRubric(rubric.scale, ["early", "growth", "series_b", "enterprise"]),
+      rubric_trajectory_encoded: encodeRubric(rubric.trajectory, ["ic_only", "ic_lead", "ic_lead_head", "founder"]),
+      weight_domain: weights.domain_relevance,
+      weight_scale: weights.scale_match,
+      weight_skills: weights.skills_depth,
+      weight_seniority: weights.seniority_signals,
+      weight_trajectory: weights.trajectory,
+      seniority_rubric_match: encodeYearsExperience(candidateYearsExperience) === encodeRubric(rubric.seniority, ["junior", "mid", "senior", "principal"]) ? 1 : 0,
+      scale_rubric_match: candidateScaleEncoded === encodeRubric(rubric.scale, ["early", "growth", "series_b", "enterprise"]) ? 1 : 0,
+      skills_above_threshold: skillsOverlapRatio >= 0.6 ? 1 : 0,
+      rules_engine_score: queueRankScore,
+      time_spent_ms: args.timeSpentMs ?? 0,
+      rank_position: args.rankPosition ?? Number(queueRecord.rank ?? 0),
+      cards_seen_before: args.cardsSeenBefore ?? 0,
+    };
+
+    const now = new Date().toISOString();
+    const { error } = await serviceClient
+      .from("training_examples")
+      .upsert({
+        application_id: args.applicationId,
+        candidate_id: args.candidateId,
+        role_id: args.roleId,
+        hirer_id: args.hirerId,
+        feature_version: TRAINING_FEATURE_VERSION,
+        feature_names: [...TRAINING_FEATURE_NAMES],
+        features,
+        hirer_decision: args.decision === "yes" ? 1 : 0,
+        candidate_decision: 1,
+        mutual_match: args.isMutualMatch ? 1 : 0,
+        time_spent_ms: args.timeSpentMs ?? null,
+        rank_position: args.rankPosition ?? Number(queueRecord.rank ?? 0),
+        cards_seen_before: args.cardsSeenBefore ?? null,
+        rules_engine_score: queueRankScore,
+        updated_at: now,
+      }, { onConflict: "application_id" });
+
+    if (error) {
+      console.error("training_examples upsert failed:", error.message);
+    }
+  } catch (err) {
+    console.error("captureTrainingExample failed:", err instanceof Error ? err.message : String(err));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Main handler
 // ---------------------------------------------------------------------------
 
@@ -435,7 +749,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: validation.error }, validation.status);
   }
 
-  const { application_id, decision } = validation.body;
+  const { application_id, decision, time_spent_ms, rank_position, cards_seen_before } = validation.body;
 
   // -------------------------------------------------------------------------
   // 3. Fetch application and verify ownership
@@ -680,6 +994,21 @@ Deno.serve(async (req: Request): Promise<Response> => {
     application_id,
     decision,
     matched: isMutualMatch,
+    time_spent_ms: time_spent_ms ?? null,
+    rank_position: rank_position ?? null,
+    cards_seen_before: cards_seen_before ?? null,
+  });
+
+  await captureTrainingExample(serviceClient, {
+    applicationId: application_id,
+    candidateId,
+    roleId,
+    hirerId,
+    decision,
+    isMutualMatch,
+    timeSpentMs: time_spent_ms,
+    rankPosition: rank_position,
+    cardsSeenBefore: cards_seen_before,
   });
 
   // -------------------------------------------------------------------------

@@ -3,7 +3,7 @@
  * Candidate Review page — single card, keyboard navigation, no identity shown.
  * Requirements: 12.1–12.7
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 
 const supabase = createClient();
@@ -12,6 +12,7 @@ interface ReviewCandidate {
   queue_id: string;
   candidate_id: string;
   application_id: string;
+  rank: number | null;
   skills_overlap_count: number;
   skills: string[];
   years_experience: string;
@@ -116,6 +117,23 @@ export default function CandidateReviewPage({ params }: Props) {
   const [deciding, setDeciding] = useState(false);
   const [reviewedToday, setReviewedToday] = useState(0);
   const [roleSkills, setRoleSkills] = useState<{ required: string[]; niceToHave: string[] }>({ required: [], niceToHave: [] });
+  const candidateSeenAtRef = useRef<Record<string, number>>({});
+  const candidateSeenOrderRef = useRef<Record<string, number>>({});
+  const seenCandidateCountRef = useRef(0);
+
+  const markCandidateSeen = useCallback((queueId: string) => {
+    if (!candidateSeenAtRef.current[queueId]) {
+      candidateSeenAtRef.current[queueId] = Date.now();
+      candidateSeenOrderRef.current[queueId] = seenCandidateCountRef.current;
+      seenCandidateCountRef.current += 1;
+    }
+  }, []);
+
+  useEffect(() => {
+    candidateSeenAtRef.current = {};
+    candidateSeenOrderRef.current = {};
+    seenCandidateCountRef.current = 0;
+  }, [roleId]);
 
   const fetchQueue = useCallback(async () => {
     setLoading(true);
@@ -141,7 +159,7 @@ export default function CandidateReviewPage({ params }: Props) {
       // Fetch review queue for this role (unreviewed candidates)
       const { data: queueData, error: qErr } = await supabase
         .from('review_queue')
-        .select('id,candidate_id,skills_overlap_count,mcq_score,voice_score,profile_completeness,cv_relevance_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory')
+        .select('id,candidate_id,rank,skills_overlap_count,mcq_score,voice_score,profile_completeness,cv_relevance_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory')
         .eq('role_id', roleId)
         .eq('hirer_reviewed', false)
         .order('rank', { ascending: true })
@@ -160,6 +178,7 @@ export default function CandidateReviewPage({ params }: Props) {
           queue_id: entry.id,
           candidate_id: entry.candidate_id,
           application_id: application?.id ?? '',
+          rank: (entry as { rank?: number | null }).rank ?? null,
           skills_overlap_count: entry.skills_overlap_count,
           skills: (candidate?.skills ?? []) as string[],
           years_experience: candidate?.years_experience ?? '',
@@ -206,6 +225,10 @@ export default function CandidateReviewPage({ params }: Props) {
   const decide = useCallback(async (decision: 'yes' | 'no') => {
     const candidate = queue[index];
     if (!candidate || deciding) return;
+    markCandidateSeen(candidate.queue_id);
+    const seenAt = candidateSeenAtRef.current[candidate.queue_id] ?? Date.now();
+    const timeSpentMs = Math.max(0, Date.now() - seenAt);
+    const cardsSeenBefore = candidateSeenOrderRef.current[candidate.queue_id] ?? index;
     setDeciding(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -219,7 +242,13 @@ export default function CandidateReviewPage({ params }: Props) {
         await fetch(edgeFunctionUrl('hirer-decision'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-          body: JSON.stringify({ application_id: candidate.application_id, decision }),
+          body: JSON.stringify({
+            application_id: candidate.application_id,
+            decision,
+            time_spent_ms: timeSpentMs,
+            rank_position: candidate.rank ?? undefined,
+            cards_seen_before: cardsSeenBefore,
+          }),
         });
       }
 
@@ -228,7 +257,7 @@ export default function CandidateReviewPage({ params }: Props) {
     } catch { /* non-fatal */ } finally {
       setDeciding(false);
     }
-  }, [queue, index, deciding]);
+  }, [queue, index, deciding, markCandidateSeen]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -239,10 +268,16 @@ export default function CandidateReviewPage({ params }: Props) {
     return () => window.removeEventListener('keydown', handler);
   }, [decide]);
 
+  const currentCandidate = queue[index] ?? null;
+
+  useEffect(() => {
+    if (currentCandidate) markCandidateSeen(currentCandidate.queue_id);
+  }, [currentCandidate, markCandidateSeen]);
+
   if (loading) return <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4"><p>Loading candidates…</p></div>;
   if (error) return <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4"><p className="text-red-600" role="alert">{error}</p><button onClick={fetchQueue}>Retry</button></div>;
 
-  const candidate = queue[index];
+  const candidate = currentCandidate;
 
   return (
     <main className="max-w-xl mx-auto px-6 py-8 min-h-screen">
