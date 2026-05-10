@@ -158,6 +158,39 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   // -------------------------------------------------------------------------
+  // 2c. Validate secondary_skills against canonical skills table
+  //     Also reject overlap with primary skills.
+  // -------------------------------------------------------------------------
+  if (body.secondary_skills && body.secondary_skills.length > 0) {
+    const invalidSecondary = body.secondary_skills.filter(
+      (s) => !canonicalSkillNames.has(s.toLowerCase().trim())
+    );
+    if (invalidSecondary.length > 0) {
+      return jsonResponse(
+        {
+          error: `The following secondary skills are not in the canonical skills list: ${invalidSecondary.join(", ")}.`,
+          invalid_skills: invalidSecondary,
+        },
+        400
+      );
+    }
+
+    // Check overlap with primary skills
+    const primaryLower = new Set(body.skills.map((s) => s.toLowerCase().trim()));
+    const overlapping = body.secondary_skills.filter(
+      (s) => primaryLower.has(s.toLowerCase().trim())
+    );
+    if (overlapping.length > 0) {
+      return jsonResponse(
+        {
+          error: `These skills are already in primary skills and cannot be in secondary: ${overlapping.join(", ")}.`,
+        },
+        400
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // 3. Upsert into `candidates` — user-scoped client (RLS enforces own row)
   //    ON CONFLICT on auth_user_id → UPDATE
   // -------------------------------------------------------------------------
@@ -193,6 +226,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
     ...(body.linkedin_url ? { linkedin_url: body.linkedin_url } : {}),
     // extracted_projects: persist if provided, otherwise leave unchanged
     ...(body.extracted_projects !== undefined ? { extracted_projects: body.extracted_projects } : {}),
+    // secondary_skills: persist if provided, otherwise leave unchanged
+    ...(body.secondary_skills !== undefined ? { secondary_skills: body.secondary_skills } : {}),
   };
 
   const { data: candidateData, error: candidateError } = await userClient

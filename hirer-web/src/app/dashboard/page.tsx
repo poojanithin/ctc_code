@@ -50,6 +50,7 @@ interface ReviewCandidate {
   application_id: string;
   skills_overlap_count: number;
   skills: string[];
+  secondary_skills: string[];
   years_experience: string;
   city: string;
   work_preference: string;
@@ -346,7 +347,7 @@ export default function DashboardPage() {
 
     const enriched = await Promise.all((queueData ?? []).map(async (entry) => {
       const [{ data: candidate }, { data: assessment }, { data: application }] = await Promise.all([
-        supabase.from('candidates').select('first_name,skills,years_experience,city,work_preference,extracted_projects,extracted_scale').eq('id', entry.candidate_id).single(),
+        supabase.from('candidates').select('first_name,skills,secondary_skills,years_experience,city,work_preference,extracted_projects,extracted_scale').eq('id', entry.candidate_id).single(),
         supabase.from('assessments').select('voice_summary,integrity_score,raw_transcript,filler_word_ratio,mcq_breakdown,tab_flag_count,speed_flagged,screenshot_attempts').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
         supabase.from('applications').select('id,decision_id,candidate_yes').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
       ]);
@@ -358,6 +359,7 @@ export default function DashboardPage() {
         application_id: application?.id ?? '',
         skills_overlap_count: entry.skills_overlap_count,
         skills: (candidate?.skills ?? []) as string[],
+        secondary_skills: ((candidate as Record<string, unknown>)?.secondary_skills ?? []) as string[],
         years_experience: candidate?.years_experience ?? '',
         city: candidate?.city ?? '',
         work_preference: candidate?.work_preference ?? '',
@@ -1319,6 +1321,16 @@ export default function DashboardPage() {
                             <span key={s} className="rounded-full px-2.5 py-0.5 text-[10px] font-medium bg-gray-50 text-gray-600" style={{ border: '0.5px solid var(--border)' }}>{s}</span>
                           ))}
                         </div>
+                        {focusCandidate.secondary_skills.length > 0 && (
+                          <div className="mt-2">
+                            <p className="text-[9px] uppercase tracking-wider text-gray-300 font-semibold m-0 mb-1">Additional skills</p>
+                            <div className="flex flex-wrap gap-1">
+                              {focusCandidate.secondary_skills.slice(0, 6).map(s => (
+                                <span key={s} className="rounded-full px-2 py-0.5 text-[9px] text-gray-400">{s}</span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       {/* Meta — NO city */}

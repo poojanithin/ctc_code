@@ -37,6 +37,7 @@ export interface ProfileUpsertBody {
   github_url?: string;
   linkedin_url?: string;
   extracted_projects?: Array<{ description: string; scale: string | null }>;
+  secondary_skills?: string[];
   [key: string]: unknown;
 }
 
@@ -263,6 +264,25 @@ export function validateProfileBody(raw: unknown): ValidationOutcome {
       }
       if (typeof proj.scale === "string" && proj.scale.length > 50) {
         return { valid: false, status: 400, error: `extracted_projects[${i}].scale must be 50 characters or fewer.` };
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 8. secondary_skills — optional array of max 10 non-empty strings
+  //    Validated against canonical skills table in index.ts (same as primary).
+  //    Must not overlap with primary skills (checked in index.ts).
+  // -------------------------------------------------------------------------
+  if (body.secondary_skills !== undefined && body.secondary_skills !== null) {
+    if (!Array.isArray(body.secondary_skills)) {
+      return { valid: false, status: 400, error: "secondary_skills must be an array." };
+    }
+    if (body.secondary_skills.length > 10) {
+      return { valid: false, status: 400, error: "secondary_skills can have at most 10 items." };
+    }
+    for (const skill of body.secondary_skills) {
+      if (typeof skill !== "string" || skill.trim().length === 0) {
+        return { valid: false, status: 400, error: "Each secondary skill must be a non-empty string." };
       }
     }
   }
