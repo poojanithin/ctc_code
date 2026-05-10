@@ -91,7 +91,11 @@ type NotificationEvent =
   | InactivityWarning2Event
   | AutoArchiveNotificationEvent
   | RoleRepostedCandidateEvent
-  | ShareLinkCreatedEvent;
+  | ShareLinkCreatedEvent
+  | HirerApprovedEvent
+  | CandidateWelcomeEvent
+  | OutreachSentEvent
+  | MatchCandidateEvent;
 
 interface MatchCreatedEvent {
   event: "match_created";
@@ -198,6 +202,29 @@ interface ShareLinkCreatedEvent {
   note: string | null;
   url: string;
   expires_at: string;
+}
+
+interface HirerApprovedEvent {
+  event: "hirer_approved";
+  hirer_id: string;
+}
+
+interface CandidateWelcomeEvent {
+  event: "candidate_welcome";
+  candidate_id: string;
+}
+
+interface OutreachSentEvent {
+  event: "outreach_sent";
+  candidate_id: string;
+  role_id: string;
+  match_id: string;
+}
+
+interface MatchCandidateEvent {
+  event: "match_candidate";
+  candidate_id: string;
+  role_id: string;
 }
 
 /** Expo push message payload. */
@@ -455,6 +482,34 @@ function validateEventBody(
           expires_at: body.expires_at,
         },
       };
+    }
+
+    case "hirer_approved": {
+      if (typeof body.hirer_id !== "string") {
+        return { valid: false, error: "hirer_approved requires: hirer_id.", status: 400 };
+      }
+      return { valid: true, event: { event: "hirer_approved", hirer_id: body.hirer_id } };
+    }
+
+    case "candidate_welcome": {
+      if (typeof body.candidate_id !== "string") {
+        return { valid: false, error: "candidate_welcome requires: candidate_id.", status: 400 };
+      }
+      return { valid: true, event: { event: "candidate_welcome", candidate_id: body.candidate_id } };
+    }
+
+    case "outreach_sent": {
+      if (typeof body.candidate_id !== "string" || typeof body.role_id !== "string" || typeof body.match_id !== "string") {
+        return { valid: false, error: "outreach_sent requires: candidate_id, role_id, match_id.", status: 400 };
+      }
+      return { valid: true, event: { event: "outreach_sent", candidate_id: body.candidate_id, role_id: body.role_id, match_id: body.match_id } };
+    }
+
+    case "match_candidate": {
+      if (typeof body.candidate_id !== "string" || typeof body.role_id !== "string") {
+        return { valid: false, error: "match_candidate requires: candidate_id, role_id.", status: 400 };
+      }
+      return { valid: true, event: { event: "match_candidate", candidate_id: body.candidate_id, role_id: body.role_id } };
     }
 
     default:
@@ -1095,6 +1150,255 @@ async function handleRoleRepostedCandidate(
 }
 
 /**
+ * Handle 'hirer_approved' event.
+ * Send email to hirer: "Your account is active"
+ */
+async function handleHirerApproved(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: HirerApprovedEvent
+): Promise<void> {
+  const { data: hirerData } = await serviceClient
+    .from("hirers").select("contact_email, company_name").eq("id", ev.hirer_id).single();
+  if (!hirerData?.contact_email) return;
+
+  const subject = "Your CutTheCrapp account is active";
+  const companyName = hirerData.company_name ?? "there";
+
+  const htmlBody = `
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>${subject}</title></head>
+<body style="margin:0;padding:0;background:#f9fafb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;padding:40px 20px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.08);">
+          <tr>
+            <td style="padding:40px 40px 32px;">
+              <h1 style="margin:0 0 8px;font-size:22px;color:#111827;">✅ Your account is active</h1>
+              <p style="margin:0 0 24px;font-size:16px;color:#4b5563;">Hi <strong>${companyName}</strong>,</p>
+              <p style="margin:0 0 16px;font-size:15px;color:#4b5563;">Your CutTheCrapp hirer account has been approved. You can now post roles, review candidates, and start matching with top talent.</p>
+              <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:20px;margin:20px 0;">
+                <p style="margin:0;font-size:15px;color:#374151;">Post your first role and our matching engine will start surfacing qualified candidates within hours.</p>
+              </div>
+              <table role="presentation" cellpadding="0" cellspacing="0" style="margin:28px 0;">
+                <tr>
+                  <td style="background:#0F9B8E;border-radius:8px;padding:14px 28px;">
+                    <a href="https://app.cutthecrapp.me/dashboard" style="color:#ffffff;font-size:16px;font-weight:600;text-decoration:none;display:inline-block;">Go to your dashboard</a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:0 40px 40px;">
+              <p style="margin:0;font-size:14px;color:#9ca3af;text-align:center;">— The CutTheCrapp Team</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`.trim();
+
+  const textBody = `Hi ${companyName},\n\nYour CutTheCrapp hirer account has been approved. You can now post roles, review candidates, and start matching with top talent.\n\nPost your first role and our matching engine will start surfacing qualified candidates within hours.\n\nGo to your dashboard: https://app.cutthecrapp.me/dashboard\n\n— The CutTheCrapp Team`;
+
+  await sendEmail(hirerData.contact_email, subject, htmlBody, textBody);
+}
+
+/**
+ * Handle 'candidate_welcome' event.
+ * Send email to candidate: "Welcome to CutTheCrapp"
+ */
+async function handleCandidateWelcome(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: CandidateWelcomeEvent
+): Promise<void> {
+  const { data: identityData } = await serviceClient
+    .from("candidate_identity").select("contact_email").eq("candidate_id", ev.candidate_id).single();
+  if (!identityData?.contact_email) return;
+
+  const { data: candidateData } = await serviceClient
+    .from("candidates").select("first_name").eq("id", ev.candidate_id).single();
+  const firstName = candidateData?.first_name ?? "there";
+
+  const subject = "Welcome to CutTheCrapp";
+
+  const htmlBody = `
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>${subject}</title></head>
+<body style="margin:0;padding:0;background:#f9fafb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;padding:40px 20px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.08);">
+          <tr>
+            <td style="padding:40px 40px 32px;">
+              <h1 style="margin:0 0 8px;font-size:22px;color:#111827;">👋 Welcome to CutTheCrapp</h1>
+              <p style="margin:0 0 24px;font-size:16px;color:#4b5563;">Hi <strong>${firstName}</strong>,</p>
+              <p style="margin:0 0 16px;font-size:15px;color:#4b5563;">We're glad you're here. CutTheCrapp matches you with companies based on your skills — no cover letters, no ghosting.</p>
+              <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:20px;margin:20px 0;">
+                <p style="margin:0;font-size:15px;color:#374151;">Complete your profile to start matching with roles that fit your experience. The more detail you add, the better your matches will be.</p>
+              </div>
+              <table role="presentation" cellpadding="0" cellspacing="0" style="margin:28px 0;">
+                <tr>
+                  <td style="background:#0F9B8E;border-radius:8px;padding:14px 28px;">
+                    <a href="https://app.cutthecrapp.me/profile" style="color:#ffffff;font-size:16px;font-weight:600;text-decoration:none;display:inline-block;">Complete your profile</a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:0 40px 40px;">
+              <p style="margin:0;font-size:14px;color:#9ca3af;text-align:center;">— The CutTheCrapp Team</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`.trim();
+
+  const textBody = `Hi ${firstName},\n\nWelcome to CutTheCrapp! We're glad you're here.\n\nCutTheCrapp matches you with companies based on your skills — no cover letters, no ghosting.\n\nComplete your profile to start matching with roles that fit your experience. The more detail you add, the better your matches will be.\n\nComplete your profile: https://app.cutthecrapp.me/profile\n\n— The CutTheCrapp Team`;
+
+  await sendEmail(identityData.contact_email, subject, htmlBody, textBody);
+}
+
+/**
+ * Handle 'outreach_sent' event.
+ * Send email to candidate: "A company wants to connect"
+ */
+async function handleOutreachSent(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: OutreachSentEvent
+): Promise<void> {
+  const { data: identityData } = await serviceClient
+    .from("candidate_identity").select("contact_email").eq("candidate_id", ev.candidate_id).single();
+  if (!identityData?.contact_email) return;
+
+  const { data: candidateData } = await serviceClient
+    .from("candidates").select("first_name").eq("id", ev.candidate_id).single();
+  const firstName = candidateData?.first_name ?? "there";
+
+  const { data: roleData } = await serviceClient
+    .from("roles").select("title").eq("id", ev.role_id).single();
+  const roleTitle = roleData?.title ?? "a role";
+
+  const subject = "A company wants to connect with you";
+
+  const htmlBody = `
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>${subject}</title></head>
+<body style="margin:0;padding:0;background:#f9fafb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;padding:40px 20px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.08);">
+          <tr>
+            <td style="padding:40px 40px 32px;">
+              <h1 style="margin:0 0 8px;font-size:22px;color:#111827;">🤝 A company wants to connect</h1>
+              <p style="margin:0 0 24px;font-size:16px;color:#4b5563;">Hi <strong>${firstName}</strong>,</p>
+              <p style="margin:0 0 16px;font-size:15px;color:#4b5563;">A company reached out to you for <strong>${roleTitle}</strong>. They liked your profile and want to take the conversation further.</p>
+              <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:20px;margin:20px 0;">
+                <p style="margin:0;font-size:15px;color:#374151;">Check your matches to see the details and respond.</p>
+              </div>
+              <table role="presentation" cellpadding="0" cellspacing="0" style="margin:28px 0;">
+                <tr>
+                  <td style="background:#0F9B8E;border-radius:8px;padding:14px 28px;">
+                    <a href="https://app.cutthecrapp.me/matches" style="color:#ffffff;font-size:16px;font-weight:600;text-decoration:none;display:inline-block;">View your matches</a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:0 40px 40px;">
+              <p style="margin:0;font-size:14px;color:#9ca3af;text-align:center;">— The CutTheCrapp Team</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`.trim();
+
+  const textBody = `Hi ${firstName},\n\nA company reached out to you for ${roleTitle}. They liked your profile and want to take the conversation further.\n\nCheck your matches to see the details and respond.\n\nView your matches: https://app.cutthecrapp.me/matches\n\n— The CutTheCrapp Team`;
+
+  await sendEmail(identityData.contact_email, subject, htmlBody, textBody);
+}
+
+/**
+ * Handle 'match_candidate' event.
+ * Send email to candidate: "You have a new match!"
+ */
+async function handleMatchCandidate(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  ev: MatchCandidateEvent
+): Promise<void> {
+  const { data: identityData } = await serviceClient
+    .from("candidate_identity").select("contact_email").eq("candidate_id", ev.candidate_id).single();
+  if (!identityData?.contact_email) return;
+
+  const { data: candidateData } = await serviceClient
+    .from("candidates").select("first_name").eq("id", ev.candidate_id).single();
+  const firstName = candidateData?.first_name ?? "there";
+
+  const { data: roleData } = await serviceClient
+    .from("roles").select("title").eq("id", ev.role_id).single();
+  const roleTitle = roleData?.title ?? "a role";
+
+  const subject = "You have a new match!";
+
+  const htmlBody = `
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>${subject}</title></head>
+<body style="margin:0;padding:0;background:#f9fafb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;padding:40px 20px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.08);">
+          <tr>
+            <td style="padding:40px 40px 32px;">
+              <h1 style="margin:0 0 8px;font-size:22px;color:#111827;">🎉 You have a new match!</h1>
+              <p style="margin:0 0 24px;font-size:16px;color:#4b5563;">Hi <strong>${firstName}</strong>,</p>
+              <p style="margin:0 0 16px;font-size:15px;color:#4b5563;">You matched with a company for <strong>${roleTitle}</strong>. They'll reach out to you soon to start the conversation.</p>
+              <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:20px;margin:20px 0;">
+                <p style="margin:0;font-size:15px;color:#374151;">Keep an eye on your matches — the company will contact you directly.</p>
+              </div>
+              <table role="presentation" cellpadding="0" cellspacing="0" style="margin:28px 0;">
+                <tr>
+                  <td style="background:#0F9B8E;border-radius:8px;padding:14px 28px;">
+                    <a href="https://app.cutthecrapp.me/matches" style="color:#ffffff;font-size:16px;font-weight:600;text-decoration:none;display:inline-block;">View your matches</a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:0 40px 40px;">
+              <p style="margin:0;font-size:14px;color:#9ca3af;text-align:center;">— The CutTheCrapp Team</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`.trim();
+
+  const textBody = `Hi ${firstName},\n\nYou matched with a company for ${roleTitle}. They'll reach out to you soon to start the conversation.\n\nKeep an eye on your matches — the company will contact you directly.\n\nView your matches: https://app.cutthecrapp.me/matches\n\n— The CutTheCrapp Team`;
+
+  await sendEmail(identityData.contact_email, subject, htmlBody, textBody);
+}
+
+/**
  * Handle 'share_link_created' event.
  *
  * Emitted by match-share-links when a hirer shares matches with a reviewer
@@ -1273,6 +1577,22 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
       case "share_link_created":
         await handleShareLinkCreated(ev);
+        break;
+
+      case "hirer_approved":
+        await handleHirerApproved(serviceClient, ev);
+        break;
+
+      case "candidate_welcome":
+        await handleCandidateWelcome(serviceClient, ev);
+        break;
+
+      case "outreach_sent":
+        await handleOutreachSent(serviceClient, ev);
+        break;
+
+      case "match_candidate":
+        await handleMatchCandidate(serviceClient, ev);
         break;
     }
   } catch (err) {
