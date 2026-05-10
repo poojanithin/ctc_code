@@ -4,41 +4,52 @@ name: Candidate App Smoke
 - launchApp:
     clearState: true
 
-- assertVisible: "Sign Up tab"
-- tapOn: "Log In tab"
-- tapOn: "Email address"
-- inputText: ${CANDIDATE_EMAIL}
-- hideKeyboard
+- assertVisible:
+    id: "auth-signup-tab"
 - tapOn:
-    point: "50%,40%"
+    id: "auth-login-tab"
+- tapOn:
+    id: "auth-email-input"
+- inputText: ${CANDIDATE_EMAIL}
+- tapOn:
+    id: "auth-password-input"
 - inputText: ${CANDIDATE_PASSWORD}
-- tapOn: "Log in"
+- tapOn:
+    id: "auth-login-button"
 
 - extendedWaitUntil:
-    visible: "Roles"
+    visible:
+      id: "tab-swipe"
     timeout: 60000
 
-- tapOn: "Applied"
+- tapOn:
+    id: "tab-applications"
 - assertVisible: "Applications"
 
-- tapOn: "Matches"
+- tapOn:
+    id: "tab-matches"
 - assertVisible: "Matches"
 
-- tapOn: "Settings"
+- tapOn:
+    id: "tab-settings"
 - assertVisible: "Settings"
-- assertVisible: "What hirers see about you"
+- assertVisible:
+    id: "settings-hirer-preview"
 
-- tapOn: "Roles"
+- tapOn:
+    id: "tab-swipe"
 - extendedWaitUntil:
     visible:
       text: "Apply"
     timeout: 60000
 
-- tapOn: "Not interested in this role"
+- tapOn:
+    id: "swipe-dismiss-button"
 - extendedWaitUntil:
     visible:
       text: "Apply"
     timeout: 60000
 
-- tapOn: "Applied"
+- tapOn:
+    id: "tab-applications"
 - assertVisible: "Applications"

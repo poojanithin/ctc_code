@@ -436,6 +436,7 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
         <TouchableOpacity
           style={[styles.actionBtn, styles.noBtn]}
           onPress={() => swiperRef.current?.swipeLeft()}
+          testID="swipe-dismiss-button"
           accessibilityRole="button"
           accessibilityLabel="Not interested in this role"
         >
@@ -448,6 +449,7 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
           <TouchableOpacity
             style={[styles.actionBtn, styles.skipBtn]}
             onPress={() => swiperRef.current?.swipeBottom()}
+            testID="swipe-skip-button"
             accessibilityRole="button"
             accessibilityLabel="Skip this role for now"
           >
@@ -460,6 +462,7 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
         <TouchableOpacity
           style={[styles.actionBtn, styles.yesBtn]}
           onPress={() => swiperRef.current?.swipeRight()}
+          testID="swipe-apply-button"
           accessibilityRole="button"
           accessibilityLabel="Apply to this role"
         >

@@ -330,6 +330,7 @@ export default function AuthScreen(): React.JSX.Element {
           <TouchableOpacity
             style={[styles.tab, isSignUp && styles.tabActive]}
             onPress={() => switchTab('signup')}
+            testID="auth-signup-tab"
             accessibilityRole="tab"
             accessibilityLabel="Sign Up tab"
             accessibilityState={{ selected: isSignUp }}
@@ -342,6 +343,7 @@ export default function AuthScreen(): React.JSX.Element {
           <TouchableOpacity
             style={[styles.tab, !isSignUp && styles.tabActive]}
             onPress={() => switchTab('login')}
+            testID="auth-login-tab"
             accessibilityRole="tab"
             accessibilityLabel="Log In tab"
             accessibilityState={{ selected: !isSignUp }}
@@ -372,6 +374,7 @@ export default function AuthScreen(): React.JSX.Element {
             style={[styles.input, errors.email ? styles.inputError : null]}
             value={form.email}
             onChangeText={setEmail}
+            testID="auth-email-input"
             placeholder="you@example.com"
             placeholderTextColor="#9ca3af"
             keyboardType="email-address"
@@ -399,6 +402,7 @@ export default function AuthScreen(): React.JSX.Element {
             style={[styles.input, errors.password ? styles.inputError : null]}
             value={form.password}
             onChangeText={setPassword}
+            testID="auth-password-input"
             placeholder={isSignUp ? 'At least 8 characters' : 'Your password'}
             placeholderTextColor="#9ca3af"
             secureTextEntry
@@ -470,6 +474,7 @@ export default function AuthScreen(): React.JSX.Element {
           style={[styles.primaryButton, loading && styles.buttonDisabled]}
           onPress={isSignUp ? handleSignUp : handleLogIn}
           disabled={loading}
+          testID={isSignUp ? 'auth-create-account-button' : 'auth-login-button'}
           accessibilityRole="button"
           accessibilityLabel={isSignUp ? 'Create account' : 'Log in'}
           accessibilityState={{ disabled: loading, busy: loading }}

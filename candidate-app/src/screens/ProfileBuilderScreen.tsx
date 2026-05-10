@@ -204,6 +204,7 @@ function SkillSearchSelect({
   error,
   required,
   helperNote,
+  testIDPrefix,
 }: {
   label: string;
   selected: string[];
@@ -215,6 +216,7 @@ function SkillSearchSelect({
   error?: string;
   required?: boolean;
   helperNote?: string;
+  testIDPrefix?: string;
 }) {
   const [query, setQuery] = useState('');
   const selectedSet = new Set(selected);
@@ -236,6 +238,7 @@ function SkillSearchSelect({
             key={skill}
             style={styles.selectedSkill}
             onPress={() => onRemove(skill)}
+            testID={testIDPrefix ? `${testIDPrefix}-selected-${skill}` : undefined}
             accessibilityRole="button"
             accessibilityLabel={`Remove ${skill}`}
           >
@@ -250,6 +253,7 @@ function SkillSearchSelect({
             style={[styles.input, error ? styles.inputError : null]}
             value={query}
             onChangeText={setQuery}
+            testID={testIDPrefix ? `${testIDPrefix}-search-input` : undefined}
             placeholder={`Search ${label.toLowerCase()}…`}
             placeholderTextColor="#9ca3af"
             accessibilityLabel={`Search ${label}`}
@@ -264,6 +268,7 @@ function SkillSearchSelect({
                     onAdd(skill);
                     setQuery('');
                   }}
+                  testID={testIDPrefix ? `${testIDPrefix}-suggestion-${skill}` : undefined}
                   accessibilityRole="button"
                   accessibilityLabel={`Add ${skill}`}
                 >
@@ -284,9 +289,11 @@ function SkillSearchSelect({
 function ImpactExamplesEditor({
   projects,
   onChange,
+  testIDPrefix = 'profile-impact',
 }: {
   projects: ImpactProject[];
   onChange: (projects: ImpactProject[]) => void;
+  testIDPrefix?: string;
 }) {
   const updateProject = (index: number, patch: Partial<ImpactProject>) => {
     const next = [...projects];
@@ -305,6 +312,7 @@ function ImpactExamplesEditor({
             style={[styles.input, styles.multilineInput]}
             value={project.description}
             onChangeText={(value) => updateProject(index, { description: value })}
+            testID={`${testIDPrefix}-description-${index + 1}`}
             placeholder="e.g. Built a booking workflow that reduced manual review time"
             placeholderTextColor="#9ca3af"
             multiline
@@ -315,6 +323,7 @@ function ImpactExamplesEditor({
             style={styles.input}
             value={project.scale ?? ''}
             onChangeText={(value) => updateProject(index, { scale: value || null })}
+            testID={`${testIDPrefix}-scale-${index + 1}`}
             placeholder="Scale or impact, optional"
             placeholderTextColor="#9ca3af"
             maxLength={50}
@@ -323,6 +332,7 @@ function ImpactExamplesEditor({
           <TouchableOpacity
             style={styles.removeImpactBtn}
             onPress={() => onChange(projects.filter((_, i) => i !== index))}
+            testID={`${testIDPrefix}-remove-${index + 1}`}
             accessibilityRole="button"
             accessibilityLabel={`Remove impact example ${index + 1}`}
           >
@@ -334,6 +344,7 @@ function ImpactExamplesEditor({
         <TouchableOpacity
           style={styles.addImpactBtn}
           onPress={() => onChange([...projects, { description: '', scale: null }])}
+          testID={`${testIDPrefix}-add-button`}
           accessibilityRole="button"
           accessibilityLabel="Add impact example"
         >
@@ -741,6 +752,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           error={errors.skills}
           required
           helperNote="Pick what you are genuinely strongest in. These drive matching."
+          testIDPrefix="profile-primary-skills"
         />
 
         <SkillSearchSelect
@@ -753,6 +765,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           excluded={form.skills}
           error={errors.secondary_skills}
           helperNote="Optional. Useful breadth, but not part of current matching."
+          testIDPrefix="profile-secondary-skills"
         />
 
         <TagSelect
@@ -819,6 +832,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
         <ImpactExamplesEditor
           projects={form.extracted_projects}
           onChange={(projects) => setField('extracted_projects', projects)}
+          testIDPrefix="profile-impact"
         />
 
         {/* Optional links */}
@@ -916,6 +930,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           style={[styles.submitButton, loading && styles.buttonDisabled]}
           onPress={handleSubmit}
           disabled={loading}
+          testID="profile-save-button"
           accessibilityRole="button"
           accessibilityLabel="Save profile"
           accessibilityState={{ disabled: loading, busy: loading }}

@@ -149,6 +149,7 @@ function SkillSearchSection({
   onRemove,
   helper,
   required,
+  testIDPrefix,
 }: {
   label: string;
   selected: string[];
@@ -159,6 +160,7 @@ function SkillSearchSection({
   onRemove: (skill: string) => void;
   helper?: string;
   required?: boolean;
+  testIDPrefix?: string;
 }) {
   const [query, setQuery] = useState('');
   const selectedSet = new Set(selected);
@@ -180,6 +182,7 @@ function SkillSearchSection({
             key={skill}
             style={styles.selectedSkill}
             onPress={() => onRemove(skill)}
+            testID={testIDPrefix ? `${testIDPrefix}-selected-${skill}` : undefined}
             accessibilityRole="button"
             accessibilityLabel={`Remove ${skill}`}
           >
@@ -194,6 +197,7 @@ function SkillSearchSection({
             style={styles.input}
             value={query}
             onChangeText={setQuery}
+            testID={testIDPrefix ? `${testIDPrefix}-search-input` : undefined}
             placeholder={`Search ${label.toLowerCase()}…`}
             placeholderTextColor="#9ca3af"
             accessibilityLabel={`Search ${label}`}
@@ -208,6 +212,7 @@ function SkillSearchSection({
                     onAdd(skill);
                     setQuery('');
                   }}
+                  testID={testIDPrefix ? `${testIDPrefix}-suggestion-${skill}` : undefined}
                   accessibilityRole="button"
                   accessibilityLabel={`Add ${skill}`}
                 >
@@ -227,9 +232,11 @@ function SkillSearchSection({
 function ImpactExamplesEditor({
   projects,
   onChange,
+  testIDPrefix = 'cv-impact',
 }: {
   projects: ImpactProject[];
   onChange: (projects: ImpactProject[]) => void;
+  testIDPrefix?: string;
 }) {
   const updateProject = (index: number, patch: Partial<ImpactProject>) => {
     const next = [...projects];
@@ -247,6 +254,7 @@ function ImpactExamplesEditor({
             style={[styles.input, { marginBottom: 6, minHeight: 72, textAlignVertical: 'top' }]}
             value={project.description}
             onChangeText={(value) => updateProject(index, { description: value })}
+            testID={`${testIDPrefix}-description-${index + 1}`}
             placeholder="What did you build, improve, or ship?"
             placeholderTextColor="#9ca3af"
             multiline
@@ -257,6 +265,7 @@ function ImpactExamplesEditor({
             style={styles.input}
             value={project.scale ?? ''}
             onChangeText={(value) => updateProject(index, { scale: value || null })}
+            testID={`${testIDPrefix}-scale-${index + 1}`}
             placeholder="Scale or impact, optional"
             placeholderTextColor="#9ca3af"
             maxLength={50}
@@ -265,6 +274,7 @@ function ImpactExamplesEditor({
           <TouchableOpacity
             style={styles.removeProjectBtn}
             onPress={() => onChange(projects.filter((_, i) => i !== index))}
+            testID={`${testIDPrefix}-remove-${index + 1}`}
             accessibilityRole="button"
             accessibilityLabel={`Remove impact example ${index + 1}`}
           >
@@ -276,6 +286,7 @@ function ImpactExamplesEditor({
         <TouchableOpacity
           style={styles.addProjectBtn}
           onPress={() => onChange([...projects, { description: '', scale: null }])}
+          testID={`${testIDPrefix}-add-button`}
           accessibilityRole="button"
           accessibilityLabel="Add impact example"
         >
@@ -484,6 +495,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         <TouchableOpacity
           style={styles.uploadBtn}
           onPress={handleUpload}
+          testID="cv-upload-button"
           accessibilityRole="button"
           accessibilityLabel="Upload CV PDF"
         >
@@ -502,6 +514,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         <TouchableOpacity
           style={styles.manualBtn}
           onPress={onFillManually}
+          testID="cv-fill-manually-button"
           accessibilityRole="button"
           accessibilityLabel="Fill profile manually"
         >
@@ -611,6 +624,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
           onRemove={(skill) => setField('skills', profile.skills.filter((s) => s !== skill))}
           helper="These are your strongest skills and drive matching."
           required
+          testIDPrefix="cv-primary-skills"
         />
         <SkillSearchSection
           label="Secondary skills"
@@ -621,6 +635,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
           onAdd={(skill) => setField('secondary_skills', [...profile.secondary_skills, skill])}
           onRemove={(skill) => setField('secondary_skills', profile.secondary_skills.filter((s) => s !== skill))}
           helper="Optional breadth. Hirers can see these, but matching still uses primary skills."
+          testIDPrefix="cv-secondary-skills"
         />
 
         {/* Section 3: Links */}
@@ -642,6 +657,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         <ImpactExamplesEditor
           projects={profile.extracted_projects}
           onChange={(projects) => setField('extracted_projects', projects)}
+          testIDPrefix="cv-impact"
         />
 
         {profile.extracted_experience_timeline.length > 0 && (
@@ -660,6 +676,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         <TouchableOpacity
           style={styles.confirmRow}
           onPress={() => setConfirmed((v) => !v)}
+          testID="cv-confirm-checkbox"
           accessibilityRole="checkbox"
           accessibilityLabel="I confirm this information is accurate and represents my actual experience"
           accessibilityState={{ checked: confirmed }}
@@ -676,6 +693,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
           style={[styles.submitBtn, canSubmit && styles.submitBtnActive, !canSubmit && styles.submitBtnDisabled]}
           onPress={handleSubmit}
           disabled={!canSubmit}
+          testID="cv-save-profile-button"
           accessibilityRole="button"
           accessibilityLabel="Save profile"
           accessibilityState={{ disabled: !canSubmit }}

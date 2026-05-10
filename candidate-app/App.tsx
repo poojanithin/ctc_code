@@ -218,6 +218,7 @@ function AppContent(): React.JSX.Element {
             key={key}
             style={[styles.tabItem, activeTab === key && styles.tabItemActive]}
             onPress={() => setActiveTab(key)}
+            testID={`tab-${key}`}
             accessibilityRole="tab"
             accessibilityLabel={label}
             accessibilityState={{ selected: activeTab === key }}

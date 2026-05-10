@@ -4,61 +4,74 @@ name: Candidate Edit Profile Smoke
 - launchApp:
     clearState: true
 
-- assertVisible: "Sign Up tab"
-- tapOn: "Log In tab"
-- tapOn: "Email address"
-- inputText: ${CANDIDATE_EMAIL}
-- hideKeyboard
+- assertVisible:
+    id: "auth-signup-tab"
 - tapOn:
-    point: "50%,40%"
+    id: "auth-login-tab"
+- tapOn:
+    id: "auth-email-input"
+- inputText: ${CANDIDATE_EMAIL}
+- tapOn:
+    id: "auth-password-input"
 - inputText: ${CANDIDATE_PASSWORD}
-- tapOn: "Log in"
+- tapOn:
+    id: "auth-login-button"
 
 - extendedWaitUntil:
-    visible: "Roles"
+    visible:
+      id: "tab-swipe"
     timeout: 60000
 
-- tapOn: "Settings"
+- tapOn:
+    id: "tab-settings"
 - assertVisible: "Settings"
-- assertVisible: "What hirers see about you"
+- assertVisible:
+    id: "settings-hirer-preview"
 
-- tapOn: "Edit profile"
+- tapOn:
+    id: "settings-edit-profile-button"
 - extendedWaitUntil:
-    visible: "Primary skills"
+    visible:
+      id: "profile-primary-skills-search-input"
     timeout: 60000
 
 - scrollUntilVisible:
     element:
-      text: "Secondary skills"
+      id: "profile-secondary-skills-search-input"
     direction: DOWN
 
-- tapOn: "Search Secondary skills"
+- tapOn:
+    id: "profile-secondary-skills-search-input"
 - inputText: ${EDIT_PROFILE_SECONDARY_SKILL}
 - tapOn: ${EDIT_PROFILE_SECONDARY_SKILL}
 
 - scrollUntilVisible:
     element:
-      text: "Impact examples"
+      id: "profile-impact-add-button"
     direction: DOWN
 
-- tapOn: "Add impact example"
-- tapOn: "Impact example 1 description"
+- tapOn:
+    id: "profile-impact-add-button"
+- tapOn:
+    id: "profile-impact-description-1"
 - inputText: ${EDIT_PROFILE_IMPACT_DESCRIPTION}
-- tapOn: "Impact example 1 scale"
+- tapOn:
+    id: "profile-impact-scale-1"
 - inputText: ${EDIT_PROFILE_IMPACT_SCALE}
 
 - scrollUntilVisible:
     element:
-      text: "Save Profile"
+      id: "profile-save-button"
     direction: DOWN
 
-- tapOn: "Save Profile"
+- tapOn:
+    id: "profile-save-button"
 
 - extendedWaitUntil:
-    visible: "Settings"
+    visible:
+      id: "settings-hirer-preview"
     timeout: 60000
 
-- assertVisible: "What hirers see about you"
 - assertVisible: "Additional skills"
 - assertVisible: ${EDIT_PROFILE_SECONDARY_SKILL}
 - assertVisible: "Projects"
