@@ -29,7 +29,6 @@ name: Candidate Edit Profile Smoke
     element:
       text: "Secondary skills"
     direction: DOWN
-    maxSwipeCount: 8
 
 - tapOn: "Search Secondary skills"
 - inputText: ${EDIT_PROFILE_SECONDARY_SKILL}
@@ -39,7 +38,6 @@ name: Candidate Edit Profile Smoke
     element:
       text: "Impact examples"
     direction: DOWN
-    maxSwipeCount: 8
 
 - tapOn: "Add impact example"
 - tapOn: "Impact example 1 description"
@@ -51,7 +49,6 @@ name: Candidate Edit Profile Smoke
     element:
       text: "Save Profile"
     direction: DOWN
-    maxSwipeCount: 8
 
 - tapOn: "Save Profile"
 
