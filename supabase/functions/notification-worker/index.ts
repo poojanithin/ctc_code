@@ -93,6 +93,7 @@ type NotificationEvent =
   | RoleRepostedCandidateEvent
   | ShareLinkCreatedEvent
   | HirerApprovedEvent
+  | HirerSignupPendingEvent
   | CandidateWelcomeEvent
   | OutreachSentEvent
   | MatchCandidateEvent;
@@ -207,6 +208,14 @@ interface ShareLinkCreatedEvent {
 interface HirerApprovedEvent {
   event: "hirer_approved";
   hirer_id: string;
+}
+
+interface HirerSignupPendingEvent {
+  event: "hirer_signup_pending";
+  hirer_email: string;
+  company_name: string;
+  company_size: string;
+  industry: string;
 }
 
 interface CandidateWelcomeEvent {
@@ -489,6 +498,13 @@ function validateEventBody(
         return { valid: false, error: "hirer_approved requires: hirer_id.", status: 400 };
       }
       return { valid: true, event: { event: "hirer_approved", hirer_id: body.hirer_id } };
+    }
+
+    case "hirer_signup_pending": {
+      if (typeof body.hirer_email !== "string" || typeof body.company_name !== "string") {
+        return { valid: false, error: "hirer_signup_pending requires: hirer_email, company_name.", status: 400 };
+      }
+      return { valid: true, event: { event: "hirer_signup_pending", hirer_email: body.hirer_email, company_name: body.company_name, company_size: body.company_size ?? "", industry: body.industry ?? "" } };
     }
 
     case "candidate_welcome": {
@@ -1208,6 +1224,34 @@ async function handleHirerApproved(
 }
 
 /**
+ * Handle 'hirer_signup_pending' event.
+ * Send email to admin (founder@cutthecrapp.me): "New hirer signup pending approval"
+ */
+async function handleHirerSignupPending(
+  ev: HirerSignupPendingEvent
+): Promise<void> {
+  const ADMIN_EMAIL = "founder@cutthecrapp.me";
+  const subject = `🆕 New hirer signup: ${ev.company_name}`;
+
+  const htmlBody = `<!DOCTYPE html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;margin:0;padding:0;background:#f9fafb;">
+<div style="max-width:560px;margin:40px auto;background:#fff;border-radius:12px;border:1px solid #e5e7eb;padding:32px;">
+  <h1 style="margin:0 0 16px;font-size:20px;color:#111827;">New hirer signup — pending approval</h1>
+  <table style="width:100%;font-size:15px;color:#374151;border-collapse:collapse;">
+    <tr><td style="padding:8px 0;font-weight:600;">Email:</td><td style="padding:8px 0;">${ev.hirer_email}</td></tr>
+    <tr><td style="padding:8px 0;font-weight:600;">Company:</td><td style="padding:8px 0;">${ev.company_name}</td></tr>
+    <tr><td style="padding:8px 0;font-weight:600;">Size:</td><td style="padding:8px 0;">${ev.company_size || 'Not specified'}</td></tr>
+    <tr><td style="padding:8px 0;font-weight:600;">Industry:</td><td style="padding:8px 0;">${ev.industry || 'Not specified'}</td></tr>
+  </table>
+  <p style="margin:24px 0 0;font-size:14px;color:#6b7280;">Approve in Supabase Dashboard → hirers table → set approved_at.</p>
+</div>
+</body></html>`.trim();
+
+  const textBody = `New hirer signup pending approval:\n\nEmail: ${ev.hirer_email}\nCompany: ${ev.company_name}\nSize: ${ev.company_size || 'N/A'}\nIndustry: ${ev.industry || 'N/A'}\n\nApprove in Supabase Dashboard → hirers table → set approved_at.`;
+
+  await sendEmail(ADMIN_EMAIL, subject, htmlBody, textBody);
+}
+
+/**
  * Handle 'candidate_welcome' event.
  * Send email to candidate: "Welcome to CutTheCrapp"
  */
@@ -1532,6 +1576,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
       case "hirer_approved":
         await handleHirerApproved(serviceClient, ev);
+        break;
+
+      case "hirer_signup_pending":
+        await handleHirerSignupPending(ev as HirerSignupPendingEvent);
         break;
 
       case "candidate_welcome":

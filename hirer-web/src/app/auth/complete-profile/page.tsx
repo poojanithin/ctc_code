@@ -43,6 +43,22 @@ export default function CompleteProfilePage() {
         setError(insertErr.message);
         return;
       }
+
+      // Notify admin about new signup (fire-and-forget) — only if not auto-approved
+      if (!session.user.user_metadata?.auto_approved) {
+        fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/notification-worker`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+          body: JSON.stringify({
+            event: 'hirer_signup_pending',
+            hirer_email: session.user.email,
+            company_name,
+            company_size,
+            industry,
+          }),
+        }).catch(() => {});
+      }
+
       window.location.href = '/dashboard';
     } catch {
       setError('Network error. Please try again.');
