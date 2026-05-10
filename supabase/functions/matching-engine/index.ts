@@ -189,24 +189,6 @@ async function fetchCandidate(
   return candidate;
 }
 
-/** Fetch all active candidates. */
-async function fetchActiveCandidates(
-  serviceClient: ReturnType<typeof getServiceClient>
-): Promise<CandidateEligibilityData[]> {
-  const now = new Date().toISOString();
-  const { data, error } = await serviceClient
-    .from("candidates")
-    .select(
-      "id, role_category, skills, work_preference, city, country, region, location_flexibility, requires_visa_sponsorship, years_experience, profile_complete, last_active_at, selectivity_score, embedding"
-    )
-    .eq("is_active", true)
-    // Exclude candidates in CV cooldown (Req 23.6)
-    .or(`cv_cooldown_until.is.null,cv_cooldown_until.lte.${now}`);
-
-  if (error || !data) return [];
-  return data as CandidateEligibilityData[];
-}
-
 /** Fetch the assessment for a specific candidate-role pair. */
 async function fetchAssessment(
   serviceClient: ReturnType<typeof getServiceClient>,
@@ -651,8 +633,8 @@ async function processPair(
 
 /**
  * 'candidate_swipe' trigger:
- * Check this candidate against all active roles.
- * Called when a candidate swipes right on a role.
+ * Check this candidate against all active roles they have completed assessments for.
+ * Called when a candidate completes their assessment (MCQ + voice).
  */
 async function handleCandidateSwipe(
   serviceClient: ReturnType<typeof getServiceClient>,
@@ -684,108 +666,11 @@ async function handleCandidateSwipe(
   return { processed: roles.length, eligible: eligibleCount };
 }
 
-/**
- * 'role_posted' trigger:
- * Check all active candidates against this new role.
- * Called when a hirer posts a new role.
- */
-async function handleRolePosted(
-  serviceClient: ReturnType<typeof getServiceClient>,
-  roleId: string
-): Promise<{ processed: number; eligible: number }> {
-  const role = await fetchRole(serviceClient, roleId);
-  if (!role) {
-    console.warn(`handleRolePosted: role ${roleId} not found or inactive.`);
-    return { processed: 0, eligible: 0 };
-  }
-
-  const candidates = await fetchActiveCandidates(serviceClient);
-  let eligibleCount = 0;
-
-  for (const candidate of candidates) {
-    const { eligible } = await processPair(serviceClient, candidate, role);
-    if (eligible) eligibleCount++;
-  }
-
-  // Re-rank this role's queue once after processing all candidates
-  if (eligibleCount > 0) {
-    await reRankQueue(serviceClient, roleId);
-  }
-
-  return { processed: candidates.length, eligible: eligibleCount };
-}
-
-/**
- * 'assessment_gate' trigger:
- * Process all unprocessed assessment_gate_events rows.
- * Called by polling or webhook when assessments complete.
- */
-async function handleAssessmentGate(
-  serviceClient: ReturnType<typeof getServiceClient>
-): Promise<{ processed: number; eligible: number }> {
-  // Fetch all unprocessed gate events, ordered by passed_at ascending
-  const { data: events, error: eventsError } = await serviceClient
-    .from("assessment_gate_events")
-    .select("id, candidate_id, role_id")
-    .eq("processed", false)
-    .order("passed_at", { ascending: true });
-
-  if (eventsError || !events || events.length === 0) {
-    if (eventsError) {
-      console.error("assessment_gate_events fetch failed:", eventsError.message);
-    }
-    return { processed: 0, eligible: 0 };
-  }
-
-  const affectedRoles = new Set<string>();
-  let eligibleCount = 0;
-
-  for (const event of events as Array<{ id: string; candidate_id: string; role_id: string }>) {
-    const candidate = await fetchCandidate(serviceClient, event.candidate_id);
-    const role = await fetchRole(serviceClient, event.role_id);
-
-    if (!candidate || !role) {
-      // Mark as processed even if candidate/role is gone (deactivated/deleted)
-      await serviceClient
-        .from("assessment_gate_events")
-        .update({ processed: true })
-        .eq("id", event.id);
-      continue;
-    }
-
-    const { eligible } = await processPair(serviceClient, candidate, role);
-    if (eligible) {
-      eligibleCount++;
-      affectedRoles.add(role.id);
-    }
-
-    // Mark the gate event as processed
-    const { error: markError } = await serviceClient
-      .from("assessment_gate_events")
-      .update({ processed: true })
-      .eq("id", event.id);
-
-    if (markError) {
-      console.error(
-        `Failed to mark assessment_gate_event ${event.id} as processed:`,
-        markError.message
-      );
-    }
-  }
-
-  // Re-rank all affected roles
-  for (const roleId of affectedRoles) {
-    await reRankQueue(serviceClient, roleId);
-  }
-
-  return { processed: events.length, eligible: eligibleCount };
-}
-
 // ---------------------------------------------------------------------------
 // Request body validation
 // ---------------------------------------------------------------------------
 
-type TriggerType = "candidate_swipe" | "role_posted" | "assessment_gate";
+type TriggerType = "candidate_swipe";
 
 interface MatchingEngineRequest {
   trigger: TriggerType;
@@ -803,43 +688,28 @@ function validateRequestBody(
   }
 
   const body = raw as Record<string, unknown>;
-  const validTriggers: TriggerType[] = ["candidate_swipe", "role_posted", "assessment_gate"];
 
-  if (!body.trigger || !validTriggers.includes(body.trigger as TriggerType)) {
+  if (body.trigger !== "candidate_swipe") {
     return {
       valid: false,
-      error: `trigger must be one of: ${validTriggers.join(", ")}.`,
+      error: `trigger must be "candidate_swipe".`,
       status: 400,
     };
   }
 
-  const trigger = body.trigger as TriggerType;
-
-  if (trigger === "candidate_swipe") {
-    if (typeof body.candidate_id !== "string" || body.candidate_id.trim().length === 0) {
-      return {
-        valid: false,
-        error: "candidate_id is required for trigger 'candidate_swipe'.",
-        status: 400,
-      };
-    }
-  }
-
-  if (trigger === "role_posted") {
-    if (typeof body.role_id !== "string" || body.role_id.trim().length === 0) {
-      return {
-        valid: false,
-        error: "role_id is required for trigger 'role_posted'.",
-        status: 400,
-      };
-    }
+  if (typeof body.candidate_id !== "string" || body.candidate_id.trim().length === 0) {
+    return {
+      valid: false,
+      error: "candidate_id is required for trigger 'candidate_swipe'.",
+      status: 400,
+    };
   }
 
   return {
     valid: true,
     body: {
-      trigger,
-      candidate_id: typeof body.candidate_id === "string" ? body.candidate_id.trim() : undefined,
+      trigger: "candidate_swipe",
+      candidate_id: body.candidate_id.trim(),
       role_id: typeof body.role_id === "string" ? body.role_id.trim() : undefined,
     },
   };
@@ -915,13 +785,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
         result = await handleCandidateSwipe(serviceClient, candidate_id!);
         break;
 
-      case "role_posted":
-        result = await handleRolePosted(serviceClient, role_id!);
-        break;
-
-      case "assessment_gate":
-        result = await handleAssessmentGate(serviceClient);
-        break;
+      default:
+        return jsonResponse({ error: "Unknown trigger." }, 400);
     }
 
     console.info(`matching-engine complete: ${trigger}`, result);
