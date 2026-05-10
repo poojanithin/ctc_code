@@ -8,7 +8,9 @@ name: Candidate Edit Profile Smoke
 - tapOn: "Log In tab"
 - tapOn: "Email address"
 - inputText: ${CANDIDATE_EMAIL}
-- tapOn: "Password"
+- hideKeyboard
+- tapOn:
+    point: "50%,40%"
 - inputText: ${CANDIDATE_PASSWORD}
 - tapOn: "Log in"
 
