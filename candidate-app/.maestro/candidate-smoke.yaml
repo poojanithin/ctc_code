@@ -4,8 +4,8 @@ name: Candidate App Smoke
 - launchApp:
     clearState: true
 
-- assertVisible: "Sign Up"
-- tapOn: "Log In"
+- assertVisible: "Sign Up tab"
+- tapOn: "Log In tab"
 - tapOn: "Email address"
 - inputText: ${CANDIDATE_EMAIL}
 - tapOn: "Password"
