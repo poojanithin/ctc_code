@@ -85,8 +85,7 @@ export default function AuthPage() {
 
     // Invite token required for hirer signup
     if (!inviteToken) {
-      setError('Signup is invite-only. You need a valid invite link to create an account.');
-      return;
+      // No invite — open signup, account will be pending admin approval
     }
 
     setLoading(true);
@@ -94,16 +93,21 @@ export default function AuthPage() {
     setSuccess(null);
 
     try {
-      // Step 0: Validate invite token
-      const validateRes = await fetch(edgeFunctionUrl('validate-invite'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '' },
-        body: JSON.stringify({ token: inviteToken, email: email.trim().toLowerCase() }),
-      });
-      const validateBody = await validateRes.json().catch(() => ({}));
-      if (!validateRes.ok || !validateBody.valid) {
-        setError(validateBody.error || 'Invalid invite token. Contact us for access.');
-        return;
+      // Step 0: If invite token provided, validate it (auto-approve on success)
+      let autoApproved = false;
+      if (inviteToken) {
+        const validateRes = await fetch(edgeFunctionUrl('validate-invite'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '' },
+          body: JSON.stringify({ token: inviteToken, email: email.trim().toLowerCase() }),
+        });
+        const validateBody = await validateRes.json().catch(() => ({}));
+        if (!validateRes.ok || !validateBody.valid) {
+          setError(validateBody.error || 'Invalid invite token. You can still sign up — your account will be reviewed.');
+          // Don't return — let them sign up without the invite (pending approval)
+        } else {
+          autoApproved = true;
+        }
       }
 
       // Step 1: Create auth user
@@ -111,7 +115,7 @@ export default function AuthPage() {
         email: email.trim().toLowerCase(),
         password,
         options: {
-          data: { role: 'hirer' },
+          data: { role: 'hirer', auto_approved: autoApproved },
           emailRedirectTo: `${window.location.origin}/auth/callback`,
         },
       });
@@ -140,9 +144,11 @@ export default function AuthPage() {
 
       if (!signUpData.session) {
         // Email confirmation required for new user
-        setSuccess(
-          'Check your inbox for a confirmation link. Once confirmed, come back and log in.'
-        );
+        if (autoApproved) {
+          setSuccess('Check your inbox for a confirmation link. Once confirmed, come back and log in.');
+        } else {
+          setSuccess('Account created! Check your inbox to confirm your email. Your account will be reviewed and activated within 24 hours.');
+        }
         setTab('login');
         return;
       }
@@ -259,13 +265,13 @@ export default function AuthPage() {
 
         <form onSubmit={handleSubmit} noValidate>
           {tab === 'signup' && !inviteToken && (
-            <div className="rounded-[var(--radius-md)] p-3.5 mb-4 text-sm" style={{ background: '#FEF3C7', border: '0.5px solid #F59E0B', color: '#92400E' }}>
-              Signup is invite-only. You need an invite link to create an account. Already have an account? <button type="button" className="bg-transparent border-none cursor-pointer font-semibold p-0 underline" style={{ color: '#92400E' }} onClick={() => setTab('login')}>Log in</button>
+            <div className="rounded-[var(--radius-md)] p-3.5 mb-4 text-sm" style={{ background: '#F0F9FF', border: '0.5px solid #BAE6FD', color: '#0369A1' }}>
+              Create your account. We review new signups and activate them within 24 hours.
             </div>
           )}
           {tab === 'signup' && inviteToken && (
             <div className="rounded-[var(--radius-md)] p-3.5 mb-4 text-sm" style={{ background: 'var(--teal-light)', border: '0.5px solid var(--teal)', color: 'var(--teal-dark)' }}>
-              ✓ Valid invite link detected. Create your account below.
+              ✓ Invite link detected. Your account will be activated immediately.
             </div>
           )}
           {success && (

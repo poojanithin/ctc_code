@@ -240,6 +240,7 @@ export default function DashboardPage() {
   const [reviewedCount, setReviewedCount] = useState(0); // tracks how many candidates have been reviewed this session
   const [matches, setMatches] = useState<MatchRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [pendingApproval, setPendingApproval] = useState(false);
   const [deciding, setDeciding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [roleSkills, setRoleSkills] = useState<{ required: string[]; niceToHave: string[] }>({ required: [], niceToHave: [] });
@@ -468,11 +469,18 @@ export default function DashboardPage() {
 
       const { data: hirerData } = await supabase
         .from('hirers')
-        .select('id')
+        .select('id, approved_at')
         .eq('auth_user_id', session.user.id)
         .single();
 
       if (!hirerData) { window.location.href = '/onboarding'; return; }
+
+      // Check if hirer is approved
+      if (!hirerData.approved_at) {
+        setPendingApproval(true);
+        setLoading(false);
+        return;
+      }
 
       setHirerId(hirerData.id);
       // Fire login timestamp update (non-blocking)
@@ -788,6 +796,29 @@ export default function DashboardPage() {
     </div>
   );
   if (error) return <div className="flex flex-col items-center justify-center min-h-screen gap-4"><p className="text-red-600">{error}</p><button onClick={init} className="rounded-[var(--radius-md)] px-4 py-2 text-sm font-medium" style={{ background: 'var(--teal)', color: 'white' }}>Retry</button></div>;
+
+  if (pendingApproval) return (
+    <div className="min-h-screen flex items-center justify-center" style={{ background: 'var(--bg-tertiary)' }}>
+      <div className="bg-white rounded-[var(--radius-lg)] p-10 max-w-md text-center" style={{ border: '0.5px solid var(--border)' }}>
+        <div className="w-14 h-14 rounded-full mx-auto mb-4 flex items-center justify-center" style={{ background: '#F0F9FF' }}>
+          <span className="text-2xl">⏳</span>
+        </div>
+        <h1 className="font-syne text-xl font-extrabold m-0 mb-2">Account under review</h1>
+        <p className="text-sm text-gray-600 m-0 mb-4 leading-relaxed">
+          Thanks for signing up! We review new accounts to ensure quality for both hirers and candidates. You&apos;ll receive an email once your account is activated — usually within 24 hours.
+        </p>
+        <p className="text-xs text-gray-400 m-0 mb-6">
+          Have an invite link? <a href="/auth" className="underline" style={{ color: 'var(--teal)' }}>Sign up with it</a> for instant access.
+        </p>
+        <button
+          onClick={async () => { await supabase.auth.signOut(); window.location.href = '/auth'; }}
+          className="text-xs text-gray-400 bg-transparent border-none cursor-pointer hover:text-gray-600"
+        >
+          Log out
+        </button>
+      </div>
+    </div>
+  );
 
   // -------------------------------------------------------------------------
   // Candidate Detail View

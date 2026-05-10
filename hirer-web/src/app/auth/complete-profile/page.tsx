@@ -35,6 +35,8 @@ export default function CompleteProfilePage() {
         company_size,
         industry,
         contact_email: session.user.email,
+        // Auto-approve if user signed up with a valid invite token
+        ...(session.user.user_metadata?.auto_approved ? { approved_at: new Date().toISOString() } : {}),
       });
 
       if (insertErr) {
