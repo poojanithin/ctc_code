@@ -192,24 +192,27 @@ async function handleCreateMcq(
 
   const body = validation.body;
 
-  // Insert using hirer-scoped client — RLS enforces hirer_id ownership
-  const { data, error } = await hirerClient
-    .from("question_bank")
+  // Insert using service client into questions table (canonical source)
+  const serviceClient = getServiceClient();
+  const { data, error } = await serviceClient
+    .from("questions")
     .insert({
       hirer_id: hirerId,
-      question_text: body.question_text.trim(),
+      text: body.question_text.trim(),
       option_a: body.option_a.trim(),
       option_b: body.option_b.trim(),
       option_c: body.option_c.trim(),
       option_d: body.option_d.trim(),
       correct_answer: body.correct_answer,
-      tag: body.tag.trim(),
+      tags: [body.tag.trim()],
+      source: 'hirer_custom',
+      status: 'approved',
     })
     .select("id")
     .single();
 
   if (error || !data) {
-    console.error("question_bank insert error:", error?.message);
+    console.error("questions insert error:", error?.message);
     captureException(error, { functionName: 'question-bank' });
     return jsonResponse({ error: "Failed to save question." }, 500);
   }

@@ -288,6 +288,42 @@ export function validateProfileBody(raw: unknown): ValidationOutcome {
   }
 
   // -------------------------------------------------------------------------
+  // Scoring fields — optional but validated if present
+  // -------------------------------------------------------------------------
+  if (body.extracted_scale !== undefined && body.extracted_scale !== null) {
+    if (typeof body.extracted_scale !== "string") {
+      return { valid: false, status: 400, error: "extracted_scale must be a string." };
+    }
+  }
+
+  if (body.extracted_experience_timeline !== undefined && body.extracted_experience_timeline !== null) {
+    if (!Array.isArray(body.extracted_experience_timeline)) {
+      return { valid: false, status: 400, error: "extracted_experience_timeline must be an array." };
+    }
+    for (const entry of body.extracted_experience_timeline) {
+      if (!entry || typeof entry !== "object") {
+        return { valid: false, status: 400, error: "Each experience entry must be an object with domain and years." };
+      }
+      if (typeof (entry as Record<string, unknown>).domain !== "string") {
+        return { valid: false, status: 400, error: "experience_timeline entry must have a string domain." };
+      }
+      if (typeof (entry as Record<string, unknown>).years !== "number") {
+        return { valid: false, status: 400, error: "experience_timeline entry must have a numeric years." };
+      }
+    }
+  }
+
+  if (body.leadership_signals !== undefined && body.leadership_signals !== null) {
+    if (typeof body.leadership_signals !== "object" || Array.isArray(body.leadership_signals)) {
+      return { valid: false, status: 400, error: "leadership_signals must be an object." };
+    }
+    const ls = body.leadership_signals as Record<string, unknown>;
+    if (ls.team_size_managed !== undefined && typeof ls.team_size_managed !== "number") {
+      return { valid: false, status: 400, error: "leadership_signals.team_size_managed must be a number." };
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // All checks passed
   // -------------------------------------------------------------------------
   return {

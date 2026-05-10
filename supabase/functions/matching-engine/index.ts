@@ -3,15 +3,12 @@
  *
  * POST /matching-engine
  * Body: {
- *   trigger: 'candidate_swipe' | 'role_posted' | 'assessment_gate',
- *   candidate_id?: string,   // required for 'candidate_swipe'
- *   role_id?: string,        // required for 'role_posted'
+ *   trigger: 'candidate_swipe',
+ *   candidate_id: string,
  * }
  *
  * Trigger semantics:
- *   'candidate_swipe'   — check this candidate against all active roles
- *   'role_posted'       — check all eligible candidates against this new role
- *   'assessment_gate'   — process all unprocessed assessment_gate_events rows
+ *   'candidate_swipe' — check this candidate against all active roles
  *
  * For each eligible candidate-role pair:
  *   1. Run eligibility check (all 6 criteria must pass)

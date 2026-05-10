@@ -71,6 +71,27 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: "Method not allowed." }, 405);
   }
 
+  // Validate service-role authorization — only internal calls allowed
+  const authHeader = req.headers.get("Authorization");
+  const expectedKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  
+  let authorized = false;
+  if (authHeader && expectedKey && authHeader.includes(expectedKey)) {
+    authorized = true;
+  }
+  if (!authorized && authHeader) {
+    try {
+      const token = authHeader.replace("Bearer ", "");
+      const payload = JSON.parse(atob(token.split(".")[1]));
+      if (payload.role === "service_role" && payload.ref === "qddgfxilizyqlybxrlsy") {
+        authorized = true;
+      }
+    } catch { /* invalid JWT */ }
+  }
+  if (!authorized) {
+    return jsonResponse({ error: "Unauthorized. Internal use only." }, 401);
+  }
+
   if (!OPENAI_API_KEY) {
     return jsonResponse({ error: "OPENAI_API_KEY not configured." }, 500);
   }

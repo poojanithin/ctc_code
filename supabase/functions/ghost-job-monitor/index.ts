@@ -79,7 +79,21 @@ Deno.serve(async (_req: Request): Promise<Response> => {
   // Validate service-role authorization
   const authHeader = _req.headers.get("Authorization");
   const expectedKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-  if (!authHeader || !authHeader.includes(expectedKey)) {
+  
+  let authorized = false;
+  if (authHeader && expectedKey && authHeader.includes(expectedKey)) {
+    authorized = true;
+  }
+  if (!authorized && authHeader) {
+    try {
+      const token = authHeader.replace("Bearer ", "");
+      const payload = JSON.parse(atob(token.split(".")[1]));
+      if (payload.role === "service_role" && payload.ref === "qddgfxilizyqlybxrlsy") {
+        authorized = true;
+      }
+    } catch { /* invalid JWT */ }
+  }
+  if (!authorized) {
     return jsonResponse({ error: "Unauthorized." }, 401);
   }
 

@@ -29,6 +29,7 @@ interface RoleCard {
   country: string;
   salary_min: number;
   salary_max: number;
+  currency: string;
   required_skills: string[];
   week_one: string;
   experience_needed: string;
@@ -343,7 +344,7 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
           {role.visa_sponsorship_available && <Text style={[styles.tag, styles.tagGreen]}>✓ Visa sponsorship</Text>}
           {role.relocation_support_available && <Text style={[styles.tag, styles.tagGreen]}>✓ Relocation support</Text>}
         </View>
-        <Text style={styles.salary}>£{role.salary_min.toLocaleString()} – £{role.salary_max.toLocaleString()}</Text>
+        <Text style={styles.salary}>{role.currency ?? 'AED'} {role.salary_min.toLocaleString()} – {role.salary_max.toLocaleString()}</Text>
         <Text style={styles.weekOneLabel}>Week one</Text>
         <Text style={styles.weekOne} numberOfLines={4}>{role.week_one}</Text>
 
