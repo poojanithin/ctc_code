@@ -1,0 +1,66 @@
+appId: com.cuthecrap.candidate
+name: Candidate Edit Profile Smoke
+---
+- launchApp:
+    clearState: true
+
+- assertVisible: "Sign Up"
+- tapOn: "Log In"
+- tapOn: "Email address"
+- inputText: ${CANDIDATE_EMAIL}
+- tapOn: "Password"
+- inputText: ${CANDIDATE_PASSWORD}
+- tapOn: "Log in"
+
+- extendedWaitUntil:
+    visible: "Roles"
+    timeout: 60000
+
+- tapOn: "Settings"
+- assertVisible: "Settings"
+- assertVisible: "What hirers see about you"
+
+- tapOn: "Edit profile"
+- extendedWaitUntil:
+    visible: "Primary skills"
+    timeout: 60000
+
+- scrollUntilVisible:
+    element:
+      text: "Secondary skills"
+    direction: DOWN
+    maxSwipeCount: 8
+
+- tapOn: "Search Secondary skills"
+- inputText: ${EDIT_PROFILE_SECONDARY_SKILL}
+- tapOn: ${EDIT_PROFILE_SECONDARY_SKILL}
+
+- scrollUntilVisible:
+    element:
+      text: "Impact examples"
+    direction: DOWN
+    maxSwipeCount: 8
+
+- tapOn: "Add impact example"
+- tapOn: "Impact example 1 description"
+- inputText: ${EDIT_PROFILE_IMPACT_DESCRIPTION}
+- tapOn: "Impact example 1 scale"
+- inputText: ${EDIT_PROFILE_IMPACT_SCALE}
+
+- scrollUntilVisible:
+    element:
+      text: "Save Profile"
+    direction: DOWN
+    maxSwipeCount: 8
+
+- tapOn: "Save Profile"
+
+- extendedWaitUntil:
+    visible: "Settings"
+    timeout: 60000
+
+- assertVisible: "What hirers see about you"
+- assertVisible: "Additional skills"
+- assertVisible: ${EDIT_PROFILE_SECONDARY_SKILL}
+- assertVisible: "Projects"
+- assertVisible: ${EDIT_PROFILE_IMPACT_DESCRIPTION}
