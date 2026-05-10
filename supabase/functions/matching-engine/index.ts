@@ -865,7 +865,24 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // -------------------------------------------------------------------------
   const authHeader = req.headers.get("Authorization");
   const expectedKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-  if (!authHeader || !authHeader.includes(expectedKey)) {
+  
+  let authorized = false;
+  if (authHeader && expectedKey && authHeader.includes(expectedKey)) {
+    authorized = true;
+  }
+  // Fallback: check if the JWT in the header has role=service_role
+  if (!authorized && authHeader) {
+    try {
+      const token = authHeader.replace("Bearer ", "");
+      const payload = JSON.parse(atob(token.split(".")[1]));
+      if (payload.role === "service_role" && payload.ref === "qddgfxilizyqlybxrlsy") {
+        authorized = true;
+      }
+    } catch {
+      // Invalid JWT format — not authorized
+    }
+  }
+  if (!authorized) {
     return jsonResponse({ error: "Unauthorized. Internal use only." }, 401);
   }
 
