@@ -533,6 +533,13 @@ export default function AuthScreen(): React.JSX.Element {
             </Text>
           </TouchableOpacity>
         </View>
+
+        <Text style={styles.legalText}>
+          By using CutTheCrapp, you agree to our{' '}
+          <Text style={styles.legalLink} onPress={() => Linking.openURL('https://cutthecrapp.me/terms')}>Terms of Service</Text>
+          {' '}and{' '}
+          <Text style={styles.legalLink} onPress={() => Linking.openURL('https://cutthecrapp.me/privacy')}>Privacy Policy</Text>.
+        </Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -766,5 +773,16 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: ACCENT_COLOR,
     fontWeight: '600',
+  },
+  legalText: {
+    fontSize: 11,
+    color: '#9ca3af',
+    textAlign: 'center',
+    marginTop: 16,
+    lineHeight: 16,
+  },
+  legalLink: {
+    color: '#6b7280',
+    textDecorationLine: 'underline',
   },
 });

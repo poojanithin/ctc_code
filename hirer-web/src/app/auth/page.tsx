@@ -360,6 +360,13 @@ export default function AuthPage() {
             {tab === 'signup' ? 'Log In' : 'Sign Up'}
           </button>
         </p>
+
+        <p className="text-center text-xs text-gray-400 m-0 mt-4 font-figtree">
+          By using CutTheCrapp, you agree to our{' '}
+          <a href="https://cutthecrapp.me/terms" target="_blank" rel="noopener noreferrer" className="underline text-gray-400 hover:text-gray-600">Terms of Service</a>
+          {' '}and{' '}
+          <a href="https://cutthecrapp.me/privacy" target="_blank" rel="noopener noreferrer" className="underline text-gray-400 hover:text-gray-600">Privacy Policy</a>.
+        </p>
       </div>
     </main>
   );
