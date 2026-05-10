@@ -34,7 +34,6 @@ export async function middleware(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser()
 
-  console.log('[Middleware] path:', request.nextUrl.pathname, '| user:', user?.email || 'none', '| cookies:', request.cookies.getAll().map(c => c.name).join(', '))
 
   const path = request.nextUrl.pathname
   const isAuthPath = path === '/auth' || path.startsWith('/auth/')
