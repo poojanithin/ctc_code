@@ -11,20 +11,22 @@ It uses an existing candidate account with a complete profile. That keeps the sm
 Run the broad smoke:
 
 ```bash
-CANDIDATE_EMAIL="candidate-test@example.com" \
-CANDIDATE_PASSWORD="your-password" \
-maestro test candidate-app/.maestro/candidate-smoke.yaml
+maestro test \
+  -e CANDIDATE_EMAIL="candidate-test@example.com" \
+  -e CANDIDATE_PASSWORD="your-password" \
+  candidate-app/.maestro/candidate-smoke.yaml
 ```
 
 Run the edit-profile smoke:
 
 ```bash
-CANDIDATE_EMAIL="candidate-test@example.com" \
-CANDIDATE_PASSWORD="your-password" \
-EDIT_PROFILE_SECONDARY_SKILL="React Native" \
-EDIT_PROFILE_IMPACT_DESCRIPTION="Built a real-time booking workflow that reduced manual review time by 40%." \
-EDIT_PROFILE_IMPACT_SCALE="10k monthly users" \
-maestro test candidate-app/.maestro/candidate-edit-profile.yaml
+maestro test \
+  -e CANDIDATE_EMAIL="candidate-test@example.com" \
+  -e CANDIDATE_PASSWORD="your-password" \
+  -e EDIT_PROFILE_SECONDARY_SKILL="React Native" \
+  -e EDIT_PROFILE_IMPACT_DESCRIPTION="Built a real-time booking workflow that reduced manual review time by 40%." \
+  -e EDIT_PROFILE_IMPACT_SCALE="10k monthly users" \
+  candidate-app/.maestro/candidate-edit-profile.yaml
 ```
 
 Simulator setup:
