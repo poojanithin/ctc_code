@@ -47,6 +47,12 @@ export default function AuthPage() {
         setTab('signup');
       }
 
+      // Read tab param from URL (e.g. ?tab=login)
+      const tabParam = params.get('tab');
+      if (tabParam === 'login') {
+        setTab('login');
+      }
+
       if (params.get('confirmed') === 'true') {
         setTab('login');
         setSuccess('Email confirmed. You can now log in.');
