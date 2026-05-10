@@ -191,6 +191,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
     ...(body.portfolio_url ? { portfolio_url: body.portfolio_url } : {}),
     ...(body.github_url ? { github_url: body.github_url } : {}),
     ...(body.linkedin_url ? { linkedin_url: body.linkedin_url } : {}),
+    // extracted_projects: persist if provided, otherwise leave unchanged
+    ...(body.extracted_projects !== undefined ? { extracted_projects: body.extracted_projects } : {}),
   };
 
   const { data: candidateData, error: candidateError } = await userClient

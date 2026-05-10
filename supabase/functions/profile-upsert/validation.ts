@@ -36,6 +36,7 @@ export interface ProfileUpsertBody {
   portfolio_url?: string;
   github_url?: string;
   linkedin_url?: string;
+  extracted_projects?: Array<{ description: string; scale: string | null }>;
   [key: string]: unknown;
 }
 
@@ -231,6 +232,37 @@ export function validateProfileBody(raw: unknown): ValidationOutcome {
           status: 400,
           error: `${urlField} must be a valid URL starting with https://.`,
         };
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 7. extracted_projects — optional array of max 3 items
+  //    Each item: { description: string (max 200 chars), scale: string | null }
+  // -------------------------------------------------------------------------
+  if (body.extracted_projects !== undefined && body.extracted_projects !== null) {
+    if (!Array.isArray(body.extracted_projects)) {
+      return { valid: false, status: 400, error: "extracted_projects must be an array." };
+    }
+    if (body.extracted_projects.length > 3) {
+      return { valid: false, status: 400, error: "extracted_projects can have at most 3 items." };
+    }
+    for (let i = 0; i < body.extracted_projects.length; i++) {
+      const proj = body.extracted_projects[i] as Record<string, unknown>;
+      if (!proj || typeof proj !== "object" || Array.isArray(proj)) {
+        return { valid: false, status: 400, error: `extracted_projects[${i}] must be an object with { description, scale }.` };
+      }
+      if (typeof proj.description !== "string" || proj.description.trim().length === 0) {
+        return { valid: false, status: 400, error: `extracted_projects[${i}].description must be a non-empty string.` };
+      }
+      if (proj.description.length > 200) {
+        return { valid: false, status: 400, error: `extracted_projects[${i}].description must be 200 characters or fewer.` };
+      }
+      if (proj.scale !== null && proj.scale !== undefined && typeof proj.scale !== "string") {
+        return { valid: false, status: 400, error: `extracted_projects[${i}].scale must be a string or null.` };
+      }
+      if (typeof proj.scale === "string" && proj.scale.length > 50) {
+        return { valid: false, status: 400, error: `extracted_projects[${i}].scale must be 50 characters or fewer.` };
       }
     }
   }
