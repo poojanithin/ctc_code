@@ -7,14 +7,15 @@
  * KEEPS: uvhireee@gmail.com auth user + hirers row
  * WIPES: all roles, candidates, applications, assessments, review_queue, matches, match_relays
  */
+require('dotenv').config({ path: __dirname + '/.env.test' });
 const { createClient } = require('@supabase/supabase-js');
 
 const svc = createClient(
-  'https://qddgfxilizyqlybxrlsy.supabase.co',
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFkZGdmeGlsaXp5cWx5YnhybHN5Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3NzYzNTEzMiwiZXhwIjoyMDkzMjExMTMyfQ.RSiH8MhJ0iA9txvxKHwDIPWTqtulElMQnHnCSY46Y_A'
+  process.env.SUPABASE_URL,
+  process.env.SUPABASE_SERVICE_ROLE_KEY
 );
 
-const HIRER_ID = '4e674385-8b85-4fbf-a02d-2850a1c16fff';
+const HIRER_ID = process.env.HIRER_ID;
 
 async function wipeData() {
   console.log('🧹 Wiping existing data...');

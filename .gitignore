@@ -18,3 +18,6 @@ node_modules/
 .expo/
 .next/
 .env.sentry-build-plugin
+
+# Test secrets
+supabase/tests/.env.test
