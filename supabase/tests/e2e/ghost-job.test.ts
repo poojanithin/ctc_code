@@ -353,6 +353,7 @@ describeE2E('Ghost Job Detection', () => {
         team_size: '5-10',
         mcq_question_ids: mcqQuestionIds,
         voice_question: 'Describe a technical challenge you solved.',
+        private_job_context: 'We are hiring a senior engineer to build our next-generation data pipeline. The role requires deep experience with TypeScript and Node.js in production environments. Candidates should have shipped systems processing millions of events per day. Experience with PostgreSQL query optimization and schema design is essential. The team is fully remote and operates across European and Middle Eastern time zones. We value ownership, clear async communication, and iterative delivery. This is a high-impact role with direct visibility to the founding team.',
         reposted_from: originalRoleId,
       }),
     });
@@ -413,6 +414,7 @@ describeE2E('Ghost Job Detection', () => {
         team_size: '5-10',
         mcq_question_ids: mcqQuestionIds,
         voice_question: 'Describe a technical challenge you solved.',
+        private_job_context: 'We are hiring a senior engineer to build our next-generation data pipeline. The role requires deep experience with TypeScript and Node.js in production environments. Candidates should have shipped systems processing millions of events per day. Experience with PostgreSQL query optimization and schema design is essential. The team is fully remote and operates across European and Middle Eastern time zones. We value ownership, clear async communication, and iterative delivery. This is a high-impact role with direct visibility to the founding team.',
         reposted_from: originalRoleId,
       }),
     });
@@ -474,6 +476,7 @@ describeE2E('Ghost Job Detection', () => {
         team_size: '5-10',
         mcq_question_ids: mcqQuestionIds,
         voice_question: 'Describe a technical challenge you solved.',
+        private_job_context: 'We are hiring a senior engineer to build our next-generation data pipeline. The role requires deep experience with TypeScript and Node.js in production environments. Candidates should have shipped systems processing millions of events per day. Experience with PostgreSQL query optimization and schema design is essential. The team is fully remote and operates across European and Middle Eastern time zones. We value ownership, clear async communication, and iterative delivery. This is a high-impact role with direct visibility to the founding team.',
         reposted_from: originalRoleId,
         gate_override: true,
       }),
