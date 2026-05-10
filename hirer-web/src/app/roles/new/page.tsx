@@ -450,15 +450,20 @@ export default function NewRolePage() {
         {/* ----------------------------------------------------------------- */}
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1.5">
-            Private job context <span className="text-gray-400">(500–1000 chars, optional)</span>
+            Private job context * <span className="text-gray-400">(500–1000 chars, used for AI matching)</span>
           </label>
+          <p className="text-xs text-gray-500 mb-2">Describe the role in detail — team dynamics, challenges, tech stack context, what success looks like. This is never shown to candidates but powers the AI matching.</p>
           <textarea
             value={form.private_job_context}
             onChange={(e) => updateField('private_job_context', e.target.value)}
             className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
-            rows={4}
-            placeholder="Internal context for AI matching — not shown to candidates..."
+            rows={5}
+            required
+            minLength={500}
+            maxLength={1000}
+            placeholder="Describe the role context in detail for AI matching (500-1000 chars)..."
           />
+          <p className="text-xs text-gray-400 mt-1">{form.private_job_context.length}/1000</p>
         </div>
 
         {/* ----------------------------------------------------------------- */}

@@ -78,49 +78,37 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
 
       const { data: candidateData } = await supabase
         .from('candidates')
-        .select('id, skills, city')
+        .select('id, city')
         .eq('auth_user_id', session.user.id)
         .single();
 
-      const candidateSkills: string[] = (candidateData?.skills ?? []) as string[];
+      if (!candidateData) { setError('Profile not found.'); setLoading(false); return; }
+
       const candidateCity: string = (candidateData?.city ?? '') as string;
 
-      // Exclude roles already applied to (any direction recorded in DB)
-      const { data: appliedData } = candidateData
-        ? await supabase
-            .from('applications')
-            .select('role_id')
-            .eq('candidate_id', candidateData.id)
-        : { data: [] };
+      // Use vector-ranked RPC — returns roles sorted by cosine similarity,
+      // filtered by each role's similarity_threshold, excludes already-applied
+      const { data, error: rpcErr } = await supabase
+        .rpc('get_candidate_swipe_roles', {
+          p_candidate_id: candidateData.id,
+          p_limit: 30,
+        });
 
-      const appliedRoleIds = new Set((appliedData ?? []).map((a: { role_id: string }) => a.role_id));
-
-      let query = supabase
-        .from('roles')
-        .select('id,title,category,work_preference,city,country,salary_min,salary_max,required_skills,week_one,experience_needed,visa_sponsorship_available,relocation_support_available,posted_at,expires_at')
-        .eq('is_active', true)
-        .limit(30);
-
-      const { data, error: dbErr } = await query;
-      if (dbErr) {
-        setError(`Failed to load roles: ${dbErr.message}`);
+      if (rpcErr) {
+        setError(`Failed to load roles: ${rpcErr.message}`);
         setLoading(false);
         return;
       }
 
-      const rolesWithMatch = ((data ?? []) as RoleCard[])
-        // Exclude already applied and locally dismissed
-        .filter(role => !appliedRoleIds.has(role.id) && !dismissedIds.current.has(role.id))
-        .map((role) => {
-          const requiredLower = role.required_skills.map(s => s.toLowerCase());
-          const candidateLower = candidateSkills.map(s => s.toLowerCase());
-          const overlap = requiredLower.filter(s => candidateLower.includes(s)).length;
-          const match_pct = requiredLower.length > 0
-            ? Math.round((overlap / requiredLower.length) * 100)
-            : 0;
-          return { ...role, match_pct, candidateCity };
-        })
-        .filter(role => role.match_pct >= 40);
+      const rolesWithMatch = ((data ?? []) as (RoleCard & { match_score: number })[])
+        // Exclude locally dismissed (session-only, not persisted)
+        .filter(role => !dismissedIds.current.has(role.id))
+        .map((role) => ({
+          ...role,
+          // match_score from DB is 0-1, convert to percentage for display
+          match_pct: Math.round((role.match_score ?? 0) * 100),
+          candidateCity,
+        }));
 
       setRoles(rolesWithMatch);
       setCardIndex(0);

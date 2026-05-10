@@ -271,7 +271,41 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   // -------------------------------------------------------------------------
-  // 5. Return success
+  // 5. Generate candidate embedding for vector matching (fire-and-forget)
+  //    Combines skills, experience, projects into a text representation
+  //    and calls embed-text to store the embedding on the candidates row.
+  // -------------------------------------------------------------------------
+  if (profileComplete) {
+    const embeddingText = [
+      `Role: ${body.role_category}`,
+      `Skills: ${body.skills.join(', ')}`,
+      ...(body.secondary_skills ? [`Secondary: ${body.secondary_skills.join(', ')}`] : []),
+      `Experience: ${body.years_experience} years`,
+      `Work preference: ${body.work_preference}`,
+      ...(body.what_you_want_next ? [`Goals: ${body.what_you_want_next}`] : []),
+      ...(body.extracted_projects ? body.extracted_projects.map((p: { description: string }) => p.description) : []),
+    ].join('. ');
+
+    const EMBED_URL = `${SUPABASE_URL}/functions/v1/embed-text`;
+    fetch(EMBED_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+      body: JSON.stringify({
+        text: embeddingText,
+        target_table: "candidates",
+        target_id: candidateId,
+        column: "embedding",
+      }),
+    }).catch((err: Error) =>
+      console.error("profile-upsert: embed-text fire-and-forget failed:", err.message)
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // 6. Return success
   // -------------------------------------------------------------------------
   return jsonResponse(
     {

@@ -328,27 +328,26 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
   }
 
   // -------------------------------------------------------------------------
-  // private_job_context — optional; if provided, 500-1000 chars — Requirement 27.1
+  // private_job_context — MANDATORY; 500-1000 chars — Requirement 27.1
+  // Used to generate jd_embedding for vector matching in candidate swipe stack.
   // -------------------------------------------------------------------------
-  if (body.private_job_context !== undefined && body.private_job_context !== null && body.private_job_context !== "") {
-    if (typeof body.private_job_context !== "string") {
-      return { valid: false, status: 400, error: "private_job_context must be a string." };
-    }
-    const trimmed = (body.private_job_context as string).trim();
-    if (trimmed.length > 0 && trimmed.length < 500) {
-      return {
-        valid: false,
-        status: 400,
-        error: "private_job_context must be at least 500 characters if provided.",
-      };
-    }
-    if (trimmed.length > 1000) {
-      return {
-        valid: false,
-        status: 400,
-        error: "private_job_context must not exceed 1000 characters.",
-      };
-    }
+  if (!isNonEmptyString(body.private_job_context)) {
+    return { valid: false, status: 400, error: "private_job_context is required (500-1000 characters). This is used for AI matching." };
+  }
+  const trimmedContext = (body.private_job_context as string).trim();
+  if (trimmedContext.length < 500) {
+    return {
+      valid: false,
+      status: 400,
+      error: "private_job_context must be at least 500 characters.",
+    };
+  }
+  if (trimmedContext.length > 1000) {
+    return {
+      valid: false,
+      status: 400,
+      error: "private_job_context must not exceed 1000 characters.",
+    };
   }
 
   // -------------------------------------------------------------------------
