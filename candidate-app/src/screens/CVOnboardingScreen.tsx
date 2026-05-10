@@ -25,6 +25,9 @@ const ROLE_CATEGORIES = ['Engineering','Design','Product','Marketing','Operation
 const YEARS_EXPERIENCE = ['0-2','3-5','6-10','10+'] as const;
 const WORK_PREFERENCES = ['Remote','Hybrid','On-site'] as const;
 const LOCATION_FLEXIBILITY = ['city_only','same_country','same_region','anywhere'] as const;
+const MAX_PRIMARY_SKILLS = 5;
+const MAX_SECONDARY_SKILLS = 10;
+const MAX_IMPACT_EXAMPLES = 3;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -36,6 +39,7 @@ interface ExtractedProfile {
   role_category: string;
   years_experience: string;
   skills: string[];
+  secondary_skills: string[];
   work_preference: string;
   city: string;
   country: string;
@@ -44,9 +48,14 @@ interface ExtractedProfile {
   portfolio_url: string;
   github_url: string;
   linkedin_url: string;
-  extracted_projects: Array<{ description: string; scale: string | null }>;
+  extracted_projects: ImpactProject[];
   extracted_scale: string;
   extracted_experience_timeline: Array<{ domain: string; years: number }>;
+}
+
+interface ImpactProject {
+  description: string;
+  scale: string | null;
 }
 
 interface Props {
@@ -130,6 +139,153 @@ function SegmentedPicker({
   );
 }
 
+function SkillSearchSection({
+  label,
+  selected,
+  options,
+  max,
+  excluded = [],
+  onAdd,
+  onRemove,
+  helper,
+  required,
+}: {
+  label: string;
+  selected: string[];
+  options: string[];
+  max: number;
+  excluded?: string[];
+  onAdd: (skill: string) => void;
+  onRemove: (skill: string) => void;
+  helper?: string;
+  required?: boolean;
+}) {
+  const [query, setQuery] = useState('');
+  const selectedSet = new Set(selected);
+  const excludedSet = new Set(excluded);
+  const suggestions = query.trim()
+    ? options
+        .filter((skill) => skill.toLowerCase().includes(query.trim().toLowerCase()))
+        .filter((skill) => !selectedSet.has(skill) && !excludedSet.has(skill))
+        .slice(0, 8)
+    : [];
+
+  return (
+    <View style={styles.fieldGroup}>
+      <Text style={styles.label}>{label}{required ? ' *' : ''} <Text style={styles.hint}>({selected.length}/{max})</Text></Text>
+      {helper ? <Text style={styles.hint}>{helper}</Text> : null}
+      <View style={styles.selectedSkillGrid}>
+        {selected.map((skill) => (
+          <TouchableOpacity
+            key={skill}
+            style={styles.selectedSkill}
+            onPress={() => onRemove(skill)}
+            accessibilityRole="button"
+            accessibilityLabel={`Remove ${skill}`}
+          >
+            <Text style={styles.selectedSkillText}>{skill}</Text>
+            <Text style={styles.selectedSkillRemove}>×</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      {selected.length < max ? (
+        <>
+          <TextInput
+            style={styles.input}
+            value={query}
+            onChangeText={setQuery}
+            placeholder={`Search ${label.toLowerCase()}…`}
+            placeholderTextColor="#9ca3af"
+            accessibilityLabel={`Search ${label}`}
+          />
+          {suggestions.length > 0 ? (
+            <View style={styles.skillDropdown}>
+              {suggestions.map((skill) => (
+                <TouchableOpacity
+                  key={skill}
+                  style={styles.skillDropdownItem}
+                  onPress={() => {
+                    onAdd(skill);
+                    setQuery('');
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Add ${skill}`}
+                >
+                  <Text style={styles.skillDropdownItemText}>{skill}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          ) : query.trim() ? (
+            <Text style={styles.skillDropdownEmpty}>No matching canonical skills</Text>
+          ) : null}
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+function ImpactExamplesEditor({
+  projects,
+  onChange,
+}: {
+  projects: ImpactProject[];
+  onChange: (projects: ImpactProject[]) => void;
+}) {
+  const updateProject = (index: number, patch: Partial<ImpactProject>) => {
+    const next = [...projects];
+    next[index] = { ...next[index], ...patch };
+    onChange(next);
+  };
+
+  return (
+    <View style={styles.fieldGroup}>
+      <Text style={styles.label}>Impact examples <Text style={styles.hint}>(optional, up to 3)</Text></Text>
+      <Text style={styles.hint}>Concrete examples hirers can scan. Avoid company names or sensitive details.</Text>
+      {projects.map((project, index) => (
+        <View key={index} style={styles.projectEditCard}>
+          <TextInput
+            style={[styles.input, { marginBottom: 6, minHeight: 72, textAlignVertical: 'top' }]}
+            value={project.description}
+            onChangeText={(value) => updateProject(index, { description: value })}
+            placeholder="What did you build, improve, or ship?"
+            placeholderTextColor="#9ca3af"
+            multiline
+            maxLength={200}
+            accessibilityLabel={`Impact example ${index + 1} description`}
+          />
+          <TextInput
+            style={styles.input}
+            value={project.scale ?? ''}
+            onChangeText={(value) => updateProject(index, { scale: value || null })}
+            placeholder="Scale or impact, optional"
+            placeholderTextColor="#9ca3af"
+            maxLength={50}
+            accessibilityLabel={`Impact example ${index + 1} scale`}
+          />
+          <TouchableOpacity
+            style={styles.removeProjectBtn}
+            onPress={() => onChange(projects.filter((_, i) => i !== index))}
+            accessibilityRole="button"
+            accessibilityLabel={`Remove impact example ${index + 1}`}
+          >
+            <Text style={styles.removeProjectText}>Remove</Text>
+          </TouchableOpacity>
+        </View>
+      ))}
+      {projects.length < MAX_IMPACT_EXAMPLES ? (
+        <TouchableOpacity
+          style={styles.addProjectBtn}
+          onPress={() => onChange([...projects, { description: '', scale: null }])}
+          accessibilityRole="button"
+          accessibilityLabel="Add impact example"
+        >
+          <Text style={styles.addProjectText}>Add impact example</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Main screen
 // ---------------------------------------------------------------------------
@@ -140,8 +296,6 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [skillsDiscardedCount, setSkillsDiscardedCount] = useState(0);
   const [canonicalSkills, setCanonicalSkills] = useState<string[]>([]);
-  const [skillSearch, setSkillSearch] = useState('');
-  const [skillDropdownOpen, setSkillDropdownOpen] = useState(false);
 
   // Fetch canonical skills on mount for the add-skill dropdown
   useEffect(() => {
@@ -152,7 +306,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
 
   const [profile, setProfile] = useState<ExtractedProfile>({
     first_name: '', last_name: '', contact_email: '',
-    role_category: '', years_experience: '', skills: [],
+    role_category: '', years_experience: '', skills: [], secondary_skills: [],
     work_preference: '', city: '', country: '',
     location_flexibility: '', requires_visa_sponsorship: false,
     portfolio_url: '', github_url: '', linkedin_url: '',
@@ -215,7 +369,8 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         contact_email: (ext.contact_email as string) ?? session.user.email ?? '',
         role_category: (ext.role_category as string) ?? '',
         years_experience: (ext.years_experience as string) ?? '',
-        skills: Array.isArray(ext.skills) ? (ext.skills as string[]).slice(0, 5) : [],
+        skills: Array.isArray(ext.skills) ? (ext.skills as string[]).slice(0, MAX_PRIMARY_SKILLS) : [],
+        secondary_skills: [],
         work_preference: (ext.work_preference as string) ?? '',
         city: (ext.city as string) ?? '',
         country: (ext.country as string) ?? '',
@@ -227,7 +382,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         github_url: (ext.github_url as string) ?? '',
         linkedin_url: (ext.linkedin_url as string) ?? '',
         extracted_projects: Array.isArray(ext.projects)
-          ? (ext.projects as Array<{ description: string; scale: string | null }>)
+          ? (ext.projects as ImpactProject[]).slice(0, MAX_IMPACT_EXAMPLES)
           : [],
         extracted_scale: (ext.largest_scale as string) ?? '',
         extracted_experience_timeline: Array.isArray(ext.experience_timeline)
@@ -270,6 +425,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
           role_category: profile.role_category,
           years_experience: profile.years_experience,
           skills: profile.skills.filter(Boolean),
+          secondary_skills: profile.secondary_skills.filter(Boolean),
           what_you_want_next: 'New challenge', // default — candidate can update in settings
           work_preference: profile.work_preference,
           city: profile.city.trim(),
@@ -277,6 +433,12 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
           location_flexibility: profile.location_flexibility,
           requires_visa_sponsorship: profile.requires_visa_sponsorship,
           category_fields: {},
+          extracted_projects: profile.extracted_projects
+            .map((project) => ({
+              description: project.description.trim(),
+              scale: project.scale?.trim() || null,
+            }))
+            .filter((project) => project.description.length > 0),
           portfolio_url: profile.portfolio_url.trim() || null,
           github_url: profile.github_url.trim() || null,
           linkedin_url: profile.linkedin_url.trim() || null,
@@ -302,28 +464,6 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
   // ---------------------------------------------------------------------------
   const setField = useCallback(<K extends keyof ExtractedProfile>(key: K, value: ExtractedProfile[K]) => {
     setProfile((prev) => ({ ...prev, [key]: value }));
-  }, []);
-
-  const setSkillAt = useCallback((index: number, value: string) => {
-    setProfile((prev) => {
-      const skills = [...prev.skills];
-      skills[index] = value;
-      return { ...prev, skills };
-    });
-  }, []);
-
-  const addSkill = useCallback(() => {
-    setProfile((prev) => {
-      if (prev.skills.length >= 5) return prev;
-      return { ...prev, skills: [...prev.skills, ''] };
-    });
-  }, []);
-
-  const removeSkill = useCallback((index: number) => {
-    setProfile((prev) => ({
-      ...prev,
-      skills: prev.skills.filter((_, i) => i !== index),
-    }));
   }, []);
 
   // ---------------------------------------------------------------------------
@@ -454,75 +594,34 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         </TouchableOpacity>
 
         {/* Skills */}
-        <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Skills * <Text style={styles.hint}>(up to 5)</Text></Text>
-          {skillsDiscardedCount > 0 && (
-            <View style={styles.skillsDiscardedNote}>
-              <Text style={styles.skillsDiscardedText}>
-                {skillsDiscardedCount} skill{skillsDiscardedCount > 1 ? 's' : ''} from your CV were not recognised and have been removed. You can add them manually below.
-              </Text>
-            </View>
-          )}
-          {profile.skills.map((skill, i) => (
-            <View key={i} style={styles.skillRow}>
-              <TextInput
-                style={[styles.input, styles.skillInput]}
-                value={skill}
-                onChangeText={(v) => setSkillAt(i, v)}
-                placeholder={`Skill ${i + 1}`}
-                placeholderTextColor="#9ca3af"
-                accessibilityLabel={`Skill ${i + 1}`}
-              />
-              <TouchableOpacity
-                style={styles.removeSkillBtn}
-                onPress={() => removeSkill(i)}
-                accessibilityRole="button"
-                accessibilityLabel={`Remove skill ${i + 1}`}
-              >
-                <Text style={styles.removeSkillBtnText}>✕</Text>
-              </TouchableOpacity>
-            </View>
-          ))}
-          {profile.skills.length < 5 && (
-            <View>
-              <TextInput
-                style={styles.input}
-                value={skillSearch}
-                onChangeText={(v) => { setSkillSearch(v); setSkillDropdownOpen(true); }}
-                onFocus={() => setSkillDropdownOpen(true)}
-                placeholder="Search canonical skills to add…"
-                placeholderTextColor="#9ca3af"
-                accessibilityLabel="Search skills"
-              />
-              {skillDropdownOpen && skillSearch.length > 0 && (
-                <View style={styles.skillDropdown}>
-                  {canonicalSkills
-                    .filter(s => s.toLowerCase().includes(skillSearch.toLowerCase()) && !profile.skills.includes(s))
-                    .slice(0, 8)
-                    .map(s => (
-                      <TouchableOpacity
-                        key={s}
-                        style={styles.skillDropdownItem}
-                        onPress={() => {
-                          setProfile(prev => ({ ...prev, skills: [...prev.skills, s] }));
-                          setSkillSearch('');
-                          setSkillDropdownOpen(false);
-                        }}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Add ${s}`}
-                      >
-                        <Text style={styles.skillDropdownItemText}>{s}</Text>
-                      </TouchableOpacity>
-                    ))
-                  }
-                  {canonicalSkills.filter(s => s.toLowerCase().includes(skillSearch.toLowerCase()) && !profile.skills.includes(s)).length === 0 && (
-                    <Text style={styles.skillDropdownEmpty}>No matching canonical skills</Text>
-                  )}
-                </View>
-              )}
-            </View>
-          )}
-        </View>
+        {skillsDiscardedCount > 0 && (
+          <View style={styles.skillsDiscardedNote}>
+            <Text style={styles.skillsDiscardedText}>
+              {skillsDiscardedCount} skill{skillsDiscardedCount > 1 ? 's' : ''} from your CV were not recognised and have been removed. You can add them manually below.
+            </Text>
+          </View>
+        )}
+        <SkillSearchSection
+          label="Primary skills"
+          selected={profile.skills}
+          options={canonicalSkills}
+          max={MAX_PRIMARY_SKILLS}
+          excluded={profile.secondary_skills}
+          onAdd={(skill) => setField('skills', [...profile.skills, skill])}
+          onRemove={(skill) => setField('skills', profile.skills.filter((s) => s !== skill))}
+          helper="These are your strongest skills and drive matching."
+          required
+        />
+        <SkillSearchSection
+          label="Secondary skills"
+          selected={profile.secondary_skills}
+          options={canonicalSkills}
+          max={MAX_SECONDARY_SKILLS}
+          excluded={profile.skills}
+          onAdd={(skill) => setField('secondary_skills', [...profile.secondary_skills, skill])}
+          onRemove={(skill) => setField('secondary_skills', profile.secondary_skills.filter((s) => s !== skill))}
+          helper="Optional breadth. Hirers can see these, but matching still uses primary skills."
+        />
 
         {/* Section 3: Links */}
         <Text style={styles.sectionLabel}>Links</Text>
@@ -534,42 +633,16 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         <Text style={styles.sectionLabel}>Work history</Text>
 
         {profile.extracted_scale ? (
-          <Field label="Largest system built" value={profile.extracted_scale} onChangeText={(v) => setField('extracted_scale', v)} placeholder="e.g. 50k concurrent users on a real-time platform" multiline />
+          <View style={styles.extractedScaleBox}>
+            <Text style={styles.hint}>Largest system detected from CV</Text>
+            <Text style={styles.extractedScaleText}>{profile.extracted_scale}</Text>
+          </View>
         ) : null}
 
-        {profile.extracted_projects.length > 0 && (
-          <View style={styles.fieldGroup}>
-            <Text style={styles.label}>Projects</Text>
-            {profile.extracted_projects.map((p, i) => (
-              <View key={i} style={styles.projectEditCard}>
-                <TextInput
-                  style={[styles.input, { marginBottom: 6 }]}
-                  value={p.description}
-                  onChangeText={(v) => {
-                    const updated = [...profile.extracted_projects];
-                    updated[i] = { ...updated[i], description: v };
-                    setField('extracted_projects', updated);
-                  }}
-                  placeholder="Project description"
-                  placeholderTextColor="#9ca3af"
-                  accessibilityLabel={`Project ${i + 1} description`}
-                />
-                <TextInput
-                  style={styles.input}
-                  value={p.scale ?? ''}
-                  onChangeText={(v) => {
-                    const updated = [...profile.extracted_projects];
-                    updated[i] = { ...updated[i], scale: v || null };
-                    setField('extracted_projects', updated);
-                  }}
-                  placeholder="Scale (e.g. 50k users) — optional"
-                  placeholderTextColor="#9ca3af"
-                  accessibilityLabel={`Project ${i + 1} scale`}
-                />
-              </View>
-            ))}
-          </View>
-        )}
+        <ImpactExamplesEditor
+          projects={profile.extracted_projects}
+          onChange={(projects) => setField('extracted_projects', projects)}
+        />
 
         {profile.extracted_experience_timeline.length > 0 && (
           <View style={styles.fieldGroup}>
@@ -684,6 +757,10 @@ const styles = StyleSheet.create({
   skillDropdownItem: { paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
   skillDropdownItemText: { fontSize: 14, color: '#111827' },
   skillDropdownEmpty: { padding: 12, fontSize: 13, color: '#9ca3af', textAlign: 'center' },
+  selectedSkillGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+  selectedSkill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#eff6ff', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 6 },
+  selectedSkillText: { fontSize: 13, color: '#1d4ed8', fontWeight: '600' },
+  selectedSkillRemove: { fontSize: 14, color: '#1d4ed8', fontWeight: '700' },
   skillsDiscardedNote: { backgroundColor: '#fef3c7', borderRadius: 6, padding: 10, marginBottom: 10 },
   skillsDiscardedText: { fontSize: 13, color: '#92400e', lineHeight: 18 },
   // Projects
@@ -691,6 +768,12 @@ const styles = StyleSheet.create({
   projectCard: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 12, marginBottom: 8, backgroundColor: '#f9fafb' },
   projectDesc: { fontSize: 14, color: BRAND, marginBottom: 4 },
   projectScale: { fontSize: 12, color: ACCENT, fontWeight: '600' },
+  removeProjectBtn: { alignSelf: 'flex-start', marginTop: 8, paddingVertical: 4 },
+  removeProjectText: { fontSize: 13, color: '#dc2626', fontWeight: '600' },
+  addProjectBtn: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, borderStyle: 'dashed', paddingVertical: 12, alignItems: 'center', marginTop: 8 },
+  addProjectText: { fontSize: 14, color: '#6b7280', fontWeight: '600' },
+  extractedScaleBox: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 12, backgroundColor: '#f9fafb', marginBottom: 12 },
+  extractedScaleText: { fontSize: 14, color: BRAND, lineHeight: 20 },
   // Timeline
   timelineRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
   timelineDomain: { fontSize: 14, color: BRAND },

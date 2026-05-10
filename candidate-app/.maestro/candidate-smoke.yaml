@@ -1,0 +1,42 @@
+appId: com.cuthecrap.candidate
+name: Candidate App Smoke
+---
+- launchApp:
+    clearState: true
+
+- assertVisible: "Sign Up"
+- tapOn: "Log In"
+- tapOn: "Email address"
+- inputText: ${CANDIDATE_EMAIL}
+- tapOn: "Password"
+- inputText: ${CANDIDATE_PASSWORD}
+- tapOn: "Log in"
+
+- extendedWaitUntil:
+    visible: "Roles"
+    timeout: 60000
+
+- tapOn: "Applied"
+- assertVisible: "Applications"
+
+- tapOn: "Matches"
+- assertVisible: "Matches"
+
+- tapOn: "Settings"
+- assertVisible: "Settings"
+- assertVisible: "What hirers see about you"
+
+- tapOn: "Roles"
+- extendedWaitUntil:
+    visible:
+      text: "Apply"
+    timeout: 60000
+
+- tapOn: "Not interested in this role"
+- extendedWaitUntil:
+    visible:
+      text: "Apply"
+    timeout: 60000
+
+- tapOn: "Applied"
+- assertVisible: "Applications"

@@ -14,33 +14,41 @@ interface Props {
   onAccountDeleted?: () => void;
 }
 
+type HirerPreview = {
+  skills: string[];
+  secondary_skills: string[];
+  years_experience: string;
+  work_preference: string;
+  city: string;
+  country: string;
+  location_flexibility: string;
+  requires_visa_sponsorship: boolean;
+  extracted_projects: Array<{ description: string; scale: string | null }>;
+  extracted_scale: string | null;
+};
+
 export default function SettingsScreen({ onAccountDeleted }: Props): React.JSX.Element {
   const [editingProfile, setEditingProfile] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [hirerPreview, setHirerPreview] = useState<{
-    skills: string[];
-    years_experience: string;
-    work_preference: string;
-    city: string;
-    country: string;
-    location_flexibility: string;
-    requires_visa_sponsorship: boolean;
-    extracted_projects: Array<{ description: string; scale: string | null }>;
-    extracted_scale: string | null;
-  } | null>(null);
+  const [hirerPreview, setHirerPreview] = useState<HirerPreview | null>(null);
+
+  const fetchHirerPreview = useCallback(async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) return;
+
+    const { data } = await supabase
+      .from('candidates')
+      .select('skills,secondary_skills,years_experience,work_preference,city,country,location_flexibility,requires_visa_sponsorship,extracted_projects,extracted_scale')
+      .eq('auth_user_id', session.user.id)
+      .single();
+
+    if (data) setHirerPreview(data as HirerPreview);
+  }, []);
 
   // Fetch what hirers see — Requirement 30.5
   useEffect(() => {
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
-      if (!session) return;
-      const { data } = await supabase
-        .from('candidates')
-        .select('skills,years_experience,work_preference,city,country,location_flexibility,requires_visa_sponsorship,extracted_projects,extracted_scale')
-        .eq('auth_user_id', session.user.id)
-        .single();
-      if (data) setHirerPreview(data as typeof hirerPreview);
-    });
-  }, []);
+    fetchHirerPreview();
+  }, [fetchHirerPreview]);
 
   const formatLocationFlexibility = (value: string | null | undefined) => {
     switch (value) {
@@ -96,7 +104,10 @@ export default function SettingsScreen({ onAccountDeleted }: Props): React.JSX.E
 
   if (editingProfile) {
     return (
-      <ProfileBuilderScreen onComplete={() => setEditingProfile(false)} />
+      <ProfileBuilderScreen onComplete={() => {
+        setEditingProfile(false);
+        void fetchHirerPreview();
+      }} />
     );
   }
 
@@ -139,6 +150,17 @@ export default function SettingsScreen({ onAccountDeleted }: Props): React.JSX.E
                 <Text key={s} style={styles.hirerPreviewTag}>{s}</Text>
               ))}
             </View>
+
+            {(hirerPreview.secondary_skills ?? []).length > 0 ? (
+              <>
+                <Text style={styles.hirerPreviewLabel}>Additional skills</Text>
+                <View style={styles.hirerPreviewTags}>
+                  {(hirerPreview.secondary_skills ?? []).map(s => (
+                    <Text key={s} style={styles.hirerPreviewTagMuted}>{s}</Text>
+                  ))}
+                </View>
+              </>
+            ) : null}
 
             <Text style={styles.hirerPreviewLabel}>Experience</Text>
             <Text style={styles.hirerPreviewValue}>{hirerPreview.years_experience} years</Text>
@@ -216,6 +238,7 @@ const styles = StyleSheet.create({
   hirerPreviewValue: { fontSize: 14, color: '#111827' },
   hirerPreviewTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 4 },
   hirerPreviewTag: { backgroundColor: '#eff6ff', color: '#1d4ed8', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 3, fontSize: 12, fontWeight: '500' },
+  hirerPreviewTagMuted: { backgroundColor: '#f3f4f6', color: '#6b7280', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 3, fontSize: 12, fontWeight: '500' },
   hirerPreviewProject: { fontSize: 13, color: '#374151', marginBottom: 4, lineHeight: 18 },
   dangerLabel: { fontSize: 13, fontWeight: '600', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 12 },
   deleteButton: {

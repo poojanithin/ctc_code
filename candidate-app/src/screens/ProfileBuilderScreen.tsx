@@ -24,6 +24,9 @@ const LOCATION_FLEXIBILITY = [
   'same_region',
   'anywhere',
 ] as const;
+const MAX_PRIMARY_SKILLS = 5;
+const MAX_SECONDARY_SKILLS = 10;
+const MAX_IMPACT_EXAMPLES = 3;
 
 // ALL_SKILLS is now fetched from the skills table — see useEffect in ProfileBuilderScreen
 
@@ -82,6 +85,7 @@ interface ProfileForm {
   role_category: RoleCategory | '';
   years_experience: string;
   skills: string[];
+  secondary_skills: string[];
   what_you_want_next: string[];
   work_preference: string;
   city: string;
@@ -89,9 +93,15 @@ interface ProfileForm {
   location_flexibility: string;
   requires_visa_sponsorship: boolean;
   category_fields: Record<string, string>;
+  extracted_projects: ImpactProject[];
   portfolio_url: string;
   github_url: string;
   linkedin_url: string;
+}
+
+interface ImpactProject {
+  description: string;
+  scale: string | null;
 }
 
 type FormErrors = Partial<Record<keyof ProfileForm | 'general', string>>;
@@ -183,6 +193,157 @@ function TagSelect({
   );
 }
 
+function SkillSearchSelect({
+  label,
+  selected,
+  options,
+  max,
+  onAdd,
+  onRemove,
+  excluded = [],
+  error,
+  required,
+  helperNote,
+}: {
+  label: string;
+  selected: string[];
+  options: string[];
+  max: number;
+  onAdd: (skill: string) => void;
+  onRemove: (skill: string) => void;
+  excluded?: string[];
+  error?: string;
+  required?: boolean;
+  helperNote?: string;
+}) {
+  const [query, setQuery] = useState('');
+  const selectedSet = new Set(selected);
+  const excludedSet = new Set(excluded);
+  const suggestions = query.trim()
+    ? options
+        .filter((skill) => skill.toLowerCase().includes(query.trim().toLowerCase()))
+        .filter((skill) => !selectedSet.has(skill) && !excludedSet.has(skill))
+        .slice(0, 8)
+    : [];
+
+  return (
+    <View style={styles.fieldGroup}>
+      <Text style={styles.label}>{label}{required ? ' *' : ''} <Text style={styles.labelHint}>({selected.length}/{max})</Text></Text>
+      {helperNote ? <Text style={styles.labelHint}>{helperNote}</Text> : null}
+      <View style={styles.selectedSkillGrid}>
+        {selected.map((skill) => (
+          <TouchableOpacity
+            key={skill}
+            style={styles.selectedSkill}
+            onPress={() => onRemove(skill)}
+            accessibilityRole="button"
+            accessibilityLabel={`Remove ${skill}`}
+          >
+            <Text style={styles.selectedSkillText}>{skill}</Text>
+            <Text style={styles.selectedSkillRemove}>×</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      {selected.length < max ? (
+        <>
+          <TextInput
+            style={[styles.input, error ? styles.inputError : null]}
+            value={query}
+            onChangeText={setQuery}
+            placeholder={`Search ${label.toLowerCase()}…`}
+            placeholderTextColor="#9ca3af"
+            accessibilityLabel={`Search ${label}`}
+          />
+          {suggestions.length > 0 ? (
+            <View style={styles.skillSuggestionBox}>
+              {suggestions.map((skill) => (
+                <TouchableOpacity
+                  key={skill}
+                  style={styles.skillSuggestion}
+                  onPress={() => {
+                    onAdd(skill);
+                    setQuery('');
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Add ${skill}`}
+                >
+                  <Text style={styles.skillSuggestionText}>{skill}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          ) : query.trim() ? (
+            <Text style={styles.skillEmptyText}>No matching canonical skills</Text>
+          ) : null}
+        </>
+      ) : null}
+      {error ? <Text style={styles.fieldError} accessibilityRole="alert">{error}</Text> : null}
+    </View>
+  );
+}
+
+function ImpactExamplesEditor({
+  projects,
+  onChange,
+}: {
+  projects: ImpactProject[];
+  onChange: (projects: ImpactProject[]) => void;
+}) {
+  const updateProject = (index: number, patch: Partial<ImpactProject>) => {
+    const next = [...projects];
+    next[index] = { ...next[index], ...patch };
+    onChange(next);
+  };
+
+  return (
+    <View style={styles.fieldGroup}>
+      <Text style={styles.sectionLabel}>Impact examples</Text>
+      <Text style={styles.labelHint}>Optional. Add up to 3 concrete examples. Hirers see these as supporting evidence, not a CV.</Text>
+      {projects.map((project, index) => (
+        <View key={index} style={styles.impactCard}>
+          <Text style={styles.label}>Example {index + 1}</Text>
+          <TextInput
+            style={[styles.input, styles.multilineInput]}
+            value={project.description}
+            onChangeText={(value) => updateProject(index, { description: value })}
+            placeholder="e.g. Built a booking workflow that reduced manual review time"
+            placeholderTextColor="#9ca3af"
+            multiline
+            maxLength={200}
+            accessibilityLabel={`Impact example ${index + 1} description`}
+          />
+          <TextInput
+            style={styles.input}
+            value={project.scale ?? ''}
+            onChangeText={(value) => updateProject(index, { scale: value || null })}
+            placeholder="Scale or impact, optional"
+            placeholderTextColor="#9ca3af"
+            maxLength={50}
+            accessibilityLabel={`Impact example ${index + 1} scale`}
+          />
+          <TouchableOpacity
+            style={styles.removeImpactBtn}
+            onPress={() => onChange(projects.filter((_, i) => i !== index))}
+            accessibilityRole="button"
+            accessibilityLabel={`Remove impact example ${index + 1}`}
+          >
+            <Text style={styles.removeImpactText}>Remove</Text>
+          </TouchableOpacity>
+        </View>
+      ))}
+      {projects.length < MAX_IMPACT_EXAMPLES ? (
+        <TouchableOpacity
+          style={styles.addImpactBtn}
+          onPress={() => onChange([...projects, { description: '', scale: null }])}
+          accessibilityRole="button"
+          accessibilityLabel="Add impact example"
+        >
+          <Text style={styles.addImpactText}>Add impact example</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // ProfileBuilderScreen
 // ---------------------------------------------------------------------------
@@ -190,9 +351,10 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
   const [form, setForm] = useState<ProfileForm>({
     first_name: '', last_name: '', contact_email: '',
     role_category: '', years_experience: '',
-    skills: [], what_you_want_next: [], work_preference: '',
+    skills: [], secondary_skills: [], what_you_want_next: [], work_preference: '',
     city: '', country: '', location_flexibility: '', requires_visa_sponsorship: false,
     category_fields: {},
+    extracted_projects: [],
     portfolio_url: '', github_url: '', linkedin_url: '',
   });
   const [errors, setErrors] = useState<FormErrors>({});
@@ -227,7 +389,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
       // Load existing profile if it exists
       const { data: candidate } = await supabase
         .from('candidates')
-        .select('first_name,role_category,years_experience,skills,what_you_want_next,work_preference,city,country,location_flexibility,requires_visa_sponsorship,category_fields,portfolio_url,github_url,linkedin_url')
+        .select('first_name,role_category,years_experience,skills,secondary_skills,what_you_want_next,work_preference,city,country,location_flexibility,requires_visa_sponsorship,category_fields,extracted_projects,portfolio_url,github_url,linkedin_url')
         .eq('auth_user_id', session.user.id)
         .single();
 
@@ -245,6 +407,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
         role_category: (candidate?.role_category as RoleCategory) ?? prev.role_category,
         years_experience: candidate?.years_experience ?? prev.years_experience,
         skills: candidate?.skills ?? prev.skills,
+        secondary_skills: candidate?.secondary_skills ?? prev.secondary_skills,
         what_you_want_next: candidate?.what_you_want_next
           ? candidate.what_you_want_next.split(', ').filter(Boolean)
           : prev.what_you_want_next,
@@ -254,6 +417,9 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
         location_flexibility: candidate?.location_flexibility ?? prev.location_flexibility,
         requires_visa_sponsorship: candidate?.requires_visa_sponsorship ?? prev.requires_visa_sponsorship,
         category_fields: (candidate?.category_fields as Record<string, string>) ?? prev.category_fields,
+        extracted_projects: Array.isArray(candidate?.extracted_projects)
+          ? (candidate.extracted_projects as ImpactProject[]).slice(0, MAX_IMPACT_EXAMPLES)
+          : prev.extracted_projects,
         portfolio_url: candidate?.portfolio_url ?? prev.portfolio_url,
         github_url: candidate?.github_url ?? prev.github_url,
         linkedin_url: candidate?.linkedin_url ?? prev.linkedin_url,
@@ -266,7 +432,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
     setErrors((prev) => ({ ...prev, [key]: undefined, general: undefined }));
   }, []);
 
-  const toggleTag = useCallback((key: 'skills' | 'what_you_want_next', value: string, max: number) => {
+  const toggleTag = useCallback((key: 'what_you_want_next', value: string, max: number) => {
     setForm((prev) => {
       const arr = prev[key] as string[];
       const next = arr.includes(value)
@@ -346,10 +512,15 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
         cv_cooldown_until: data.cv_cooldown_until ?? null,
       });
 
-      // Pre-populate skills from extracted data (up to 5, candidate can adjust)
-      const extractedSkills = data.extracted.skills.slice(0, 5);
-      if (extractedSkills.length > 0) {
-        setForm((prev) => ({ ...prev, skills: extractedSkills }));
+      // Pre-populate extracted data where available. Candidate can adjust before saving.
+      const extractedSkills = data.extracted.skills.slice(0, MAX_PRIMARY_SKILLS);
+      const extractedProjects = data.extracted.projects.slice(0, MAX_IMPACT_EXAMPLES);
+      if (extractedSkills.length > 0 || extractedProjects.length > 0) {
+        setForm((prev) => ({
+          ...prev,
+          skills: extractedSkills.length > 0 ? extractedSkills : prev.skills,
+          extracted_projects: extractedProjects.length > 0 ? extractedProjects : prev.extracted_projects,
+        }));
       }
 
       console.log('[CV] Extraction complete. Skills pre-populated:', extractedSkills);
@@ -369,6 +540,8 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
     if (!form.role_category) e.role_category = 'Role category is required.';
     if (!form.years_experience) e.years_experience = 'Years of experience is required.';
     if (form.skills.length === 0) e.skills = 'Select at least 1 skill.';
+    const duplicateSkill = form.secondary_skills.find((skill) => form.skills.includes(skill));
+    if (duplicateSkill) e.secondary_skills = `${duplicateSkill} is already a primary skill.`;
     if (form.what_you_want_next.length === 0) e.what_you_want_next = 'Select at least 1 preference.';
     if (!form.work_preference) e.work_preference = 'Work preference is required.';
     if (!form.city.trim()) e.city = 'City is required.';
@@ -427,6 +600,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           role_category: form.role_category,
           years_experience: form.years_experience,
           skills: form.skills,
+          secondary_skills: form.secondary_skills,
           what_you_want_next: form.what_you_want_next.join(', '),
           work_preference: form.work_preference,
           city: form.city.trim(),
@@ -434,6 +608,12 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           location_flexibility: form.location_flexibility,
           requires_visa_sponsorship: form.requires_visa_sponsorship,
           category_fields: form.category_fields,
+          extracted_projects: form.extracted_projects
+            .map((project) => ({
+              description: project.description.trim(),
+              scale: project.scale?.trim() || null,
+            }))
+            .filter((project) => project.description.length > 0),
           portfolio_url: form.portfolio_url.trim() || null,
           github_url: form.github_url.trim() || null,
           linkedin_url: form.linkedin_url.trim() || null,
@@ -550,11 +730,29 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           />
         ))}
 
-        <TagSelect
-          label="Top skills" selected={form.skills}
-          options={allSkills} onToggle={(v) => toggleTag('skills', v, 5)}
-          max={5} error={errors.skills} required
-          helperNote="Pick what you are genuinely good at. Not what sounds impressive."
+        <SkillSearchSelect
+          label="Primary skills"
+          selected={form.skills}
+          options={allSkills}
+          max={MAX_PRIMARY_SKILLS}
+          onAdd={(skill) => setField('skills', [...form.skills, skill])}
+          onRemove={(skill) => setField('skills', form.skills.filter((s) => s !== skill))}
+          excluded={form.secondary_skills}
+          error={errors.skills}
+          required
+          helperNote="Pick what you are genuinely strongest in. These drive matching."
+        />
+
+        <SkillSearchSelect
+          label="Secondary skills"
+          selected={form.secondary_skills}
+          options={allSkills}
+          max={MAX_SECONDARY_SKILLS}
+          onAdd={(skill) => setField('secondary_skills', [...form.secondary_skills, skill])}
+          onRemove={(skill) => setField('secondary_skills', form.secondary_skills.filter((s) => s !== skill))}
+          excluded={form.skills}
+          error={errors.secondary_skills}
+          helperNote="Optional. Useful breadth, but not part of current matching."
         />
 
         <TagSelect
@@ -617,6 +815,11 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           </View>
           <Text style={styles.checkboxLabel}>I require visa sponsorship</Text>
         </TouchableOpacity>
+
+        <ImpactExamplesEditor
+          projects={form.extracted_projects}
+          onChange={(projects) => setField('extracted_projects', projects)}
+        />
 
         {/* Optional links */}
         <Text style={styles.sectionLabel}>Links (optional)</Text>
@@ -745,6 +948,7 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8,
     paddingHorizontal: 14, paddingVertical: 12, fontSize: 16, color: BRAND, backgroundColor: '#fff',
   },
+  multilineInput: { minHeight: 82, textAlignVertical: 'top', marginBottom: 8 },
   inputError: { borderColor: '#dc2626' },
   fieldError: { color: '#dc2626', fontSize: 13, marginTop: 4 },
   errorBanner: {
@@ -779,6 +983,28 @@ const styles = StyleSheet.create({
   tagDisabled: { opacity: 0.4 },
   tagText: { fontSize: 13, color: BRAND },
   tagTextActive: { color: '#fff', fontWeight: '600' },
+  selectedSkillGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+  selectedSkill: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: '#eff6ff', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 6,
+  },
+  selectedSkillText: { fontSize: 13, color: '#1d4ed8', fontWeight: '600' },
+  selectedSkillRemove: { fontSize: 14, color: '#1d4ed8', fontWeight: '700' },
+  skillSuggestionBox: {
+    borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8,
+    marginTop: 4, backgroundColor: '#fff', overflow: 'hidden',
+  },
+  skillSuggestion: { paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
+  skillSuggestionText: { fontSize: 14, color: BRAND },
+  skillEmptyText: { fontSize: 13, color: '#9ca3af', marginTop: 8 },
+  impactCard: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 12, marginTop: 10, backgroundColor: '#f9fafb' },
+  removeImpactBtn: { alignSelf: 'flex-start', marginTop: 8, paddingVertical: 4 },
+  removeImpactText: { fontSize: 13, color: '#dc2626', fontWeight: '600' },
+  addImpactBtn: {
+    borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, borderStyle: 'dashed',
+    paddingVertical: 12, alignItems: 'center', marginTop: 10,
+  },
+  addImpactText: { fontSize: 14, color: '#6b7280', fontWeight: '600' },
   checkboxRow: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
     marginBottom: 18, paddingVertical: 4,
