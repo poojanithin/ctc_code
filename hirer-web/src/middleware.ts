@@ -37,7 +37,8 @@ export async function middleware(request: NextRequest) {
 
   const path = request.nextUrl.pathname
   const isAuthPath = path === '/auth' || path.startsWith('/auth/')
-  const isPublicPath = path === '/' || path.startsWith('/_next') || path.startsWith('/api/auth')
+  const isPublicPath = path === '/' || path.startsWith('/_next') || path.startsWith('/api/auth') || path.startsWith('/review/')
+  const isPendingPath = path === '/pending'
 
   if (!user && !isAuthPath && !isPublicPath) {
     const url = request.nextUrl.clone()
@@ -49,6 +50,23 @@ export async function middleware(request: NextRequest) {
     const url = request.nextUrl.clone()
     url.pathname = '/dashboard'
     return NextResponse.redirect(url)
+  }
+
+  // Approval gate: if user is authenticated and on a protected page,
+  // check if they have an approved hirer account
+  if (user && !isAuthPath && !isPublicPath && !isPendingPath && !path.startsWith('/auth/')) {
+    const { data: hirer } = await supabase
+      .from('hirers')
+      .select('approved_at')
+      .eq('auth_user_id', user.id)
+      .single()
+
+    // If hirer row exists but not approved, redirect to pending page
+    if (hirer && !hirer.approved_at) {
+      const url = request.nextUrl.clone()
+      url.pathname = '/pending'
+      return NextResponse.redirect(url)
+    }
   }
 
   return supabaseResponse
