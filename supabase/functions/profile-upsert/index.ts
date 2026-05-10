@@ -228,6 +228,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     ...(body.extracted_projects !== undefined ? { extracted_projects: body.extracted_projects } : {}),
     // secondary_skills: persist if provided, otherwise leave unchanged
     ...(body.secondary_skills !== undefined ? { secondary_skills: body.secondary_skills } : {}),
+    // Scoring fields
+    ...(body.extracted_scale !== undefined ? { extracted_scale: body.extracted_scale } : {}),
+    ...(body.extracted_experience_timeline !== undefined ? { extracted_experience_timeline: body.extracted_experience_timeline } : {}),
+    ...(body.leadership_signals !== undefined ? { leadership_signals: body.leadership_signals } : {}),
   };
 
   const { data: candidateData, error: candidateError } = await userClient

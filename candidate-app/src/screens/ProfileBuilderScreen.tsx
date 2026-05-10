@@ -97,6 +97,15 @@ interface ProfileForm {
   portfolio_url: string;
   github_url: string;
   linkedin_url: string;
+  // Scoring fields
+  company_scale: string;
+  experience_timeline: Array<{ domain: string; years: number }>;
+  team_size_managed: number;
+  hired_team: boolean;
+  cross_functional: boolean;
+  budget_ownership: boolean;
+  mentoring: boolean;
+  stakeholder_management: boolean;
 }
 
 interface ImpactProject {
@@ -367,6 +376,15 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
     category_fields: {},
     extracted_projects: [],
     portfolio_url: '', github_url: '', linkedin_url: '',
+    // Scoring fields
+    company_scale: '',
+    experience_timeline: [],
+    team_size_managed: 0,
+    hired_team: false,
+    cross_functional: false,
+    budget_ownership: false,
+    mentoring: false,
+    stakeholder_management: false,
   });
   const [errors, setErrors] = useState<FormErrors>({});
   const [loading, setLoading] = useState(false);
@@ -379,6 +397,14 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
     projects: Array<{ description: string; scale: string | null }>;
     experience_timeline: Array<{ domain: string; years: number }>;
     largest_scale: string | null;
+    leadership_signals: {
+      team_size_managed: number;
+      hired_team: boolean;
+      cross_functional: boolean;
+      budget_ownership: boolean;
+      mentoring: boolean;
+      stakeholder_management: boolean;
+    } | null;
     cv_version: number;
     cv_cooldown_until: string | null;
   } | null>(null);
@@ -504,6 +530,14 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           projects: Array<{ description: string; scale: string | null }>;
           experience_timeline: Array<{ domain: string; years: number }>;
           largest_scale: string | null;
+          leadership_signals?: {
+            team_size_managed: number;
+            hired_team: boolean;
+            cross_functional: boolean;
+            budget_ownership: boolean;
+            mentoring: boolean;
+            stakeholder_management: boolean;
+          };
         };
         cv_version?: number;
         cv_cooldown_until?: string | null;
@@ -519,6 +553,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
 
       setCvExtracted({
         ...data.extracted,
+        leadership_signals: data.extracted.leadership_signals ?? null,
         cv_version: data.cv_version ?? 1,
         cv_cooldown_until: data.cv_cooldown_until ?? null,
       });
@@ -531,6 +566,19 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           ...prev,
           skills: extractedSkills.length > 0 ? extractedSkills : prev.skills,
           extracted_projects: extractedProjects.length > 0 ? extractedProjects : prev.extracted_projects,
+          // Pre-fill experience timeline from CV
+          experience_timeline: data.extracted.experience_timeline?.length > 0
+            ? data.extracted.experience_timeline.slice(0, 5)
+            : prev.experience_timeline,
+          // Pre-fill leadership signals from CV
+          ...(data.extracted.leadership_signals ? {
+            team_size_managed: data.extracted.leadership_signals.team_size_managed ?? prev.team_size_managed,
+            hired_team: data.extracted.leadership_signals.hired_team ?? prev.hired_team,
+            cross_functional: data.extracted.leadership_signals.cross_functional ?? prev.cross_functional,
+            budget_ownership: data.extracted.leadership_signals.budget_ownership ?? prev.budget_ownership,
+            mentoring: data.extracted.leadership_signals.mentoring ?? prev.mentoring,
+            stakeholder_management: data.extracted.leadership_signals.stakeholder_management ?? prev.stakeholder_management,
+          } : {}),
         }));
       }
 
@@ -628,6 +676,20 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           portfolio_url: form.portfolio_url.trim() || null,
           github_url: form.github_url.trim() || null,
           linkedin_url: form.linkedin_url.trim() || null,
+          // Scoring fields
+          extracted_scale: form.team_size_managed >= 500 ? 'enterprise'
+            : form.team_size_managed >= 100 ? 'series_b'
+            : form.team_size_managed >= 20 ? 'growth'
+            : 'early',
+          extracted_experience_timeline: form.experience_timeline.filter(e => e.domain.trim() && e.years > 0),
+          leadership_signals: {
+            team_size_managed: form.team_size_managed,
+            hired_team: form.hired_team,
+            cross_functional: form.cross_functional,
+            budget_ownership: form.budget_ownership,
+            mentoring: form.mentoring,
+            stakeholder_management: form.stakeholder_management,
+          },
         }),
       });
 
@@ -828,6 +890,47 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           </View>
           <Text style={styles.checkboxLabel}>I require visa sponsorship</Text>
         </TouchableOpacity>
+
+        {/* Leadership Signals — for seniority scoring */}
+        <View style={styles.fieldGroup}>
+          <Text style={styles.sectionLabel}>Leadership & ownership</Text>
+          <Text style={styles.fieldHint}>Select all that apply to your experience.</Text>
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>Largest team you have led *</Text>
+            <TextInput
+              style={styles.input}
+              value={form.team_size_managed > 0 ? String(form.team_size_managed) : ''}
+              onChangeText={(v) => setField('team_size_managed', parseInt(v) || 0)}
+              placeholder="0 if you haven't led a team"
+              placeholderTextColor="#9ca3af"
+              keyboardType="numeric"
+              accessibilityLabel="Largest team size managed"
+            />
+          </View>
+
+          {([
+            { key: 'hired_team' as const, label: 'I have hired and built a team' },
+            { key: 'cross_functional' as const, label: 'I have led cross-functional projects' },
+            { key: 'budget_ownership' as const, label: 'I have owned a budget or P&L' },
+            { key: 'mentoring' as const, label: 'I have mentored junior team members' },
+            { key: 'stakeholder_management' as const, label: 'I have managed external stakeholders' },
+          ] as const).map(({ key, label }) => (
+            <TouchableOpacity
+              key={key}
+              style={styles.checkboxRow}
+              onPress={() => setField(key, !form[key])}
+              accessibilityRole="checkbox"
+              accessibilityLabel={label}
+              accessibilityState={{ checked: form[key] }}
+            >
+              <View style={[styles.checkbox, form[key] && styles.checkboxChecked]}>
+                {form[key] ? <Text style={styles.checkboxTick}>✓</Text> : null}
+              </View>
+              <Text style={styles.checkboxLabel}>{label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
 
         <ImpactExamplesEditor
           projects={form.extracted_projects}
@@ -1031,6 +1134,13 @@ const styles = StyleSheet.create({
   checkboxChecked: { backgroundColor: ACCENT, borderColor: ACCENT },
   checkboxTick: { color: '#fff', fontSize: 13, fontWeight: '700' },
   checkboxLabel: { fontSize: 14, color: BRAND, flex: 1 },
+  // Timeline / experience
+  timelineRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
+  removeBtn: { marginLeft: 8, width: 28, height: 28, borderRadius: 14, backgroundColor: '#fee2e2', alignItems: 'center', justifyContent: 'center' },
+  removeBtnText: { color: '#dc2626', fontSize: 14, fontWeight: '600' },
+  addTimelineBtn: { borderWidth: 1, borderColor: ACCENT, borderRadius: 8, borderStyle: 'dashed', paddingVertical: 10, alignItems: 'center', marginTop: 4 },
+  addTimelineBtnText: { fontSize: 14, fontWeight: '600', color: ACCENT },
+  fieldHint: { fontSize: 13, color: '#6b7280', marginBottom: 12, lineHeight: 18 },
   // Submit
   submitButton: {
     backgroundColor: BRAND, borderRadius: 8, paddingVertical: 14,
