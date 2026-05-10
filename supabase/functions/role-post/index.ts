@@ -125,17 +125,21 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: "Unauthorized." }, 401);
   }
 
-  // Verify the user is a hirer (has a row in the hirers table)
+  // Verify the user is a hirer (has a row in the hirers table) and is approved
   const serviceClient = getServiceClient();
 
   const { data: hirerData, error: hirerError } = await serviceClient
     .from("hirers")
-    .select("id")
+    .select("id, approved_at")
     .eq("auth_user_id", user.id)
     .single();
 
   if (hirerError || !hirerData) {
     return jsonResponse({ error: "Forbidden. Only hirers can post roles." }, 403);
+  }
+
+  if (!hirerData.approved_at) {
+    return jsonResponse({ error: "Your account is pending approval. You cannot post roles yet." }, 403);
   }
 
   const hirerId: string = hirerData.id;
