@@ -37,7 +37,7 @@ export async function middleware(request: NextRequest) {
 
   const path = request.nextUrl.pathname
   const isAuthPath = path === '/auth' || path.startsWith('/auth/')
-  const isPublicPath = path === '/' || path.startsWith('/_next') || path.startsWith('/api/auth') || path.startsWith('/review/')
+  const isPublicPath = path === '/' || path.startsWith('/_next') || path.startsWith('/api/auth') || path.startsWith('/review/') || path === '/candidate' || path.startsWith('/candidate/')
   const isPendingPath = path === '/pending'
 
   if (!user && !isAuthPath && !isPublicPath) {

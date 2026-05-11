@@ -1,0 +1,1208 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useParams } from 'next/navigation';
+import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+import styles from '../../candidate.module.css';
+
+const supabase = createClient();
+
+const ROLE_CATEGORIES = ['Engineering', 'Design', 'Product', 'Marketing', 'Operations', 'Finance', 'Other'];
+const YEARS_EXPERIENCE = ['0-2', '3-5', '6-10', '10+'];
+const WORK_PREFERENCES = ['Remote', 'Hybrid', 'On-site'];
+const WHAT_YOU_WANT_OPTIONS = [
+  'New challenge', 'More seniority', 'Remote work', 'Better pay',
+  'Career change', 'Startup', 'Scale-up', 'Enterprise', 'Work-life balance',
+  'Technical depth', 'People management', 'International exposure',
+];
+const LOCATION_FLEXIBILITY = [
+  { value: 'city_only', label: 'Only my city' },
+  { value: 'same_country', label: 'Same country' },
+  { value: 'same_region', label: 'Same region' },
+  { value: 'anywhere', label: 'Anywhere' },
+];
+const MAX_PRIMARY_SKILLS = 5;
+const MAX_SECONDARY_SKILLS = 10;
+const MAX_IMPACT_EXAMPLES = 3;
+
+const CATEGORY_FIELDS: Record<string, Array<{ key: string; label: string; options: string[] }>> = {
+  Engineering: [
+    { key: 'strongest_area', label: 'Strongest area', options: ['Frontend', 'Backend', 'Full-stack', 'Mobile', 'DevOps', 'Data', 'ML/AI'] },
+    { key: 'primary_language', label: 'Primary language', options: ['TypeScript', 'Python', 'Go', 'Java', 'Rust', 'C++', 'Ruby', 'Other'] },
+    { key: 'last_role_type', label: 'Last role type', options: ['IC', 'Tech Lead', 'Engineering Manager', 'Founder'] },
+  ],
+  Design: [
+    { key: 'design_tools', label: 'Primary tool', options: ['Figma', 'Sketch', 'Adobe XD', 'Framer', 'Other'] },
+    { key: 'specialisation', label: 'Specialisation', options: ['UX', 'UI', 'Product Design', 'Brand', 'Motion'] },
+  ],
+  Product: [
+    { key: 'product_type', label: 'Product type', options: ['B2B', 'B2C', 'Platform', 'Internal Tools', 'Marketplace'] },
+    { key: 'methodology', label: 'Methodology', options: ['Agile', 'Shape Up', 'Kanban', 'Scrum', 'Other'] },
+  ],
+  Marketing: [
+    { key: 'channel_focus', label: 'Channel focus', options: ['Content', 'Paid', 'SEO', 'Social', 'Email', 'Brand', 'Other'] },
+    { key: 'b2b_or_b2c', label: 'B2B or B2C', options: ['B2B', 'B2C', 'Both'] },
+  ],
+  Operations: [
+    { key: 'ops_type', label: 'Ops type', options: ['Finance Ops', 'HR Ops', 'RevOps', 'General Ops', 'Legal Ops'] },
+    { key: 'tools', label: 'Primary tools', options: ['Notion', 'Jira', 'Asana', 'Monday', 'Salesforce', 'Other'] },
+  ],
+  Finance: [
+    { key: 'finance_type', label: 'Finance type', options: ['FP&A', 'Accounting', 'VC', 'PE', 'Corp Dev', 'Other'] },
+    { key: 'stage_experience', label: 'Stage experience', options: ['Seed', 'Series A', 'Series B', 'Growth', 'Public'] },
+  ],
+  Other: [],
+};
+
+const FALLBACK_SKILLS = [
+  'TypeScript', 'JavaScript', 'React', 'React Native', 'Node.js',
+  'Python', 'Go', 'Java', 'SQL', 'PostgreSQL',
+  'AWS', 'Docker', 'Kubernetes', 'Product Management', 'UI/UX Design',
+];
+
+type Stage = 'auth' | 'profile' | 'role' | 'mcq' | 'voice' | 'done';
+
+interface RolePreview {
+  id: string;
+  title: string;
+  category: string;
+  week_one: string;
+  work_preference: string;
+  city: string;
+  country: string;
+  currency: string | null;
+  salary_min: number | null;
+  salary_max: number | null;
+  required_skills: string[];
+}
+
+interface McqQuestion {
+  id: string;
+  question_text: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+}
+
+interface CandidateAssessmentStatus {
+  id: string;
+  voice_completed_at: string | null;
+  created_at: string;
+}
+
+interface ExistingApplication {
+  id: string;
+  status: string;
+  candidate_yes: boolean | null;
+}
+
+interface CandidateProfileForm {
+  first_name: string;
+  last_name: string;
+  contact_email: string;
+  role_category: string;
+  years_experience: string;
+  skills: string[];
+  secondary_skills: string[];
+  what_you_want_next: string[];
+  work_preference: string;
+  city: string;
+  country: string;
+  location_flexibility: string;
+  requires_visa_sponsorship: boolean;
+  category_fields: Record<string, string>;
+  extracted_projects: Array<{ description: string; scale: string | null }>;
+  portfolio_url: string;
+  github_url: string;
+  linkedin_url: string;
+  experience_timeline: Array<{ domain: string; years: number }>;
+  team_size_managed: number;
+  hired_team: boolean;
+  cross_functional: boolean;
+  budget_ownership: boolean;
+  mentoring: boolean;
+  stakeholder_management: boolean;
+}
+
+const initialProfile: CandidateProfileForm = {
+  first_name: '',
+  last_name: '',
+  contact_email: '',
+  role_category: 'Engineering',
+  years_experience: '3-5',
+  skills: [],
+  secondary_skills: [],
+  what_you_want_next: ['New challenge'],
+  work_preference: 'Remote',
+  city: '',
+  country: 'United Arab Emirates',
+  location_flexibility: 'same_country',
+  requires_visa_sponsorship: false,
+  category_fields: {},
+  extracted_projects: [],
+  portfolio_url: '',
+  github_url: '',
+  linkedin_url: '',
+  experience_timeline: [],
+  team_size_managed: 0,
+  hired_team: false,
+  cross_functional: false,
+  budget_ownership: false,
+  mentoring: false,
+  stakeholder_management: false,
+};
+
+interface CandidateRow {
+  id: string;
+  first_name: string | null;
+  role_category: string | null;
+  years_experience: string | null;
+  skills: string[] | null;
+  secondary_skills: string[] | null;
+  what_you_want_next: string | null;
+  work_preference: string | null;
+  city: string | null;
+  country: string | null;
+  location_flexibility: string | null;
+  requires_visa_sponsorship: boolean | null;
+  category_fields: Record<string, string> | null;
+  extracted_projects: Array<{ description: string; scale: string | null }> | null;
+  extracted_experience_timeline: Array<{ domain: string; years: number }> | null;
+  leadership_signals: {
+    team_size_managed?: number;
+    hired_team?: boolean;
+    cross_functional?: boolean;
+    budget_ownership?: boolean;
+    mentoring?: boolean;
+    stakeholder_management?: boolean;
+  } | null;
+  portfolio_url: string | null;
+  github_url: string | null;
+  linkedin_url: string | null;
+}
+
+interface CandidateIdentityRow {
+  last_name: string | null;
+  contact_email: string | null;
+}
+
+interface CvExtractResponse {
+  extracted?: {
+    skills: string[];
+    projects: Array<{ description: string; scale: string | null }>;
+    experience_timeline?: Array<{ domain: string; years: number }>;
+    largest_scale?: string | null;
+    portfolio_url?: string | null;
+    github_url?: string | null;
+    linkedin_url?: string | null;
+    leadership_signals?: {
+      team_size_managed?: number;
+      hired_team?: boolean;
+      cross_functional?: boolean;
+      budget_ownership?: boolean;
+      mentoring?: boolean;
+      stakeholder_management?: boolean;
+    };
+  };
+  error?: string;
+}
+
+function getErrorMessage(value: unknown, fallback: string): string {
+  if (value && typeof value === 'object') {
+    const error = value as { message?: string; error?: string };
+    return error.error ?? error.message ?? fallback;
+  }
+  return fallback;
+}
+
+async function parseJson(res: Response): Promise<unknown> {
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export default function CandidateApplyPage() {
+  const params = useParams<{ roleId: string }>();
+  const roleId = params.roleId;
+
+  const [stage, setStage] = useState<Stage>('auth');
+  const [authMode, setAuthMode] = useState<'signup' | 'login'>('signup');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [authEmail, setAuthEmail] = useState('');
+  const [profile, setProfile] = useState<CandidateProfileForm>(initialProfile);
+  const [skills, setSkills] = useState<string[]>([]);
+  const [role, setRole] = useState<RolePreview | null>(null);
+  const [questions, setQuestions] = useState<McqQuestion[]>([]);
+  const [assessmentId, setAssessmentId] = useState<string | null>(null);
+  const [answers, setAnswers] = useState<Record<string, 'A' | 'B' | 'C' | 'D'>>({});
+  const [mcqStartedAt, setMcqStartedAt] = useState<number | null>(null);
+  const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [cvUploading, setCvUploading] = useState(false);
+  const [cvExtractedMessage, setCvExtractedMessage] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<BlobPart[]>([]);
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      const { data: sessionData } = await supabase.auth.getSession();
+
+      if (!mounted) return;
+      const token = sessionData.session?.access_token ?? null;
+      const currentAuthEmail = sessionData.session?.user.email ?? '';
+      setSessionToken(token);
+      setAuthEmail(currentAuthEmail);
+      setSkills(FALLBACK_SKILLS);
+      if (token) {
+        setProfile((prev) => ({ ...prev, contact_email: currentAuthEmail || prev.contact_email }));
+        void loadExistingProfile(currentAuthEmail);
+        setStage('profile');
+      }
+      setLoading(false);
+
+      const { data: skillRows } = await supabase
+        .from('skills')
+        .select('name')
+        .order('name', { ascending: true })
+        .limit(120);
+
+      if (!mounted) return;
+      const fetchedSkills = ((skillRows ?? []) as Array<{ name: string }>).map((row) => row.name);
+      if (fetchedSkills.length > 0) setSkills(fetchedSkills);
+    })();
+
+    return () => { mounted = false; };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    };
+  }, []);
+
+  const refreshSessionToken = useCallback(async (): Promise<string | null> => {
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token ?? null;
+    setSessionToken(token);
+    return token;
+  }, []);
+
+  const requireToken = useCallback(async (): Promise<string> => {
+    const token = sessionToken ?? await refreshSessionToken();
+    if (!token) throw new Error('Please sign in again.');
+    return token;
+  }, [refreshSessionToken, sessionToken]);
+
+  const loadRole = useCallback(async () => {
+    const { data, error: roleError } = await supabase
+      .from('roles')
+      .select('id,title,category,week_one,work_preference,city,country,currency,salary_min,salary_max,required_skills')
+      .eq('id', roleId)
+      .single();
+
+    if (roleError || !data) {
+      throw new Error('Could not load this role. Confirm the link is correct and the role is still active.');
+    }
+    setRole(data as RolePreview);
+  }, [roleId]);
+
+  const loadExistingProfile = async (currentAuthEmail: string) => {
+    const { data: candidate } = await supabase
+      .from('candidates')
+      .select('id,first_name,role_category,years_experience,skills,secondary_skills,what_you_want_next,work_preference,city,country,location_flexibility,requires_visa_sponsorship,category_fields,extracted_projects,extracted_experience_timeline,leadership_signals,portfolio_url,github_url,linkedin_url')
+      .maybeSingle();
+
+    const candidateRow = candidate as CandidateRow | null;
+    let identity: CandidateIdentityRow | null = null;
+    if (candidateRow?.id) {
+      const { data: identityData } = await supabase
+        .from('candidate_identity')
+        .select('last_name,contact_email')
+        .eq('candidate_id', candidateRow.id)
+        .maybeSingle();
+      identity = identityData as CandidateIdentityRow | null;
+    }
+
+    setProfile((prev) => ({
+      ...prev,
+      first_name: candidateRow?.first_name ?? prev.first_name,
+      last_name: identity?.last_name ?? prev.last_name,
+      contact_email: currentAuthEmail || identity?.contact_email || prev.contact_email,
+      role_category: candidateRow?.role_category ?? prev.role_category,
+      years_experience: candidateRow?.years_experience ?? prev.years_experience,
+      skills: candidateRow?.skills ?? prev.skills,
+      secondary_skills: candidateRow?.secondary_skills ?? prev.secondary_skills,
+      what_you_want_next: candidateRow?.what_you_want_next
+        ? candidateRow.what_you_want_next.split(', ').filter(Boolean)
+        : prev.what_you_want_next,
+      work_preference: candidateRow?.work_preference ?? prev.work_preference,
+      city: candidateRow?.city ?? prev.city,
+      country: candidateRow?.country ?? prev.country,
+      location_flexibility: candidateRow?.location_flexibility ?? prev.location_flexibility,
+      requires_visa_sponsorship: candidateRow?.requires_visa_sponsorship ?? prev.requires_visa_sponsorship,
+      category_fields: candidateRow?.category_fields ?? prev.category_fields,
+      extracted_projects: Array.isArray(candidateRow?.extracted_projects)
+        ? candidateRow.extracted_projects.slice(0, MAX_IMPACT_EXAMPLES)
+        : prev.extracted_projects,
+      experience_timeline: Array.isArray(candidateRow?.extracted_experience_timeline)
+        ? candidateRow.extracted_experience_timeline.slice(0, 5)
+        : prev.experience_timeline,
+      team_size_managed: candidateRow?.leadership_signals?.team_size_managed ?? prev.team_size_managed,
+      hired_team: candidateRow?.leadership_signals?.hired_team ?? prev.hired_team,
+      cross_functional: candidateRow?.leadership_signals?.cross_functional ?? prev.cross_functional,
+      budget_ownership: candidateRow?.leadership_signals?.budget_ownership ?? prev.budget_ownership,
+      mentoring: candidateRow?.leadership_signals?.mentoring ?? prev.mentoring,
+      stakeholder_management: candidateRow?.leadership_signals?.stakeholder_management ?? prev.stakeholder_management,
+      portfolio_url: candidateRow?.portfolio_url ?? prev.portfolio_url,
+      github_url: candidateRow?.github_url ?? prev.github_url,
+      linkedin_url: candidateRow?.linkedin_url ?? prev.linkedin_url,
+    }));
+  };
+
+  const handleAuth = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const result = authMode === 'signup'
+        ? await supabase.auth.signUp({ email: email.trim(), password })
+        : await supabase.auth.signInWithPassword({ email: email.trim(), password });
+
+      if (result.error) throw result.error;
+      const identities = (result.data.user as { identities?: unknown[] } | null)?.identities;
+      if (authMode === 'signup' && Array.isArray(identities) && identities.length === 0) {
+        setAuthMode('login');
+        throw new Error('An account already exists for this email. Use Log in instead.');
+      }
+      const token = result.data.session?.access_token;
+      if (!token) {
+        throw new Error('Check your email to finish sign in, then return to this link.');
+      }
+
+      const signedInEmail = result.data.user?.email ?? email.trim();
+      setSessionToken(token);
+      setAuthEmail(signedInEmail);
+      setProfile((prev) => ({ ...prev, contact_email: signedInEmail }));
+      await loadExistingProfile(signedInEmail);
+      setStage('profile');
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not authenticate. Please try again.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addSkill = (key: 'skills' | 'secondary_skills', skill: string, max: number) => {
+    setProfile((prev) => {
+      if (prev[key].includes(skill) || prev[key].length >= max) return prev;
+      return { ...prev, [key]: [...prev[key], skill] };
+    });
+  };
+
+  const removeSkill = (key: 'skills' | 'secondary_skills', skill: string) => {
+    setProfile((prev) => ({ ...prev, [key]: prev[key].filter((item) => item !== skill) }));
+  };
+
+  const toggleNextPreference = (value: string) => {
+    setProfile((prev) => {
+      const exists = prev.what_you_want_next.includes(value);
+      if (exists) return { ...prev, what_you_want_next: prev.what_you_want_next.filter((item) => item !== value) };
+      if (prev.what_you_want_next.length >= 5) return prev;
+      return { ...prev, what_you_want_next: [...prev.what_you_want_next, value] };
+    });
+  };
+
+  const handleCategoryChange = (value: string) => {
+    setProfile((prev) => ({ ...prev, role_category: value, category_fields: {} }));
+  };
+
+  const updateProject = (index: number, patch: Partial<{ description: string; scale: string | null }>) => {
+    setProfile((prev) => {
+      const projects = [...prev.extracted_projects];
+      projects[index] = { ...projects[index], ...patch };
+      return { ...prev, extracted_projects: projects };
+    });
+  };
+
+  const handleCvUpload = async (file: File | null) => {
+    if (!file) return;
+    setError(null);
+    setCvExtractedMessage(null);
+    setCvUploading(true);
+    try {
+      const token = await requireToken();
+      const formData = new FormData();
+      formData.append('cv', file);
+      formData.append('mode', 'onboarding');
+
+      const res = await fetch(edgeFunctionUrl('cv-extract'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const body = await parseJson(res) as CvExtractResponse | null;
+      if (!res.ok || !body?.extracted) {
+        throw new Error(body?.error ?? 'Could not extract this CV.');
+      }
+
+      const extracted = body.extracted;
+      setProfile((prev) => ({
+        ...prev,
+        skills: extracted.skills.length > 0 ? extracted.skills.slice(0, MAX_PRIMARY_SKILLS) : prev.skills,
+        extracted_projects: extracted.projects.length > 0
+          ? extracted.projects.slice(0, MAX_IMPACT_EXAMPLES)
+          : prev.extracted_projects,
+        experience_timeline: extracted.experience_timeline?.length
+          ? extracted.experience_timeline.slice(0, 5)
+          : prev.experience_timeline,
+        team_size_managed: extracted.leadership_signals?.team_size_managed ?? prev.team_size_managed,
+        hired_team: extracted.leadership_signals?.hired_team ?? prev.hired_team,
+        cross_functional: extracted.leadership_signals?.cross_functional ?? prev.cross_functional,
+        budget_ownership: extracted.leadership_signals?.budget_ownership ?? prev.budget_ownership,
+        mentoring: extracted.leadership_signals?.mentoring ?? prev.mentoring,
+        stakeholder_management: extracted.leadership_signals?.stakeholder_management ?? prev.stakeholder_management,
+        portfolio_url: extracted.portfolio_url ?? prev.portfolio_url,
+        github_url: extracted.github_url ?? prev.github_url,
+        linkedin_url: extracted.linkedin_url ?? prev.linkedin_url,
+      }));
+      setCvExtractedMessage('CV extracted. Review and adjust the fields before saving.');
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not extract this CV.'));
+    } finally {
+      setCvUploading(false);
+    }
+  };
+
+  const saveProfile = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const token = await requireToken();
+      const duplicateSkill = profile.secondary_skills.find((skill) => profile.skills.includes(skill));
+      if (duplicateSkill) throw new Error(`${duplicateSkill} is already selected as a primary skill.`);
+      if (profile.what_you_want_next.length === 0) throw new Error('Select at least one preference.');
+      const payload = {
+        first_name: profile.first_name.trim(),
+        last_name: profile.last_name.trim(),
+        contact_email: authEmail || profile.contact_email.trim(),
+        role_category: profile.role_category,
+        years_experience: profile.years_experience,
+        skills: profile.skills,
+        secondary_skills: profile.secondary_skills,
+        what_you_want_next: profile.what_you_want_next.join(', '),
+        work_preference: profile.work_preference,
+        city: profile.city.trim(),
+        country: profile.country.trim(),
+        location_flexibility: profile.location_flexibility,
+        requires_visa_sponsorship: profile.requires_visa_sponsorship,
+        category_fields: profile.category_fields,
+        extracted_projects: profile.extracted_projects
+          .map((project) => ({ description: project.description.trim(), scale: project.scale?.trim() || null }))
+          .filter((project) => project.description.length > 0),
+        portfolio_url: profile.portfolio_url.trim() || undefined,
+        github_url: profile.github_url.trim() || undefined,
+        linkedin_url: profile.linkedin_url.trim() || undefined,
+        extracted_scale: profile.team_size_managed >= 500 ? 'enterprise'
+          : profile.team_size_managed >= 100 ? 'series_b'
+            : profile.team_size_managed >= 20 ? 'growth'
+              : 'early',
+        extracted_experience_timeline: profile.experience_timeline.filter((entry) => entry.domain.trim() && entry.years > 0),
+        leadership_signals: {
+          team_size_managed: profile.team_size_managed,
+          hired_team: profile.hired_team,
+          cross_functional: profile.cross_functional,
+          budget_ownership: profile.budget_ownership,
+          mentoring: profile.mentoring,
+          stakeholder_management: profile.stakeholder_management,
+        },
+      };
+
+      const res = await fetch(edgeFunctionUrl('profile-upsert'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(payload),
+      });
+      const body = await parseJson(res);
+      if (!res.ok) throw new Error(getErrorMessage(body, 'Could not save profile.'));
+
+      await loadRole();
+      setStage('role');
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not save profile.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applyToRole = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const token = await requireToken();
+      const { data: existingApplication } = await supabase
+        .from('applications')
+        .select('id,status,candidate_yes')
+        .eq('role_id', roleId)
+        .maybeSingle();
+
+      const application = existingApplication as ExistingApplication | null;
+      if (application?.candidate_yes === true) {
+        const nextStage = await loadMcq();
+        setStage(nextStage);
+        return;
+      }
+
+      const res = await fetch(edgeFunctionUrl('swipe-candidate'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ role_id: roleId, direction: 'yes' }),
+      });
+      const body = await parseJson(res);
+      if (!res.ok) throw new Error(getErrorMessage(body, 'Could not apply to this role.'));
+      const nextStage = await loadMcq();
+      setStage(nextStage);
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not apply to this role.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const loadMcq = async (): Promise<Stage> => {
+    const token = await requireToken();
+    const res = await fetch(`${edgeFunctionUrl('mcq-assessment')}?role_id=${roleId}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const body = await parseJson(res) as {
+      assessment_id?: string;
+      questions?: McqQuestion[];
+      error?: string;
+    } | null;
+
+    if (res.status === 409) {
+      const { data: existingAssessment } = await supabase
+        .from('candidate_assessments_view')
+        .select('id,voice_completed_at,created_at')
+        .eq('role_id', roleId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const assessment = existingAssessment as CandidateAssessmentStatus | null;
+      if (assessment?.id && !assessment.voice_completed_at) {
+        setAssessmentId(assessment.id);
+        return 'voice';
+      }
+
+      return 'done';
+    }
+    if (!res.ok || !body?.questions) {
+      throw new Error(body?.error ?? 'Could not load assessment questions.');
+    }
+
+    setAssessmentId(body.assessment_id ?? null);
+    setQuestions(body.questions);
+    setAnswers({});
+    setMcqStartedAt(Date.now());
+    return 'mcq';
+  };
+
+  const submitMcq = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      if (!assessmentId) throw new Error('Assessment could not be started.');
+      if (questions.some((question) => !answers[question.id])) {
+        throw new Error('Please answer every question before continuing.');
+      }
+
+      const token = await requireToken();
+      const completionSeconds = Math.round((Date.now() - (mcqStartedAt ?? Date.now())) / 1000);
+      const res = await fetch(edgeFunctionUrl('mcq-assessment'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          assessment_id: assessmentId,
+          role_id: roleId,
+          answers,
+          completion_time_seconds: completionSeconds,
+          question_times: {},
+          screenshot_attempts: 0,
+        }),
+      });
+      const body = await parseJson(res);
+      if (!res.ok) throw new Error(getErrorMessage(body, 'Could not submit answers.'));
+      setStage('voice');
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not submit answers.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startRecording = async () => {
+    setError(null);
+    setAudioBlob(null);
+    try {
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+        throw new Error('Browser audio recording is not supported here. Please use Chrome or Safari.');
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+      const recorder = new MediaRecorder(stream);
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) audioChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        setAudioBlob(blob);
+        stream.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not start recording.'));
+    }
+  };
+
+  const stopRecording = () => {
+    mediaRecorderRef.current?.stop();
+    setRecording(false);
+  };
+
+  const submitVoice = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      if (!assessmentId) throw new Error('Assessment ID is missing.');
+      if (!audioBlob) throw new Error('Record your answer before submitting.');
+      const token = await requireToken();
+      const file = new File([audioBlob], 'voice.webm', { type: audioBlob.type || 'audio/webm' });
+      const formData = new FormData();
+      formData.append('audio', file);
+      formData.append('role_id', roleId);
+      formData.append('assessment_id', assessmentId);
+
+      const res = await fetch(edgeFunctionUrl('voice-upload'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const body = await parseJson(res);
+      if (!res.ok) throw new Error(getErrorMessage(body, 'Could not upload voice response.'));
+      setStage('done');
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not upload voice response.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const buttonClass = 'candidate-button candidate-button-primary';
+  const inputClass = 'candidate-input';
+  const labelClass = 'candidate-label';
+
+  if (loading) {
+    return <Shell><p className="text-sm text-gray-500">Loading private beta link...</p></Shell>;
+  }
+
+  return (
+    <Shell>
+      <div className="candidate-header">
+        <p className="candidate-eyebrow">Candidate assessment</p>
+        <h1 className="candidate-title">Complete your CutTheCrap assessment</h1>
+      </div>
+
+      {error && (
+        <div className="candidate-alert" role="alert">
+          {error}
+        </div>
+      )}
+
+      <StepNav stage={stage} />
+
+      {stage === 'auth' && (
+        <section className="candidate-section">
+          <div className="candidate-button-row">
+            <button type="button" className={authMode === 'signup' ? 'candidate-button candidate-tab candidate-tab-active' : 'candidate-button candidate-tab'} onClick={() => setAuthMode('signup')}>Sign up</button>
+            <button type="button" className={authMode === 'login' ? 'candidate-button candidate-tab candidate-tab-active' : 'candidate-button candidate-tab'} onClick={() => setAuthMode('login')}>Log in</button>
+          </div>
+          <Field label="Email" value={email} onChange={setEmail} inputClass={inputClass} labelClass={labelClass} type="email" />
+          <Field label="Password" value={password} onChange={setPassword} inputClass={inputClass} labelClass={labelClass} type="password" />
+          <button type="button" className={buttonClass} disabled={busy || !email || password.length < 8} onClick={handleAuth}>
+            {busy ? 'Please wait...' : authMode === 'signup' ? 'Create account' : 'Log in'}
+          </button>
+        </section>
+      )}
+
+      {stage === 'profile' && (
+        <section className="candidate-section">
+          <div className="candidate-voice-card">
+            <p className="candidate-question-title">Auto-fill from CV</p>
+            <p className="candidate-muted">Optional. Upload a PDF and review the extracted profile before saving. The raw CV is not shown to hirers.</p>
+            <input
+              className={inputClass}
+              type="file"
+              accept="application/pdf,.pdf"
+              disabled={cvUploading}
+              onChange={(event) => void handleCvUpload(event.target.files?.[0] ?? null)}
+            />
+            {cvUploading && <p className="candidate-muted">Extracting CV...</p>}
+            {cvExtractedMessage && <p className="candidate-success-text">{cvExtractedMessage}</p>}
+          </div>
+
+          <div className="candidate-grid candidate-grid-2">
+            <Field label="First name" value={profile.first_name} onChange={(value) => setProfile({ ...profile, first_name: value })} inputClass={inputClass} labelClass={labelClass} />
+            <Field label="Last name" value={profile.last_name} onChange={(value) => setProfile({ ...profile, last_name: value })} inputClass={inputClass} labelClass={labelClass} />
+          </div>
+          <Field label="Contact email" value={authEmail || profile.contact_email} onChange={() => undefined} inputClass={inputClass} labelClass={labelClass} type="email" readOnly />
+          <div className="candidate-grid candidate-grid-2">
+            <Select label="Role category" value={profile.role_category} options={ROLE_CATEGORIES} onChange={handleCategoryChange} inputClass={inputClass} labelClass={labelClass} />
+            <Select label="Experience" value={profile.years_experience} options={YEARS_EXPERIENCE} onChange={(value) => setProfile({ ...profile, years_experience: value })} inputClass={inputClass} labelClass={labelClass} />
+          </div>
+          {CATEGORY_FIELDS[profile.role_category]?.map((field) => (
+            <Select
+              key={field.key}
+              label={field.label}
+              value={profile.category_fields[field.key] ?? ''}
+              options={field.options}
+              onChange={(value) => setProfile({ ...profile, category_fields: { ...profile.category_fields, [field.key]: value } })}
+              inputClass={inputClass}
+              labelClass={labelClass}
+            />
+          ))}
+
+          <SkillSearchSelect
+            label="Primary skills"
+            selected={profile.skills}
+            options={skills}
+            excluded={profile.secondary_skills}
+            max={MAX_PRIMARY_SKILLS}
+            helperNote="Search and add only what you are genuinely strongest in. These drive matching."
+            onAdd={(skill) => addSkill('skills', skill, MAX_PRIMARY_SKILLS)}
+            onRemove={(skill) => removeSkill('skills', skill)}
+          />
+
+          <SkillSearchSelect
+            label="Secondary skills"
+            selected={profile.secondary_skills}
+            options={skills}
+            excluded={profile.skills}
+            max={MAX_SECONDARY_SKILLS}
+            helperNote="Optional breadth. These are displayed with lower weight."
+            onAdd={(skill) => addSkill('secondary_skills', skill, MAX_SECONDARY_SKILLS)}
+            onRemove={(skill) => removeSkill('secondary_skills', skill)}
+          />
+
+          <TagSelect
+            label="What you want next"
+            selected={profile.what_you_want_next}
+            options={WHAT_YOU_WANT_OPTIONS}
+            max={5}
+            onToggle={toggleNextPreference}
+          />
+
+          <div className="candidate-grid candidate-grid-2">
+            <Select label="Work preference" value={profile.work_preference} options={WORK_PREFERENCES} onChange={(value) => setProfile({ ...profile, work_preference: value })} inputClass={inputClass} labelClass={labelClass} />
+            <Select label="Location flexibility" value={profile.location_flexibility} options={LOCATION_FLEXIBILITY.map((item) => item.value)} labels={LOCATION_FLEXIBILITY} onChange={(value) => setProfile({ ...profile, location_flexibility: value })} inputClass={inputClass} labelClass={labelClass} />
+          </div>
+          <div className="candidate-grid candidate-grid-2">
+            <Field label="City" value={profile.city} onChange={(value) => setProfile({ ...profile, city: value })} inputClass={inputClass} labelClass={labelClass} />
+            <Field label="Country" value={profile.country} onChange={(value) => setProfile({ ...profile, country: value })} inputClass={inputClass} labelClass={labelClass} />
+          </div>
+          <label className="candidate-checkbox">
+            <input type="checkbox" checked={profile.requires_visa_sponsorship} onChange={(event) => setProfile({ ...profile, requires_visa_sponsorship: event.target.checked })} />
+            I require visa sponsorship
+          </label>
+
+          <div className="candidate-voice-card">
+            <p className="candidate-question-title">Leadership and ownership</p>
+            <Field
+              label="Largest team you have led"
+              value={profile.team_size_managed > 0 ? String(profile.team_size_managed) : ''}
+              onChange={(value) => setProfile({ ...profile, team_size_managed: Number.parseInt(value, 10) || 0 })}
+              inputClass={inputClass}
+              labelClass={labelClass}
+              type="number"
+            />
+            {[
+              { key: 'hired_team' as const, label: 'I have hired and built a team' },
+              { key: 'cross_functional' as const, label: 'I have led cross-functional projects' },
+              { key: 'budget_ownership' as const, label: 'I have owned a budget or P&L' },
+              { key: 'mentoring' as const, label: 'I have mentored junior team members' },
+              { key: 'stakeholder_management' as const, label: 'I have managed external stakeholders' },
+            ].map((item) => (
+              <label key={item.key} className="candidate-checkbox">
+                <input type="checkbox" checked={profile[item.key]} onChange={(event) => setProfile({ ...profile, [item.key]: event.target.checked })} />
+                {item.label}
+              </label>
+            ))}
+          </div>
+
+          <div className="candidate-voice-card">
+            <p className="candidate-question-title">Impact examples</p>
+            <p className="candidate-muted">Optional. Add up to 3 concrete examples. Keep company names out.</p>
+            {profile.extracted_projects.map((project, index) => (
+              <div key={index} className="candidate-impact-card">
+                <Field
+                  label={`Example ${index + 1}`}
+                  value={project.description}
+                  onChange={(value) => updateProject(index, { description: value })}
+                  inputClass={inputClass}
+                  labelClass={labelClass}
+                  placeholder="Built a booking workflow that reduced manual review time"
+                  maxLength={200}
+                />
+                <Field
+                  label="Scale or impact"
+                  value={project.scale ?? ''}
+                  onChange={(value) => updateProject(index, { scale: value || null })}
+                  inputClass={inputClass}
+                  labelClass={labelClass}
+                  placeholder="10k monthly users"
+                  maxLength={50}
+                />
+                <button
+                  type="button"
+                  className="candidate-button"
+                  onClick={() => setProfile({ ...profile, extracted_projects: profile.extracted_projects.filter((_, projectIndex) => projectIndex !== index) })}
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+            {profile.extracted_projects.length < MAX_IMPACT_EXAMPLES && (
+              <button
+                type="button"
+                className="candidate-button"
+                onClick={() => setProfile({ ...profile, extracted_projects: [...profile.extracted_projects, { description: '', scale: null }] })}
+              >
+                Add impact example
+              </button>
+            )}
+          </div>
+
+          <div className="candidate-grid candidate-grid-3">
+            <Field label="Portfolio URL" value={profile.portfolio_url} onChange={(value) => setProfile({ ...profile, portfolio_url: value })} inputClass={inputClass} labelClass={labelClass} placeholder="https://..." />
+            <Field label="GitHub URL" value={profile.github_url} onChange={(value) => setProfile({ ...profile, github_url: value })} inputClass={inputClass} labelClass={labelClass} placeholder="https://..." />
+            <Field label="LinkedIn URL" value={profile.linkedin_url} onChange={(value) => setProfile({ ...profile, linkedin_url: value })} inputClass={inputClass} labelClass={labelClass} placeholder="https://..." />
+          </div>
+          <button type="button" className={buttonClass} disabled={busy || profile.skills.length === 0} onClick={saveProfile}>
+            {busy ? 'Saving...' : 'Save profile'}
+          </button>
+        </section>
+      )}
+
+      {stage === 'role' && role && (
+        <section className="candidate-section">
+          <div className="candidate-role-card">
+            <p className="candidate-kicker">{role.category}</p>
+            <h2 className="candidate-subtitle">{role.title}</h2>
+            <p className="candidate-muted">{role.week_one}</p>
+            <div className="candidate-meta-row">
+              <span className="candidate-pill">{role.work_preference}</span>
+              <span className="candidate-pill">{role.city}, {role.country}</span>
+              {role.salary_min && role.salary_max && (
+                <span className="candidate-pill">{role.currency ?? ''} {role.salary_min}-{role.salary_max}</span>
+              )}
+            </div>
+            <div className="candidate-meta-row">
+              {role.required_skills.map((skill) => <span key={skill} className="candidate-pill candidate-pill-accent">{skill}</span>)}
+            </div>
+          </div>
+          <button type="button" className={buttonClass} disabled={busy} onClick={applyToRole}>
+            {busy ? 'Applying...' : 'Apply and start assessment'}
+          </button>
+        </section>
+      )}
+
+      {stage === 'mcq' && (
+        <section className="candidate-section">
+          <h2 className="candidate-subtitle">Screening questions</h2>
+          {questions.map((question, index) => (
+            <div key={question.id} className="candidate-question-card">
+              <p className="candidate-question-title">{index + 1}. {question.question_text}</p>
+              <div className="candidate-grid candidate-grid-2">
+                {(['A', 'B', 'C', 'D'] as const).map((letter) => {
+                  const option = question[`option_${letter.toLowerCase()}` as keyof McqQuestion] as string;
+                  return (
+                    <button
+                      key={letter}
+                      type="button"
+                      onClick={() => setAnswers((prev) => ({ ...prev, [question.id]: letter }))}
+                      className={`candidate-option ${answers[question.id] === letter ? 'candidate-option-selected' : ''}`}
+                    >
+                      {letter}. {option}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+          <button type="button" className={buttonClass} disabled={busy || questions.length === 0} onClick={submitMcq}>
+            {busy ? 'Submitting...' : 'Submit answers'}
+          </button>
+        </section>
+      )}
+
+      {stage === 'voice' && (
+        <section className="candidate-section">
+          <h2 className="candidate-subtitle">Voice response</h2>
+          <p className="candidate-muted">Record a short answer. The hirer will see the transcript, not your audio file.</p>
+          <div className="candidate-voice-card">
+            <p className="candidate-question-title">Tell us about a relevant project, what you owned, and the impact.</p>
+          </div>
+          <div className="candidate-button-row">
+            {!recording ? (
+              <button type="button" className={buttonClass} onClick={startRecording}>Start recording</button>
+            ) : (
+              <button type="button" className="candidate-button candidate-button-danger" onClick={stopRecording}>Stop recording</button>
+            )}
+            <button type="button" className={buttonClass} disabled={busy || !audioBlob || recording} onClick={submitVoice}>
+              {busy ? 'Uploading...' : 'Submit voice response'}
+            </button>
+          </div>
+          {audioBlob && <p className="candidate-success-text">Recording ready. Submit when you are happy with it.</p>}
+        </section>
+      )}
+
+      {stage === 'done' && (
+        <section className="candidate-done">
+          <h2 className="candidate-subtitle">Assessment submitted</h2>
+          <p className="candidate-muted">
+            You will only be revealed if both you and the hirer are interested.
+          </p>
+        </section>
+      )}
+    </Shell>
+  );
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return (
+    <main className={`${styles.globals} candidate-web`}>
+      <div className="candidate-card">
+        <div className="candidate-brand">
+          Cut<span>The</span>Crap
+        </div>
+        {children}
+      </div>
+    </main>
+  );
+}
+
+function StepNav({ stage }: { stage: Stage }) {
+  const steps: Array<{ key: Stage; label: string }> = [
+    { key: 'auth', label: 'Auth' },
+    { key: 'profile', label: 'Profile' },
+    { key: 'role', label: 'Role' },
+    { key: 'mcq', label: 'MCQ' },
+    { key: 'voice', label: 'Voice' },
+    { key: 'done', label: 'Done' },
+  ];
+  const activeIndex = steps.findIndex((step) => step.key === stage);
+  return (
+    <div className="candidate-step-list">
+      {steps.map((step, index) => (
+        <span key={step.key} className={`candidate-step ${index <= activeIndex ? 'candidate-step-active' : ''}`}>
+          {step.label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function SkillSearchSelect({
+  label,
+  selected,
+  options,
+  excluded,
+  max,
+  helperNote,
+  onAdd,
+  onRemove,
+}: {
+  label: string;
+  selected: string[];
+  options: string[];
+  excluded: string[];
+  max: number;
+  helperNote: string;
+  onAdd: (skill: string) => void;
+  onRemove: (skill: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const normalizedQuery = query.trim().toLowerCase();
+  const selectedSet = new Set(selected);
+  const excludedSet = new Set(excluded);
+  const suggestions = normalizedQuery
+    ? options
+        .filter((skill) => skill.toLowerCase().includes(normalizedQuery))
+        .filter((skill) => !selectedSet.has(skill) && !excludedSet.has(skill))
+        .slice(0, 8)
+    : [];
+
+  return (
+    <div className="candidate-field-group">
+      <label className="candidate-label">{label} <span className="candidate-muted-inline">({selected.length}/{max})</span></label>
+      <p className="candidate-muted">{helperNote}</p>
+      {selected.length > 0 && (
+        <div className="candidate-selected-skill-grid">
+          {selected.map((skill) => (
+            <button key={skill} type="button" className="candidate-selected-skill" onClick={() => onRemove(skill)}>
+              {skill}<span aria-hidden="true">x</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {selected.length < max && (
+        <>
+          <input
+            className="candidate-input"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={`Search ${label.toLowerCase()}`}
+          />
+          {suggestions.length > 0 && (
+            <div className="candidate-suggestion-box">
+              {suggestions.map((skill) => (
+                <button
+                  key={skill}
+                  type="button"
+                  className="candidate-suggestion"
+                  onClick={() => {
+                    onAdd(skill);
+                    setQuery('');
+                  }}
+                >
+                  {skill}
+                </button>
+              ))}
+            </div>
+          )}
+          {normalizedQuery && suggestions.length === 0 && (
+            <p className="candidate-muted">No matching canonical skills.</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function TagSelect({
+  label,
+  selected,
+  options,
+  max,
+  onToggle,
+}: {
+  label: string;
+  selected: string[];
+  options: string[];
+  max: number;
+  onToggle: (value: string) => void;
+}) {
+  return (
+    <div className="candidate-field-group">
+      <label className="candidate-label">{label} <span className="candidate-muted-inline">({selected.length}/{max})</span></label>
+      <div className="candidate-tag-grid">
+        {options.map((option) => {
+          const active = selected.includes(option);
+          const disabled = !active && selected.length >= max;
+          return (
+            <button
+              key={option}
+              type="button"
+              className={`candidate-chip ${active ? 'candidate-chip-active' : ''}`}
+              disabled={disabled}
+              onClick={() => onToggle(option)}
+            >
+              {option}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+  inputClass,
+  labelClass,
+  type = 'text',
+  placeholder,
+  readOnly = false,
+  maxLength,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  inputClass: string;
+  labelClass: string;
+  type?: string;
+  placeholder?: string;
+  readOnly?: boolean;
+  maxLength?: number;
+}) {
+  return (
+    <div>
+      <label className={labelClass}>{label}</label>
+      <input
+        className={inputClass}
+        type={type}
+        value={value}
+        placeholder={placeholder}
+        readOnly={readOnly}
+        maxLength={maxLength}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </div>
+  );
+}
+
+function Select({
+  label,
+  value,
+  options,
+  labels,
+  onChange,
+  inputClass,
+  labelClass,
+}: {
+  label: string;
+  value: string;
+  options: string[];
+  labels?: Array<{ value: string; label: string }>;
+  onChange: (value: string) => void;
+  inputClass: string;
+  labelClass: string;
+}) {
+  return (
+    <div>
+      <label className={labelClass}>{label}</label>
+      <select className={inputClass} value={value} onChange={(event) => onChange(event.target.value)}>
+        {options.map((option) => (
+          <option key={option} value={option}>{labels?.find((item) => item.value === option)?.label ?? option}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
