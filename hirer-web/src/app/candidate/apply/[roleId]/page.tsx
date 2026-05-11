@@ -925,8 +925,26 @@ export default function CandidateApplyPage() {
               {role.required_skills.map((skill) => <span key={skill} className="candidate-pill candidate-pill-accent">{skill}</span>)}
             </div>
           </div>
-          <button type="button" className={buttonClass} disabled={busy} onClick={applyToRole}>
-            {busy ? 'Applying...' : 'Apply and start assessment'}
+
+          <div className="candidate-voice-card" style={{ marginTop: '20px' }}>
+            <p className="candidate-question-title">Before you start</p>
+            <p className="candidate-muted" style={{ marginTop: '8px', lineHeight: '1.6' }}>
+              The assessment has two parts:
+            </p>
+            <ul style={{ margin: '12px 0', paddingLeft: '20px', fontSize: '14px', color: '#374151', lineHeight: '1.8' }}>
+              <li><strong>Multiple choice questions</strong> — {questions.length || '3-5'} questions, 90 seconds each. One question at a time. Auto-advances when you answer or time runs out.</li>
+              <li><strong>Voice response</strong> — One question, 60 seconds to answer. One attempt only, no re-recording.</li>
+            </ul>
+            <p className="candidate-muted" style={{ marginTop: '12px', lineHeight: '1.6' }}>
+              <strong>What we monitor:</strong> Tab switches are detected and logged. The hirer can see if you left the page during the assessment. Stay on this tab throughout.
+            </p>
+            <p className="candidate-muted" style={{ marginTop: '12px', lineHeight: '1.6' }}>
+              <strong>Tips:</strong> Close other tabs. Find a quiet spot for the voice part. Answer honestly — there are no trick questions. Your identity stays hidden until both sides say yes.
+            </p>
+          </div>
+
+          <button type="button" className={buttonClass} disabled={busy} onClick={applyToRole} style={{ marginTop: '16px' }}>
+            {busy ? 'Applying...' : 'I understand — start assessment'}
           </button>
         </section>
       )}
