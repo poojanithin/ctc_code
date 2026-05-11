@@ -237,13 +237,10 @@ export default function CandidateApplyPage() {
   const [profile, setProfile] = useState<CandidateProfileForm>(initialProfile);
   const [skills, setSkills] = useState<string[]>([]);
   const [role, setRole] = useState<RolePreview | null>(null);
-  const [voiceQuestion, setVoiceQuestion] = useState<string>('Tell us about a relevant project, what you owned, and the impact.');
   const [questions, setQuestions] = useState<McqQuestion[]>([]);
   const [assessmentId, setAssessmentId] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, 'A' | 'B' | 'C' | 'D'>>({});
   const [mcqStartedAt, setMcqStartedAt] = useState<number | null>(null);
-  const [tabSwitchCount, setTabSwitchCount] = useState(0);
-  const [mcqTimeLeft, setMcqTimeLeft] = useState<number | null>(null);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [recording, setRecording] = useState(false);
   const [cvUploading, setCvUploading] = useState(false);
@@ -294,35 +291,6 @@ export default function CandidateApplyPage() {
     };
   }, []);
 
-  // Tab-switch detection during MCQ — logs visibility changes
-  useEffect(() => {
-    if (stage !== 'mcq') return;
-    const handleVisibility = () => {
-      if (document.hidden) {
-        setTabSwitchCount((prev) => prev + 1);
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, [stage]);
-
-  // MCQ timer — 15 minutes total (90s × 10 questions)
-  useEffect(() => {
-    if (stage !== 'mcq' || !mcqStartedAt) return;
-    const totalSeconds = 15 * 60; // 15 minutes
-    setMcqTimeLeft(totalSeconds);
-    const interval = setInterval(() => {
-      setMcqTimeLeft((prev) => {
-        if (prev === null || prev <= 1) {
-          clearInterval(interval);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [stage, mcqStartedAt]);
-
   const refreshSessionToken = useCallback(async (): Promise<string | null> => {
     const { data } = await supabase.auth.getSession();
     const token = data.session?.access_token ?? null;
@@ -339,7 +307,7 @@ export default function CandidateApplyPage() {
   const loadRole = useCallback(async () => {
     const { data, error: roleError } = await supabase
       .from('roles')
-      .select('id,title,category,week_one,work_preference,city,country,currency,salary_min,salary_max,required_skills,voice_question')
+      .select('id,title,category,week_one,work_preference,city,country,currency,salary_min,salary_max,required_skills')
       .eq('id', roleId)
       .single();
 
@@ -347,9 +315,6 @@ export default function CandidateApplyPage() {
       throw new Error('Could not load this role. Confirm the link is correct and the role is still active.');
     }
     setRole(data as RolePreview);
-    if (data.voice_question) {
-      setVoiceQuestion(data.voice_question);
-    }
   }, [roleId]);
 
   const loadExistingProfile = async (currentAuthEmail: string) => {
@@ -493,14 +458,6 @@ export default function CandidateApplyPage() {
       const extracted = body.extracted;
       setProfile((prev) => ({
         ...prev,
-        // Basic profile fields from CV (onboarding mode)
-        first_name: (extracted as { first_name?: string }).first_name || prev.first_name,
-        last_name: (extracted as { last_name?: string }).last_name || prev.last_name,
-        role_category: (extracted as { role_category?: string }).role_category || prev.role_category,
-        years_experience: (extracted as { years_experience?: string }).years_experience || prev.years_experience,
-        work_preference: (extracted as { work_preference?: string }).work_preference || prev.work_preference,
-        city: (extracted as { city?: string }).city || prev.city,
-        // Skills and projects
         skills: extracted.skills.length > 0 ? extracted.skills.slice(0, MAX_PRIMARY_SKILLS) : prev.skills,
         extracted_projects: extracted.projects.length > 0
           ? extracted.projects.slice(0, MAX_IMPACT_EXAMPLES)
@@ -682,7 +639,6 @@ export default function CandidateApplyPage() {
           completion_time_seconds: completionSeconds,
           question_times: {},
           screenshot_attempts: 0,
-          tab_switch_count: tabSwitchCount,
         }),
       });
       const body = await parseJson(res);
@@ -769,7 +725,7 @@ export default function CandidateApplyPage() {
     <Shell>
       <div className="candidate-header">
         <p className="candidate-eyebrow">Candidate assessment</p>
-        <h1 className="candidate-title">Complete your CutTheCrapp assessment</h1>
+        <h1 className="candidate-title">Complete your CutTheCrap assessment</h1>
       </div>
 
       {error && (
@@ -969,71 +925,54 @@ export default function CandidateApplyPage() {
               {role.required_skills.map((skill) => <span key={skill} className="candidate-pill candidate-pill-accent">{skill}</span>)}
             </div>
           </div>
-          <button type="button" className={buttonClass} disabled={busy} onClick={applyToRole}>
-            {busy ? 'Applying...' : 'Apply and start assessment'}
+
+          <div className="candidate-voice-card" style={{ marginTop: '20px' }}>
+            <p className="candidate-question-title">Before you start</p>
+            <p className="candidate-muted" style={{ marginTop: '8px', lineHeight: '1.6' }}>
+              The assessment has two parts:
+            </p>
+            <ul style={{ margin: '12px 0', paddingLeft: '20px', fontSize: '14px', color: '#374151', lineHeight: '1.8' }}>
+              <li><strong>Multiple choice questions</strong> — {questions.length || '3-5'} questions, 90 seconds each. One question at a time. Auto-advances when you answer or time runs out.</li>
+              <li><strong>Voice response</strong> — One question, 60 seconds to answer. One attempt only, no re-recording.</li>
+            </ul>
+            <p className="candidate-muted" style={{ marginTop: '12px', lineHeight: '1.6' }}>
+              <strong>What we monitor:</strong> Tab switches are detected and logged. The hirer can see if you left the page during the assessment. Stay on this tab throughout.
+            </p>
+            <p className="candidate-muted" style={{ marginTop: '12px', lineHeight: '1.6' }}>
+              <strong>Tips:</strong> Close other tabs. Find a quiet spot for the voice part. Answer honestly — there are no trick questions. Your identity stays hidden until both sides say yes.
+            </p>
+          </div>
+
+          <button type="button" className={buttonClass} disabled={busy} onClick={applyToRole} style={{ marginTop: '16px' }}>
+            {busy ? 'Applying...' : 'I understand — start assessment'}
           </button>
         </section>
       )}
 
       {stage === 'mcq' && (
         <section className="candidate-section">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2 className="candidate-subtitle">Screening questions</h2>
-            {mcqTimeLeft !== null && (
-              <span style={{ fontSize: '14px', fontWeight: 600, color: mcqTimeLeft < 60 ? '#dc2626' : '#6b7280' }}>
-                {Math.floor(mcqTimeLeft / 60)}:{String(mcqTimeLeft % 60).padStart(2, '0')}
-              </span>
-            )}
-          </div>
-          {tabSwitchCount > 0 && (
-            <div className="candidate-alert" role="alert">
-              Tab switch detected ({tabSwitchCount}). This is logged and visible to the hirer.
-            </div>
-          )}
-          {questions.map((question, index) => (
-            <div key={question.id} className="candidate-question-card">
-              <p className="candidate-question-title">{index + 1}. {question.question_text}</p>
-              <div className="candidate-grid candidate-grid-2">
-                {(['A', 'B', 'C', 'D'] as const).map((letter) => {
-                  const option = question[`option_${letter.toLowerCase()}` as keyof McqQuestion] as string;
-                  return (
-                    <button
-                      key={letter}
-                      type="button"
-                      onClick={() => setAnswers((prev) => ({ ...prev, [question.id]: letter }))}
-                      className={`candidate-option ${answers[question.id] === letter ? 'candidate-option-selected' : ''}`}
-                    >
-                      {letter}. {option}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-          <button type="button" className={buttonClass} disabled={busy || questions.length === 0} onClick={submitMcq}>
-            {busy ? 'Submitting...' : 'Submit answers'}
-          </button>
+          <McqFlow
+            questions={questions}
+            answers={answers}
+            setAnswers={setAnswers}
+            tabSwitchCount={tabSwitchCount}
+            onComplete={submitMcq}
+            busy={busy}
+          />
         </section>
       )}
 
       {stage === 'voice' && (
         <section className="candidate-section">
-          <h2 className="candidate-subtitle">Voice response</h2>
-          <p className="candidate-muted">Record a short answer (up to 60 seconds). The hirer will see the transcript, not your audio file.</p>
-          <div className="candidate-voice-card">
-            <p className="candidate-question-title">{voiceQuestion}</p>
-          </div>
-          <div className="candidate-button-row">
-            {!recording ? (
-              <button type="button" className={buttonClass} onClick={startRecording}>Start recording</button>
-            ) : (
-              <button type="button" className="candidate-button candidate-button-danger" onClick={stopRecording}>Stop recording</button>
-            )}
-            <button type="button" className={buttonClass} disabled={busy || !audioBlob || recording} onClick={submitVoice}>
-              {busy ? 'Uploading...' : 'Submit voice response'}
-            </button>
-          </div>
-          {audioBlob && <p className="candidate-success-text">Recording ready. Submit when you are happy with it.</p>}
+          <VoiceFlow
+            voiceQuestion={voiceQuestion}
+            recording={recording}
+            audioBlob={audioBlob}
+            busy={busy}
+            onStartRecording={startRecording}
+            onStopRecording={stopRecording}
+            onSubmit={submitVoice}
+          />
         </section>
       )}
 
@@ -1054,7 +993,7 @@ function Shell({ children }: { children: React.ReactNode }) {
     <main className={`${styles.globals} candidate-web`}>
       <div className="candidate-card">
         <div className="candidate-brand">
-          Cut<span>The</span>Crapp
+          Cut<span>The</span>Crap
         </div>
         {children}
       </div>
@@ -1259,6 +1198,206 @@ function Select({
           <option key={option} value={option}>{labels?.find((item) => item.value === option)?.label ?? option}</option>
         ))}
       </select>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// MCQ Flow — one question at a time with per-question timer (90s)
+// ---------------------------------------------------------------------------
+
+const SECONDS_PER_QUESTION = 90;
+
+function McqFlow({
+  questions,
+  answers,
+  setAnswers,
+  tabSwitchCount,
+  onComplete,
+  busy,
+}: {
+  questions: McqQuestion[];
+  answers: Record<string, 'A' | 'B' | 'C' | 'D'>;
+  setAnswers: React.Dispatch<React.SetStateAction<Record<string, 'A' | 'B' | 'C' | 'D'>>>;
+  tabSwitchCount: number;
+  onComplete: () => void;
+  busy: boolean;
+}) {
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [timeLeft, setTimeLeft] = useState(SECONDS_PER_QUESTION);
+
+  // Per-question timer
+  useEffect(() => {
+    setTimeLeft(SECONDS_PER_QUESTION);
+    const interval = setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          // Auto-advance on timeout
+          setTimeout(() => {
+            if (currentIndex + 1 < questions.length) {
+              setCurrentIndex((i) => i + 1);
+            } else {
+              onComplete();
+            }
+          }, 0);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [currentIndex, questions.length]);
+
+  const handleAnswer = (questionId: string, letter: 'A' | 'B' | 'C' | 'D') => {
+    setAnswers((prev) => ({ ...prev, [questionId]: letter }));
+    // Auto-advance after selection
+    setTimeout(() => {
+      if (currentIndex + 1 < questions.length) {
+        setCurrentIndex((i) => i + 1);
+      } else {
+        onComplete();
+      }
+    }, 300);
+  };
+
+  if (questions.length === 0) return null;
+  const question = questions[currentIndex];
+  if (!question) return null;
+
+  const timerColor = timeLeft <= 15 ? '#dc2626' : timeLeft <= 30 ? '#f59e0b' : '#111827';
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+        <span className="candidate-muted">{currentIndex + 1} / {questions.length}</span>
+        <span style={{ fontSize: '20px', fontWeight: 700, color: timerColor }}>{timeLeft}s</span>
+      </div>
+
+      {/* Timer bar */}
+      <div style={{ height: '4px', background: '#f3f4f6', borderRadius: '2px', marginBottom: '24px' }}>
+        <div style={{ height: '4px', borderRadius: '2px', backgroundColor: timerColor, width: `${(timeLeft / SECONDS_PER_QUESTION) * 100}%`, transition: 'width 1s linear' }} />
+      </div>
+
+      {tabSwitchCount > 0 && (
+        <div className="candidate-alert" role="alert">
+          Tab switch detected ({tabSwitchCount}). This is logged.
+        </div>
+      )}
+
+      <div className="candidate-question-card">
+        <p className="candidate-question-title">{question.question_text}</p>
+        <div className="candidate-grid candidate-grid-2" style={{ marginTop: '16px' }}>
+          {(['A', 'B', 'C', 'D'] as const).map((letter) => {
+            const option = question[`option_${letter.toLowerCase()}` as keyof McqQuestion] as string;
+            return (
+              <button
+                key={letter}
+                type="button"
+                onClick={() => handleAnswer(question.id, letter)}
+                className={`candidate-option ${answers[question.id] === letter ? 'candidate-option-selected' : ''}`}
+                disabled={busy}
+              >
+                <strong>{letter}.</strong> {option}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Voice Flow — "I'm ready" gate → show question → record → submit (one try)
+// ---------------------------------------------------------------------------
+
+function VoiceFlow({
+  voiceQuestion,
+  recording,
+  audioBlob,
+  busy,
+  onStartRecording,
+  onStopRecording,
+  onSubmit,
+}: {
+  voiceQuestion: string;
+  recording: boolean;
+  audioBlob: Blob | null;
+  busy: boolean;
+  onStartRecording: () => void;
+  onStopRecording: () => void;
+  onSubmit: () => void;
+}) {
+  const [ready, setReady] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+
+  if (!ready) {
+    return (
+      <div>
+        <h2 className="candidate-subtitle">Voice response</h2>
+        <div className="candidate-voice-card">
+          <p className="candidate-question-title">Next: one voice question</p>
+          <p className="candidate-muted" style={{ marginTop: '12px' }}>
+            You will be asked one question. Speak naturally for up to 60 seconds.
+            There is only one attempt — no re-recording.
+          </p>
+          <p className="candidate-muted" style={{ marginTop: '8px' }}>
+            The hirer sees the transcript, not your audio. Take a breath, then press the button when you are ready.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="candidate-button candidate-button-primary"
+          onClick={() => setReady(true)}
+          style={{ marginTop: '16px' }}
+        >
+          I&apos;m ready — show the question
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <h2 className="candidate-subtitle">Voice response</h2>
+      <div className="candidate-voice-card">
+        <p className="candidate-muted" style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px' }}>Your question</p>
+        <p className="candidate-question-title">{voiceQuestion}</p>
+      </div>
+
+      {!audioBlob && !submitted && (
+        <div style={{ marginTop: '16px' }}>
+          {!recording ? (
+            <button type="button" className="candidate-button candidate-button-primary" onClick={onStartRecording}>
+              Start recording
+            </button>
+          ) : (
+            <button type="button" className="candidate-button candidate-button-danger" onClick={onStopRecording}>
+              Stop recording
+            </button>
+          )}
+        </div>
+      )}
+
+      {audioBlob && !submitted && (
+        <div style={{ marginTop: '16px' }}>
+          <p className="candidate-success-text">Recording captured. Submit your response below.</p>
+          <button
+            type="button"
+            className="candidate-button candidate-button-primary"
+            disabled={busy}
+            onClick={() => { setSubmitted(true); onSubmit(); }}
+            style={{ marginTop: '8px' }}
+          >
+            {busy ? 'Uploading...' : 'Submit voice response'}
+          </button>
+        </div>
+      )}
+
+      {submitted && (
+        <p className="candidate-success-text" style={{ marginTop: '16px' }}>Voice response submitted.</p>
+      )}
     </div>
   );
 }
