@@ -6,7 +6,7 @@ export default function CandidateEntryPage() {
     <main className={styles.entry}>
       <section className={styles.entryShell}>
         <div className={styles.entryBrand}>
-          Cut<span>The</span>Crap
+          Cut<span>The</span>Crapp
         </div>
 
         <div className={styles.entryCard}>
@@ -15,7 +15,7 @@ export default function CandidateEntryPage() {
             Open your private role link
           </h1>
           <p className={styles.entryCopy}>
-            Candidate assessments are tied to a specific role. Use the link shared by CutTheCrap or the hiring team.
+            Candidate assessments are tied to a specific role. Use the link shared by CutTheCrapp or the hiring team.
           </p>
 
           <div className={styles.entryNotice}>

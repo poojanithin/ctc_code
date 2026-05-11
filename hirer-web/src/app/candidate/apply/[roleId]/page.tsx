@@ -237,10 +237,13 @@ export default function CandidateApplyPage() {
   const [profile, setProfile] = useState<CandidateProfileForm>(initialProfile);
   const [skills, setSkills] = useState<string[]>([]);
   const [role, setRole] = useState<RolePreview | null>(null);
+  const [voiceQuestion, setVoiceQuestion] = useState<string>('Tell us about a relevant project, what you owned, and the impact.');
   const [questions, setQuestions] = useState<McqQuestion[]>([]);
   const [assessmentId, setAssessmentId] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, 'A' | 'B' | 'C' | 'D'>>({});
   const [mcqStartedAt, setMcqStartedAt] = useState<number | null>(null);
+  const [tabSwitchCount, setTabSwitchCount] = useState(0);
+  const [mcqTimeLeft, setMcqTimeLeft] = useState<number | null>(null);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [recording, setRecording] = useState(false);
   const [cvUploading, setCvUploading] = useState(false);
@@ -291,6 +294,35 @@ export default function CandidateApplyPage() {
     };
   }, []);
 
+  // Tab-switch detection during MCQ — logs visibility changes
+  useEffect(() => {
+    if (stage !== 'mcq') return;
+    const handleVisibility = () => {
+      if (document.hidden) {
+        setTabSwitchCount((prev) => prev + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [stage]);
+
+  // MCQ timer — 15 minutes total (90s × 10 questions)
+  useEffect(() => {
+    if (stage !== 'mcq' || !mcqStartedAt) return;
+    const totalSeconds = 15 * 60; // 15 minutes
+    setMcqTimeLeft(totalSeconds);
+    const interval = setInterval(() => {
+      setMcqTimeLeft((prev) => {
+        if (prev === null || prev <= 1) {
+          clearInterval(interval);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [stage, mcqStartedAt]);
+
   const refreshSessionToken = useCallback(async (): Promise<string | null> => {
     const { data } = await supabase.auth.getSession();
     const token = data.session?.access_token ?? null;
@@ -307,7 +339,7 @@ export default function CandidateApplyPage() {
   const loadRole = useCallback(async () => {
     const { data, error: roleError } = await supabase
       .from('roles')
-      .select('id,title,category,week_one,work_preference,city,country,currency,salary_min,salary_max,required_skills')
+      .select('id,title,category,week_one,work_preference,city,country,currency,salary_min,salary_max,required_skills,voice_question')
       .eq('id', roleId)
       .single();
 
@@ -315,6 +347,9 @@ export default function CandidateApplyPage() {
       throw new Error('Could not load this role. Confirm the link is correct and the role is still active.');
     }
     setRole(data as RolePreview);
+    if (data.voice_question) {
+      setVoiceQuestion(data.voice_question);
+    }
   }, [roleId]);
 
   const loadExistingProfile = async (currentAuthEmail: string) => {
@@ -458,6 +493,14 @@ export default function CandidateApplyPage() {
       const extracted = body.extracted;
       setProfile((prev) => ({
         ...prev,
+        // Basic profile fields from CV (onboarding mode)
+        first_name: (extracted as { first_name?: string }).first_name || prev.first_name,
+        last_name: (extracted as { last_name?: string }).last_name || prev.last_name,
+        role_category: (extracted as { role_category?: string }).role_category || prev.role_category,
+        years_experience: (extracted as { years_experience?: string }).years_experience || prev.years_experience,
+        work_preference: (extracted as { work_preference?: string }).work_preference || prev.work_preference,
+        city: (extracted as { city?: string }).city || prev.city,
+        // Skills and projects
         skills: extracted.skills.length > 0 ? extracted.skills.slice(0, MAX_PRIMARY_SKILLS) : prev.skills,
         extracted_projects: extracted.projects.length > 0
           ? extracted.projects.slice(0, MAX_IMPACT_EXAMPLES)
@@ -639,6 +682,7 @@ export default function CandidateApplyPage() {
           completion_time_seconds: completionSeconds,
           question_times: {},
           screenshot_attempts: 0,
+          tab_switch_count: tabSwitchCount,
         }),
       });
       const body = await parseJson(res);
@@ -725,7 +769,7 @@ export default function CandidateApplyPage() {
     <Shell>
       <div className="candidate-header">
         <p className="candidate-eyebrow">Candidate assessment</p>
-        <h1 className="candidate-title">Complete your CutTheCrap assessment</h1>
+        <h1 className="candidate-title">Complete your CutTheCrapp assessment</h1>
       </div>
 
       {error && (
@@ -933,7 +977,19 @@ export default function CandidateApplyPage() {
 
       {stage === 'mcq' && (
         <section className="candidate-section">
-          <h2 className="candidate-subtitle">Screening questions</h2>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h2 className="candidate-subtitle">Screening questions</h2>
+            {mcqTimeLeft !== null && (
+              <span style={{ fontSize: '14px', fontWeight: 600, color: mcqTimeLeft < 60 ? '#dc2626' : '#6b7280' }}>
+                {Math.floor(mcqTimeLeft / 60)}:{String(mcqTimeLeft % 60).padStart(2, '0')}
+              </span>
+            )}
+          </div>
+          {tabSwitchCount > 0 && (
+            <div className="candidate-alert" role="alert">
+              Tab switch detected ({tabSwitchCount}). This is logged and visible to the hirer.
+            </div>
+          )}
           {questions.map((question, index) => (
             <div key={question.id} className="candidate-question-card">
               <p className="candidate-question-title">{index + 1}. {question.question_text}</p>
@@ -963,9 +1019,9 @@ export default function CandidateApplyPage() {
       {stage === 'voice' && (
         <section className="candidate-section">
           <h2 className="candidate-subtitle">Voice response</h2>
-          <p className="candidate-muted">Record a short answer. The hirer will see the transcript, not your audio file.</p>
+          <p className="candidate-muted">Record a short answer (up to 60 seconds). The hirer will see the transcript, not your audio file.</p>
           <div className="candidate-voice-card">
-            <p className="candidate-question-title">Tell us about a relevant project, what you owned, and the impact.</p>
+            <p className="candidate-question-title">{voiceQuestion}</p>
           </div>
           <div className="candidate-button-row">
             {!recording ? (
@@ -998,7 +1054,7 @@ function Shell({ children }: { children: React.ReactNode }) {
     <main className={`${styles.globals} candidate-web`}>
       <div className="candidate-card">
         <div className="candidate-brand">
-          Cut<span>The</span>Crap
+          Cut<span>The</span>Crapp
         </div>
         {children}
       </div>
