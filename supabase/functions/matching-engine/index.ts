@@ -138,7 +138,7 @@ async function fetchRole(
 ): Promise<RoleEligibilityData | null> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, similarity_threshold, scoring_rubric")
+    .select("id, category, required_skills, pending_required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, similarity_threshold, scoring_rubric")
     .eq("id", roleId)
     .eq("is_active", true)
     .single();
@@ -153,7 +153,7 @@ async function fetchActiveRoles(
 ): Promise<RoleEligibilityData[]> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, similarity_threshold, scoring_rubric")
+    .select("id, category, required_skills, pending_required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, similarity_threshold, scoring_rubric")
     .eq("is_active", true);
 
   if (error || !data) return [];
@@ -168,7 +168,7 @@ async function fetchCandidate(
   const { data, error } = await serviceClient
     .from("candidates")
     .select(
-      "id, role_category, skills, work_preference, city, country, region, location_flexibility, requires_visa_sponsorship, years_experience, profile_complete, last_active_at, selectivity_score, cv_cooldown_until, extracted_projects, extracted_scale, extracted_experience_timeline, embedding, leadership_signals"
+      "id, role_category, skills, pending_skills, work_preference, city, country, region, location_flexibility, requires_visa_sponsorship, years_experience, profile_complete, last_active_at, selectivity_score, cv_cooldown_until, extracted_projects, extracted_scale, extracted_experience_timeline, embedding, leadership_signals"
     )
     .eq("id", candidateId)
     .eq("is_active", true)
@@ -311,16 +311,19 @@ async function reRankQueue(
     return;
   }
 
-  // Fetch the role's required_skills count for normalisation
+  // Fetch the role's required skill count for normalisation, including pending raw skills.
   const { data: roleData, error: roleError } = await serviceClient
     .from("roles")
-    .select("required_skills")
+    .select("required_skills,pending_required_skills")
     .eq("id", roleId)
     .single();
 
   const requiredSkillsCount = roleError || !roleData
     ? 1
-    : (roleData.required_skills as string[]).length;
+    : Math.max(1, [
+        ...((roleData.required_skills as string[]) ?? []),
+        ...(((roleData as Record<string, unknown>).pending_required_skills as string[]) ?? []),
+      ].length);
 
   const now = new Date();
 
@@ -489,7 +492,7 @@ async function processPair(
   };
 
   const candidateData: CandidateData = {
-    skills: candidate.skills ?? [],
+    skills: [...(candidate.skills ?? []), ...((candidate as CandidateEligibilityData & { pending_skills?: string[] }).pending_skills ?? [])],
     years_experience: candidate.years_experience ?? '',
     extracted_scale: (candidate as CandidateEligibilityData & { extracted_scale?: string | null }).extracted_scale ?? null,
     extracted_experience_timeline: ((candidate as CandidateEligibilityData & { extracted_experience_timeline?: unknown }).extracted_experience_timeline as Array<{ domain: string; years: number }>) ?? [],
@@ -500,7 +503,7 @@ async function processPair(
   };
 
   const roleData: RoleData = {
-    required_skills: role.required_skills ?? [],
+    required_skills: [...(role.required_skills ?? []), ...((role as RoleEligibilityData & { pending_required_skills?: string[] }).pending_required_skills ?? [])],
     scoring_rubric: ((role as unknown as Record<string, unknown>).scoring_rubric as ScoringRubric) ?? { seniority: 'mid', leadership: 'individual', trajectory: 'ic_lead', scale: 'growth' },
   };
 
@@ -532,7 +535,10 @@ async function processPair(
     candidate_id: candidate.id,
     role_id: role.id,
     skills_overlap_count: eligibility.skills_overlap_count,
-    required_skills_count: role.required_skills.length,
+    required_skills_count: Math.max(1, [
+      ...(role.required_skills ?? []),
+      ...((role as RoleEligibilityData & { pending_required_skills?: string[] }).pending_required_skills ?? []),
+    ].length),
     mcq_score: assessment?.mcq_score ?? null,
     voice_score: assessment?.voice_score ?? null,
     selectivity_score: selectivityScore,

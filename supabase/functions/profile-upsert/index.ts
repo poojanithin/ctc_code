@@ -16,6 +16,11 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { isProfileComplete, validateProfileBody } from "./validation.ts";
 import { captureException } from "../_shared/sentry.ts";
 import { securityHeaders } from "../_shared/security-headers.ts";
+import {
+  fetchCanonicalSkillNames,
+  normalizeSkillList,
+  recordSuggestedSkills,
+} from "../_shared/skill-normalizer.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -125,69 +130,43 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const body = validation.body;
 
   // -------------------------------------------------------------------------
-  // 2b. Validate skills against canonical skills_lookup table — Requirement 25.6
-  //     Reject any skill not in the canonical list with a 400 error.
+  // 2b. Normalize typed skills against canonical skills.
+  //     Unknown skills are preserved in pending_* fields and suggested_skills.
   // -------------------------------------------------------------------------
   const serviceClientForSkills = getServiceClient();
-  const { data: canonicalSkillRows, error: skillsLookupError } = await serviceClientForSkills
-    .from("skills")
-    .select("name");
-
-  if (skillsLookupError) {
-    console.error("skills lookup error:", skillsLookupError.message);
-    captureException(skillsLookupError, { functionName: 'profile-upsert' });
+  let canonicalSkillNames: string[];
+  try {
+    canonicalSkillNames = await fetchCanonicalSkillNames(serviceClientForSkills);
+  } catch (err) {
+    console.error("skills lookup error:", err instanceof Error ? err.message : String(err));
+    captureException(err, { functionName: 'profile-upsert' });
     return jsonResponse({ error: "Failed to validate skills." }, 500);
   }
 
-  const canonicalSkillNames = new Set(
-    (canonicalSkillRows ?? []).map((r: { name: string }) => r.name.toLowerCase())
+  const normalizedPrimary = normalizeSkillList(body.skills, canonicalSkillNames, 5);
+  const normalizedSecondary = normalizeSkillList(
+    body.secondary_skills ?? [],
+    canonicalSkillNames,
+    10,
+    normalizedPrimary.canonical
   );
 
-  const invalidSkills = body.skills.filter(
-    (s) => !canonicalSkillNames.has(s.toLowerCase().trim())
-  );
+  const primaryLower = new Set([
+    ...normalizedPrimary.canonical,
+    ...normalizedPrimary.pending,
+  ].map((s) => s.toLowerCase().trim()));
+  const overlapping = [
+    ...normalizedSecondary.canonical,
+    ...normalizedSecondary.pending,
+  ].filter((s) => primaryLower.has(s.toLowerCase().trim()));
 
-  if (invalidSkills.length > 0) {
+  if (overlapping.length > 0) {
     return jsonResponse(
       {
-        error: `The following skills are not in the canonical skills list: ${invalidSkills.join(", ")}. Please select skills from the approved list.`,
-        invalid_skills: invalidSkills,
+        error: `These skills are already in primary skills and cannot be in secondary: ${overlapping.join(", ")}.`,
       },
       400
     );
-  }
-
-  // -------------------------------------------------------------------------
-  // 2c. Validate secondary_skills against canonical skills table
-  //     Also reject overlap with primary skills.
-  // -------------------------------------------------------------------------
-  if (body.secondary_skills && body.secondary_skills.length > 0) {
-    const invalidSecondary = body.secondary_skills.filter(
-      (s) => !canonicalSkillNames.has(s.toLowerCase().trim())
-    );
-    if (invalidSecondary.length > 0) {
-      return jsonResponse(
-        {
-          error: `The following secondary skills are not in the canonical skills list: ${invalidSecondary.join(", ")}.`,
-          invalid_skills: invalidSecondary,
-        },
-        400
-      );
-    }
-
-    // Check overlap with primary skills
-    const primaryLower = new Set(body.skills.map((s) => s.toLowerCase().trim()));
-    const overlapping = body.secondary_skills.filter(
-      (s) => primaryLower.has(s.toLowerCase().trim())
-    );
-    if (overlapping.length > 0) {
-      return jsonResponse(
-        {
-          error: `These skills are already in primary skills and cannot be in secondary: ${overlapping.join(", ")}.`,
-        },
-        400
-      );
-    }
   }
 
   // -------------------------------------------------------------------------
@@ -209,7 +188,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
     first_name: body.first_name.trim(),
     role_category: body.role_category,
     years_experience: body.years_experience,
-    skills: body.skills,
+    skills: normalizedPrimary.canonical,
+    pending_skills: normalizedPrimary.pending,
+    raw_skills_text: normalizedPrimary.rawText || null,
     what_you_want_next: body.what_you_want_next,
     work_preference: body.work_preference,
     city: body.city.trim(),
@@ -227,7 +208,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
     // extracted_projects: persist if provided, otherwise leave unchanged
     ...(body.extracted_projects !== undefined ? { extracted_projects: body.extracted_projects } : {}),
     // secondary_skills: persist if provided, otherwise leave unchanged
-    ...(body.secondary_skills !== undefined ? { secondary_skills: body.secondary_skills } : {}),
+    ...(body.secondary_skills !== undefined ? {
+      secondary_skills: normalizedSecondary.canonical,
+      pending_secondary_skills: normalizedSecondary.pending,
+      raw_secondary_skills_text: normalizedSecondary.rawText || null,
+    } : {}),
     // Scoring fields
     ...(body.extracted_scale !== undefined ? { extracted_scale: body.extracted_scale } : {}),
     ...(body.extracted_experience_timeline !== undefined ? { extracted_experience_timeline: body.extracted_experience_timeline } : {}),
@@ -247,6 +232,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   const candidateId: string = candidateData.id;
+
+  await recordSuggestedSkills(serviceClientForSkills, normalizedPrimary.pending, {
+    candidateId,
+    source: "candidate_primary",
+  });
+  await recordSuggestedSkills(serviceClientForSkills, normalizedSecondary.pending, {
+    candidateId,
+    source: "candidate_secondary",
+  });
 
   // -------------------------------------------------------------------------
   // 4. Upsert into `candidate_identity` — service-role client
@@ -282,8 +276,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (profileComplete) {
     const embeddingText = [
       `Role: ${body.role_category}`,
-      `Skills: ${body.skills.join(', ')}`,
-      ...(body.secondary_skills ? [`Secondary: ${body.secondary_skills.join(', ')}`] : []),
+      `Skills: ${[...normalizedPrimary.canonical, ...normalizedPrimary.pending].join(', ')}`,
+      ...(body.secondary_skills ? [`Secondary: ${[...normalizedSecondary.canonical, ...normalizedSecondary.pending].join(', ')}`] : []),
       `Experience: ${body.years_experience} years`,
       `Work preference: ${body.work_preference}`,
       ...(body.what_you_want_next ? [`Goals: ${body.what_you_want_next}`] : []),
@@ -315,6 +309,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     {
       message: "Profile saved.",
       profile_complete: profileComplete,
+      skills: normalizedPrimary.canonical,
+      pending_skills: normalizedPrimary.pending,
+      secondary_skills: normalizedSecondary.canonical,
+      pending_secondary_skills: normalizedSecondary.pending,
     },
     200
   );

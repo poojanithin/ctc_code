@@ -31,6 +31,7 @@ export interface CandidateEligibilityData {
   id: string;
   role_category: string;
   skills: string[];
+  pending_skills?: string[];
   work_preference: string;
   city: string;
   country: string;
@@ -47,6 +48,7 @@ export interface RoleEligibilityData {
   id: string;
   category: string;
   required_skills: string[];
+  pending_required_skills?: string[];
   work_preference: string;
   city: string;
   country: string;
@@ -91,8 +93,28 @@ export function skillsIntersection(
   candidateSkills: string[],
   requiredSkills: string[]
 ): string[] {
-  const requiredLower = new Set(requiredSkills.map((s) => s.toLowerCase()));
-  return candidateSkills.filter((s) => requiredLower.has(s.toLowerCase()));
+  const requiredLower = new Set(requiredSkills.map(normaliseSkillKey));
+  const seen = new Set<string>();
+  const matches: string[] = [];
+
+  for (const skill of candidateSkills) {
+    const key = normaliseSkillKey(skill);
+    if (requiredLower.has(key) && !seen.has(key)) {
+      seen.add(key);
+      matches.push(skill);
+    }
+  }
+
+  return matches;
+}
+
+function normaliseSkillKey(value: string): string {
+  return value
+    .toLowerCase()
+    .trim()
+    .replace(/[._/]+/g, " ")
+    .replace(/[^\p{L}\p{N}+#-]+/gu, " ")
+    .replace(/\s+/g, " ");
 }
 
 export function experienceBandIndex(band: string): number {
@@ -180,7 +202,15 @@ export function checkEligibility(
     candidate.role_category.toLowerCase() === role.category.toLowerCase();
 
   // Criterion 2: skills overlap >= 3
-  const overlappingSkills = skillsIntersection(candidate.skills, role.required_skills);
+  const candidateSkillSet = [
+    ...(candidate.skills ?? []),
+    ...(candidate.pending_skills ?? []),
+  ];
+  const roleSkillSet = [
+    ...(role.required_skills ?? []),
+    ...(role.pending_required_skills ?? []),
+  ];
+  const overlappingSkills = skillsIntersection(candidateSkillSet, roleSkillSet);
   const skillsOverlapSufficient = overlappingSkills.length >= 3;
 
   // Criterion 3: work preference compatible

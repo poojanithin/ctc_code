@@ -74,6 +74,7 @@ interface RolePreview {
   salary_min: number | null;
   salary_max: number | null;
   required_skills: string[];
+  pending_required_skills?: string[];
   voice_question: string | null;
 }
 
@@ -160,7 +161,9 @@ interface CandidateRow {
   role_category: string | null;
   years_experience: string | null;
   skills: string[] | null;
+  pending_skills: string[] | null;
   secondary_skills: string[] | null;
+  pending_secondary_skills: string[] | null;
   what_you_want_next: string | null;
   work_preference: string | null;
   city: string | null;
@@ -215,6 +218,21 @@ function getErrorMessage(value: unknown, fallback: string): string {
     return error.error ?? error.message ?? fallback;
   }
   return fallback;
+}
+
+function uniqueSkills(values: Array<string[] | null | undefined>): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const list of values) {
+    for (const raw of list ?? []) {
+      const skill = raw.trim();
+      const key = skill.toLowerCase();
+      if (!skill || seen.has(key)) continue;
+      seen.add(key);
+      result.push(skill);
+    }
+  }
+  return result;
 }
 
 async function parseJson(res: Response): Promise<unknown> {
@@ -378,20 +396,24 @@ export default function CandidateApplyPage() {
   const loadRole = useCallback(async () => {
     const { data, error: roleError } = await supabase
       .from('roles')
-      .select('id,title,category,week_one,work_preference,city,country,currency,salary_min,salary_max,required_skills,voice_question')
+      .select('id,title,category,week_one,work_preference,city,country,currency,salary_min,salary_max,required_skills,pending_required_skills,voice_question')
       .eq('id', roleId)
       .single();
 
     if (roleError || !data) {
       throw new Error('Could not load this role. Confirm the link is correct and the role is still active.');
     }
-    setRole(data as RolePreview);
+    const roleRow = data as RolePreview;
+    setRole({
+      ...roleRow,
+      required_skills: uniqueSkills([roleRow.required_skills, roleRow.pending_required_skills]),
+    });
   }, [roleId]);
 
   const loadExistingProfile = async (currentAuthEmail: string) => {
     const { data: candidate } = await supabase
       .from('candidates')
-      .select('id,first_name,role_category,years_experience,skills,secondary_skills,what_you_want_next,work_preference,city,country,location_flexibility,requires_visa_sponsorship,category_fields,extracted_projects,extracted_experience_timeline,leadership_signals,portfolio_url,github_url,linkedin_url')
+      .select('id,first_name,role_category,years_experience,skills,pending_skills,secondary_skills,pending_secondary_skills,what_you_want_next,work_preference,city,country,location_flexibility,requires_visa_sponsorship,category_fields,extracted_projects,extracted_experience_timeline,leadership_signals,portfolio_url,github_url,linkedin_url')
       .maybeSingle();
 
     const candidateRow = candidate as CandidateRow | null;
@@ -412,8 +434,8 @@ export default function CandidateApplyPage() {
       contact_email: currentAuthEmail || identity?.contact_email || prev.contact_email,
       role_category: candidateRow?.role_category ?? prev.role_category,
       years_experience: candidateRow?.years_experience ?? prev.years_experience,
-      skills: candidateRow?.skills ?? prev.skills,
-      secondary_skills: candidateRow?.secondary_skills ?? prev.secondary_skills,
+      skills: candidateRow ? uniqueSkills([candidateRow.skills, candidateRow.pending_skills]) : prev.skills,
+      secondary_skills: candidateRow ? uniqueSkills([candidateRow.secondary_skills, candidateRow.pending_secondary_skills]) : prev.secondary_skills,
       what_you_want_next: candidateRow?.what_you_want_next
         ? candidateRow.what_you_want_next.split(', ').filter(Boolean)
         : prev.what_you_want_next,
@@ -477,8 +499,9 @@ export default function CandidateApplyPage() {
 
   const addSkill = (key: 'skills' | 'secondary_skills', skill: string, max: number) => {
     setProfile((prev) => {
-      if (prev[key].includes(skill) || prev[key].length >= max) return prev;
-      return { ...prev, [key]: [...prev[key], skill] };
+      const trimmed = skill.trim();
+      if (!trimmed || prev[key].some((item) => item.toLowerCase() === trimmed.toLowerCase()) || prev[key].length >= max) return prev;
+      return { ...prev, [key]: [...prev[key], trimmed] };
     });
   };
 
@@ -1162,6 +1185,12 @@ function SkillSearchSelect({
         .filter((skill) => !selectedSet.has(skill) && !excludedSet.has(skill))
         .slice(0, 8)
     : [];
+  const exactSuggestionExists = options.some((skill) => skill.toLowerCase() === normalizedQuery);
+  const canAddCustom =
+    normalizedQuery.length > 0 &&
+    !exactSuggestionExists &&
+    !selected.some((skill) => skill.toLowerCase() === normalizedQuery) &&
+    !excluded.some((skill) => skill.toLowerCase() === normalizedQuery);
 
   return (
     <div className="candidate-field-group">
@@ -1201,8 +1230,19 @@ function SkillSearchSelect({
               ))}
             </div>
           )}
-          {normalizedQuery && suggestions.length === 0 && (
-            <p className="candidate-muted">No matching canonical skills.</p>
+          {canAddCustom && (
+            <div className="candidate-suggestion-box">
+              <button
+                type="button"
+                className="candidate-suggestion"
+                onClick={() => {
+                  onAdd(query.trim());
+                  setQuery('');
+                }}
+              >
+                Add &quot;{query.trim()}&quot;
+              </button>
+            </div>
           )}
         </>
       )}

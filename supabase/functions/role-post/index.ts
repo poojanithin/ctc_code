@@ -25,6 +25,11 @@ import { isRepostAllowed, filterCarryForwardCandidates } from "../_shared/ghost-
 import { appendAuditLog, createAuditEntry } from "../_shared/audit-logger.ts";
 import { captureException } from "../_shared/sentry.ts";
 import { securityHeaders } from "../_shared/security-headers.ts";
+import {
+  fetchCanonicalSkillNames,
+  normalizeSkillList,
+  recordSuggestedSkills,
+} from "../_shared/skill-normalizer.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -161,6 +166,23 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   const body = validation.body;
 
+  let canonicalSkillNames: string[];
+  try {
+    canonicalSkillNames = await fetchCanonicalSkillNames(serviceClient);
+  } catch (err) {
+    console.error("skills lookup error:", err instanceof Error ? err.message : String(err));
+    captureException(err, { functionName: 'role-post' });
+    return jsonResponse({ error: "Failed to validate skills." }, 500);
+  }
+
+  const normalizedRequiredSkills = normalizeSkillList(body.required_skills, canonicalSkillNames, 8);
+  const normalizedNiceSkills = normalizeSkillList(
+    body.nice_to_have_skills ?? [],
+    canonicalSkillNames,
+    4,
+    normalizedRequiredSkills.canonical
+  );
+
   // -------------------------------------------------------------------------
   // 2b. Repost validation — Ghost Job Prevention
   //     When reposted_from is provided, validate cooldown and repost limit
@@ -244,8 +266,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
     title: body.title.trim(),
     category: body.category,
     week_one: body.week_one.trim(),
-    required_skills: body.required_skills,
-    nice_to_have_skills: body.nice_to_have_skills ?? null,
+    required_skills: normalizedRequiredSkills.canonical,
+    nice_to_have_skills: normalizedNiceSkills.canonical,
+    pending_required_skills: normalizedRequiredSkills.pending,
+    pending_nice_to_have_skills: normalizedNiceSkills.pending,
+    raw_required_skills_text: normalizedRequiredSkills.rawText || null,
+    raw_nice_to_have_skills_text: normalizedNiceSkills.rawText || null,
     experience_needed: body.experience_needed,
     work_preference: body.work_preference,
     city: body.city.trim(),
@@ -297,6 +323,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   const roleId: string = roleData.id;
+
+  await recordSuggestedSkills(serviceClient, normalizedRequiredSkills.pending, {
+    roleId,
+    source: "role_required",
+  });
+  await recordSuggestedSkills(serviceClient, normalizedNiceSkills.pending, {
+    roleId,
+    source: "role_nice_to_have",
+  });
 
   // -------------------------------------------------------------------------
   // 5b. Fire-and-forget: embed private_job_context into roles.jd_embedding
