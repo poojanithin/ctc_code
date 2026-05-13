@@ -723,6 +723,14 @@
   gap: 16px;
 }
 
+.globals :global(.candidate-feed-controls) {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
 .globals :global(.candidate-feed-card) {
   display: grid;
   gap: 18px;
@@ -786,6 +794,14 @@
   .globals :global(.candidate-brand-row) {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .globals :global(.candidate-feed-controls) {
+    justify-content: stretch;
+  }
+
+  .globals :global(.candidate-feed-controls .candidate-button) {
+    flex: 1 1 auto;
   }
 
   .globals :global(.candidate-feed-actions) {

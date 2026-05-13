@@ -434,6 +434,19 @@ export default function CandidateEntryPage() {
     }
   };
 
+  const openProfileEditor = () => {
+    setError(null);
+    setFeedNotice(null);
+    setStage('profile');
+  };
+
+  const returnToRoleFeed = async () => {
+    setError(null);
+    setFeedNotice(null);
+    setStage('feed');
+    await loadRoleFeed(candidateId);
+  };
+
   const handleAuth = async () => {
     setError(null);
     setBusy(true);
@@ -727,6 +740,9 @@ export default function CandidateEntryPage() {
             <div className="candidate-voice-card">
               <p className="candidate-question-title">Profile loaded</p>
               <p className="candidate-muted">Your existing profile is ready. You can update it below or save to finish.</p>
+              <button type="button" className="candidate-button" disabled={rolesLoading} onClick={() => void returnToRoleFeed()}>
+                Back to roles
+              </button>
             </div>
           )}
 
@@ -894,9 +910,14 @@ export default function CandidateEntryPage() {
               <h2 className="candidate-subtitle">Matching roles</h2>
               <p className="candidate-muted">Browse roles that meet your profile and the hirer&apos;s matching threshold.</p>
             </div>
-            <button type="button" className="candidate-button" disabled={rolesLoading} onClick={() => void loadRoleFeed(candidateId)}>
-              {rolesLoading ? 'Refreshing...' : 'Refresh'}
-            </button>
+            <div className="candidate-feed-controls">
+              <button type="button" className="candidate-button" onClick={openProfileEditor}>
+                Edit profile
+              </button>
+              <button type="button" className="candidate-button" disabled={rolesLoading} onClick={() => void loadRoleFeed(candidateId)}>
+                {rolesLoading ? 'Refreshing...' : 'Refresh'}
+              </button>
+            </div>
           </div>
 
           {feedNotice && <p className="candidate-success-text">{feedNotice}</p>}
