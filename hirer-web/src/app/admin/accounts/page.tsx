@@ -199,6 +199,7 @@ export default function AdminAccountsPage() {
               {filteredAccounts.map((account) => {
                 const busy = actionUserId === account.auth_user_id;
                 const isDeactivated = account.status === 'deactivated';
+                const isPending = account.status === 'pending';
 
                 return (
                   <div key={account.auth_user_id} className="grid gap-4 p-4 md:grid-cols-[1fr_auto] md:items-center">
@@ -226,7 +227,7 @@ export default function AdminAccountsPage() {
                       )}
                     </div>
 
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       {isDeactivated ? (
                         <button
                           type="button"
@@ -238,14 +239,27 @@ export default function AdminAccountsPage() {
                           {busy ? 'Activating...' : 'Activate'}
                         </button>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => void runAccountAction(account, 'deactivate')}
-                          disabled={busy}
-                          className="rounded-[var(--radius-md)] border border-red-200 bg-white px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-60"
-                        >
-                          {busy ? 'Deactivating...' : 'Deactivate'}
-                        </button>
+                        <>
+                          {isPending && (
+                            <button
+                              type="button"
+                              onClick={() => void runAccountAction(account, 'activate')}
+                              disabled={busy}
+                              className="rounded-[var(--radius-md)] border-0 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                              style={{ background: 'var(--teal)' }}
+                            >
+                              {busy ? 'Approving...' : 'Approve'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void runAccountAction(account, 'deactivate')}
+                            disabled={busy}
+                            className="rounded-[var(--radius-md)] border border-red-200 bg-white px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-60"
+                          >
+                            {busy ? 'Deactivating...' : 'Deactivate'}
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
