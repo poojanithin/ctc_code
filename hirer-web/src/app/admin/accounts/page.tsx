@@ -156,7 +156,18 @@ export default function AdminAccountsPage() {
   }, [fetchAccounts]);
 
   const handleSignOut = useCallback(async () => {
-    await supabase.auth.signOut();
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.access_token) {
+      await fetch(edgeFunctionUrl('auth-logout'), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      }).catch(() => {
+        // Local sign-out below still clears the browser session if the edge call fails.
+      });
+    }
+    await supabase.auth.signOut({ scope: 'local' });
     window.location.href = '/auth?type=hirer&tab=login';
   }, []);
 
