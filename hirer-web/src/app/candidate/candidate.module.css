@@ -550,6 +550,12 @@
   padding: 10px 16px;
 }
 
+.globals :global(.candidate-button-compact) {
+  align-self: flex-start;
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+
 .globals :global(.candidate-button:disabled) {
   cursor: not-allowed;
   opacity: 0.5;
@@ -684,6 +690,61 @@
   line-height: 1.45;
 }
 
+.globals :global(.candidate-form-section) {
+  border-top: 1px solid #eef2f7;
+  margin-top: 20px;
+  padding-top: 18px;
+}
+
+.globals :global(.candidate-section-head) {
+  align-items: flex-start;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.globals :global(.candidate-section-head .candidate-question-title),
+.globals :global(.candidate-section-head .candidate-muted) {
+  margin-bottom: 0;
+}
+
+.globals :global(.candidate-section-head .candidate-muted) {
+  margin-top: 6px;
+}
+
+.globals :global(.candidate-entry-list) {
+  display: grid;
+  gap: 10px;
+}
+
+.globals :global(.candidate-entry-row) {
+  align-items: end;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1.35fr) minmax(112px, 0.55fr) auto;
+}
+
+.globals :global(.candidate-skill-years-section) {
+  margin-top: 12px;
+}
+
+.globals :global(.candidate-skill-years-row) {
+  grid-template-columns: minmax(0, 1fr) minmax(112px, 160px);
+}
+
+.globals :global(.candidate-remove-button) {
+  align-self: end;
+  color: #6b7280;
+  min-width: 94px;
+  padding: 10px 12px;
+}
+
+.globals :global(.candidate-remove-button:hover) {
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
 .globals :global(.candidate-option) {
   width: 100%;
   text-align: left;
@@ -788,6 +849,24 @@
   .globals :global(.candidate-grid-2),
   .globals :global(.candidate-grid-3) {
     grid-template-columns: 1fr;
+  }
+
+  .globals :global(.candidate-section-head) {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .globals :global(.candidate-button-compact) {
+    width: 100%;
+  }
+
+  .globals :global(.candidate-entry-row) {
+    align-items: stretch;
+    grid-template-columns: 1fr;
+  }
+
+  .globals :global(.candidate-remove-button) {
+    width: 100%;
   }
 
   .globals :global(.candidate-feed-head),

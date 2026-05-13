@@ -69,35 +69,6 @@ const TRAJECTORY_LEVEL_OPTIONS = [
   { value: 'founder_operator', label: 'Founder/operator' },
 ];
 
-const CATEGORY_FIELDS: Record<string, Array<{ key: string; label: string; options: string[] }>> = {
-  Engineering: [
-    { key: 'strongest_area', label: 'Strongest area', options: ['Frontend', 'Backend', 'Full-stack', 'Mobile', 'DevOps', 'Data', 'ML/AI'] },
-    { key: 'primary_language', label: 'Primary language', options: ['TypeScript', 'Python', 'Go', 'Java', 'Rust', 'C++', 'Ruby', 'Other'] },
-    { key: 'last_role_type', label: 'Last role type', options: ['IC', 'Tech Lead', 'Engineering Manager', 'Founder'] },
-  ],
-  Design: [
-    { key: 'design_tools', label: 'Primary tool', options: ['Figma', 'Sketch', 'Adobe XD', 'Framer', 'Other'] },
-    { key: 'specialisation', label: 'Specialisation', options: ['UX', 'UI', 'Product Design', 'Brand', 'Motion'] },
-  ],
-  Product: [
-    { key: 'product_type', label: 'Product type', options: ['B2B', 'B2C', 'Platform', 'Internal Tools', 'Marketplace'] },
-    { key: 'methodology', label: 'Methodology', options: ['Agile', 'Shape Up', 'Kanban', 'Scrum', 'Other'] },
-  ],
-  Marketing: [
-    { key: 'channel_focus', label: 'Channel focus', options: ['Content', 'Paid', 'SEO', 'Social', 'Email', 'Brand', 'Other'] },
-    { key: 'b2b_or_b2c', label: 'B2B or B2C', options: ['B2B', 'B2C', 'Both'] },
-  ],
-  Operations: [
-    { key: 'ops_type', label: 'Ops type', options: ['Finance Ops', 'HR Ops', 'RevOps', 'General Ops', 'Legal Ops'] },
-    { key: 'tools', label: 'Primary tools', options: ['Notion', 'Jira', 'Asana', 'Monday', 'Salesforce', 'Other'] },
-  ],
-  Finance: [
-    { key: 'finance_type', label: 'Finance type', options: ['FP&A', 'Accounting', 'VC', 'PE', 'Corp Dev', 'Other'] },
-    { key: 'stage_experience', label: 'Stage experience', options: ['Seed', 'Series A', 'Series B', 'Growth', 'Public'] },
-  ],
-  Other: [],
-};
-
 const FALLBACK_SKILLS = [
   'TypeScript', 'JavaScript', 'React', 'React Native', 'Node.js',
   'Python', 'Go', 'Java', 'SQL', 'PostgreSQL',
@@ -266,6 +237,20 @@ function uniqueSkills(values: Array<string[] | null | undefined>): string[] {
     }
   }
   return result;
+}
+
+function syncPrimarySkillExperience(
+  skills: string[],
+  timeline: Array<{ domain: string; years: number }>
+): Array<{ domain: string; years: number }> {
+  return skills.slice(0, MAX_PRIMARY_SKILLS).map((skill) => {
+    const existing = timeline.find((entry) => entry.domain.toLowerCase() === skill.toLowerCase());
+    return { domain: skill, years: Number.isFinite(existing?.years) ? Number(existing?.years) : 0 };
+  });
+}
+
+function getPrimarySkillYears(timeline: Array<{ domain: string; years: number }>, skill: string): number {
+  return timeline.find((entry) => entry.domain.toLowerCase() === skill.toLowerCase())?.years ?? 0;
 }
 
 function normaliseScaleExperience(value: string | null | undefined): string {
@@ -506,9 +491,12 @@ export default function CandidateApplyPage() {
       scale_experience: candidateRow?.scale_experience ?? prev.scale_experience,
       leadership_level: candidateRow?.leadership_level ?? prev.leadership_level,
       trajectory_level: candidateRow?.trajectory_level ?? prev.trajectory_level,
-      experience_timeline: Array.isArray(candidateRow?.extracted_experience_timeline)
-        ? candidateRow.extracted_experience_timeline.slice(0, MAX_EXPERIENCE_TIMELINE)
-        : prev.experience_timeline,
+      experience_timeline: syncPrimarySkillExperience(
+        candidateRow ? uniqueSkills([candidateRow.skills, candidateRow.pending_skills]) : prev.skills,
+        Array.isArray(candidateRow?.extracted_experience_timeline)
+          ? candidateRow.extracted_experience_timeline.slice(0, MAX_EXPERIENCE_TIMELINE)
+          : prev.experience_timeline
+      ),
       portfolio_url: candidateRow?.portfolio_url ?? prev.portfolio_url,
       github_url: candidateRow?.github_url ?? prev.github_url,
       linkedin_url: candidateRow?.linkedin_url ?? prev.linkedin_url,
@@ -567,12 +555,30 @@ export default function CandidateApplyPage() {
     setProfile((prev) => {
       const trimmed = skill.trim();
       if (!trimmed || prev[key].some((item) => item.toLowerCase() === trimmed.toLowerCase()) || prev[key].length >= max) return prev;
-      return { ...prev, [key]: [...prev[key], trimmed] };
+      const nextSkills = [...prev[key], trimmed];
+      if (key === 'skills') {
+        return {
+          ...prev,
+          skills: nextSkills,
+          experience_timeline: syncPrimarySkillExperience(nextSkills, prev.experience_timeline),
+        };
+      }
+      return { ...prev, [key]: nextSkills };
     });
   };
 
   const removeSkill = (key: 'skills' | 'secondary_skills', skill: string) => {
-    setProfile((prev) => ({ ...prev, [key]: prev[key].filter((item) => item !== skill) }));
+    setProfile((prev) => {
+      const nextSkills = prev[key].filter((item) => item !== skill);
+      if (key === 'skills') {
+        return {
+          ...prev,
+          skills: nextSkills,
+          experience_timeline: syncPrimarySkillExperience(nextSkills, prev.experience_timeline),
+        };
+      }
+      return { ...prev, [key]: nextSkills };
+    });
   };
 
   const toggleNextPreference = (value: string) => {
@@ -604,10 +610,13 @@ export default function CandidateApplyPage() {
     });
   };
 
-  const updateExperienceTimeline = (index: number, patch: Partial<{ domain: string; years: number }>) => {
+  const updatePrimarySkillYears = (skill: string, years: number) => {
     setProfile((prev) => {
-      const experienceTimeline = [...prev.experience_timeline];
-      experienceTimeline[index] = { ...experienceTimeline[index], ...patch };
+      const experienceTimeline = syncPrimarySkillExperience(prev.skills, prev.experience_timeline);
+      const index = experienceTimeline.findIndex((entry) => entry.domain.toLowerCase() === skill.toLowerCase());
+      if (index >= 0) {
+        experienceTimeline[index] = { domain: skill, years };
+      }
       return { ...prev, experience_timeline: experienceTimeline };
     });
   };
@@ -646,22 +655,26 @@ export default function CandidateApplyPage() {
       }
 
       const extracted = body.extracted;
-      setProfile((prev) => ({
-        ...prev,
-        skills: extracted.skills.length > 0 ? extracted.skills.slice(0, MAX_PRIMARY_SKILLS) : prev.skills,
-        extracted_projects: extracted.projects.length > 0
-          ? extracted.projects.slice(0, MAX_IMPACT_EXAMPLES)
-          : prev.extracted_projects,
-        scale_experience: extracted.largest_scale
-          ? normaliseScaleExperience(extracted.largest_scale)
-          : prev.scale_experience,
-        experience_timeline: extracted.experience_timeline?.length
+      setProfile((prev) => {
+        const nextSkills = extracted.skills.length > 0 ? extracted.skills.slice(0, MAX_PRIMARY_SKILLS) : prev.skills;
+        const sourceTimeline = extracted.experience_timeline?.length
           ? extracted.experience_timeline.slice(0, MAX_EXPERIENCE_TIMELINE)
-          : prev.experience_timeline,
-        portfolio_url: extracted.portfolio_url ?? prev.portfolio_url,
-        github_url: extracted.github_url ?? prev.github_url,
-        linkedin_url: extracted.linkedin_url ?? prev.linkedin_url,
-      }));
+          : prev.experience_timeline;
+        return {
+          ...prev,
+          skills: nextSkills,
+          extracted_projects: extracted.projects.length > 0
+            ? extracted.projects.slice(0, MAX_IMPACT_EXAMPLES)
+            : prev.extracted_projects,
+          scale_experience: extracted.largest_scale
+            ? normaliseScaleExperience(extracted.largest_scale)
+            : prev.scale_experience,
+          experience_timeline: syncPrimarySkillExperience(nextSkills, sourceTimeline),
+          portfolio_url: extracted.portfolio_url ?? prev.portfolio_url,
+          github_url: extracted.github_url ?? prev.github_url,
+          linkedin_url: extracted.linkedin_url ?? prev.linkedin_url,
+        };
+      });
       setCvExtractedMessage('CV extracted. Review and adjust the fields before saving.');
       analytics.capture(ANALYTICS_EVENTS.candidateCvUploadCompleted, {
         candidate_id: candidateId,
@@ -1037,17 +1050,6 @@ export default function CandidateApplyPage() {
             <Select label="Role category" value={profile.role_category} options={ROLE_CATEGORIES} onChange={handleCategoryChange} inputClass={inputClass} labelClass={labelClass} />
             <Select label="Experience" value={profile.years_experience} options={YEARS_EXPERIENCE} onChange={(value) => setProfile({ ...profile, years_experience: value })} inputClass={inputClass} labelClass={labelClass} />
           </div>
-          {CATEGORY_FIELDS[profile.role_category]?.map((field) => (
-            <Select
-              key={field.key}
-              label={field.label}
-              value={profile.category_fields[field.key] ?? ''}
-              options={field.options}
-              onChange={(value) => setProfile({ ...profile, category_fields: { ...profile.category_fields, [field.key]: value } })}
-              inputClass={inputClass}
-              labelClass={labelClass}
-            />
-          ))}
 
           <SkillSearchSelect
             label="Primary skills"
@@ -1055,10 +1057,46 @@ export default function CandidateApplyPage() {
             options={skills}
             excluded={profile.secondary_skills}
             max={MAX_PRIMARY_SKILLS}
-            helperNote="Search and add only what you are genuinely strongest in. These drive matching."
+            helperNote="Add up to 5 skills you are strongest in."
             onAdd={(skill) => addSkill('skills', skill, MAX_PRIMARY_SKILLS)}
             onRemove={(skill) => removeSkill('skills', skill)}
           />
+
+          {profile.skills.length > 0 && (
+            <div className="candidate-form-section candidate-skill-years-section">
+              <div className="candidate-section-head">
+                <div>
+                  <p className="candidate-question-title">Years by primary skill</p>
+                  <p className="candidate-muted">Estimate how long you have worked with each primary skill.</p>
+                </div>
+              </div>
+              <div className="candidate-entry-list">
+                {profile.skills.map((skill) => {
+                  const years = getPrimarySkillYears(profile.experience_timeline, skill);
+                  return (
+                    <div key={skill} className="candidate-entry-row candidate-skill-years-row">
+                      <Field
+                        label="Skill"
+                        value={skill}
+                        onChange={() => undefined}
+                        inputClass={inputClass}
+                        labelClass={labelClass}
+                        readOnly
+                      />
+                      <Field
+                        label="Years"
+                        value={years > 0 ? String(years) : ''}
+                        onChange={(value) => updatePrimarySkillYears(skill, Number.parseFloat(value) || 0)}
+                        inputClass={inputClass}
+                        labelClass={labelClass}
+                        type="number"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <SkillSearchSelect
             label="Secondary skills"
@@ -1066,7 +1104,7 @@ export default function CandidateApplyPage() {
             options={skills}
             excluded={profile.skills}
             max={MAX_SECONDARY_SKILLS}
-            helperNote="Optional breadth. These are displayed with lower weight."
+            helperNote="Optional. Add other skills you can use comfortably."
             onAdd={(skill) => addSkill('secondary_skills', skill, MAX_SECONDARY_SKILLS)}
             onRemove={(skill) => removeSkill('secondary_skills', skill)}
           />
@@ -1093,43 +1131,39 @@ export default function CandidateApplyPage() {
           </label>
 
           <div className="candidate-voice-card">
-            <p className="candidate-question-title">Structured matching signals</p>
-            <p className="candidate-muted">These make matching deterministic. Use the closest fit; impact examples stay as supporting evidence.</p>
+            <p className="candidate-question-title">Work background</p>
+            <p className="candidate-muted">Choose the closest option for each item.</p>
             <div className="candidate-grid candidate-grid-3">
               <Select label="Largest company/product scale" value={profile.scale_experience} options={SCALE_OPTIONS.map((item) => item.value)} labels={SCALE_OPTIONS} onChange={(value) => setProfile({ ...profile, scale_experience: value })} inputClass={inputClass} labelClass={labelClass} />
               <Select label="Leadership level" value={profile.leadership_level} options={LEADERSHIP_LEVEL_OPTIONS.map((item) => item.value)} labels={LEADERSHIP_LEVEL_OPTIONS} onChange={(value) => setProfile({ ...profile, leadership_level: value })} inputClass={inputClass} labelClass={labelClass} />
               <Select label="Career trajectory" value={profile.trajectory_level} options={TRAJECTORY_LEVEL_OPTIONS.map((item) => item.value)} labels={TRAJECTORY_LEVEL_OPTIONS} onChange={(value) => setProfile({ ...profile, trajectory_level: value })} inputClass={inputClass} labelClass={labelClass} />
             </div>
 
-            <p className="candidate-question-title">Domain experience</p>
-            <p className="candidate-muted">Add domains where you have real work experience. This maps directly to role domain requirements.</p>
-            {profile.domain_experience.map((entry, index) => (
-              <div key={index} className="candidate-grid candidate-grid-3">
-                <Select label={`Domain ${index + 1}`} value={entry.domain} options={DOMAIN_OPTIONS.map((item) => item.value)} labels={DOMAIN_OPTIONS} onChange={(value) => updateDomainExperience(index, { domain: value })} inputClass={inputClass} labelClass={labelClass} />
-                <Field label="Years" value={entry.years > 0 ? String(entry.years) : ''} onChange={(value) => updateDomainExperience(index, { years: Number.parseFloat(value) || 0 })} inputClass={inputClass} labelClass={labelClass} type="number" />
-                <button type="button" className="candidate-button" onClick={() => setProfile({ ...profile, domain_experience: profile.domain_experience.filter((_, entryIndex) => entryIndex !== index) })}>Remove</button>
+            <div className="candidate-form-section">
+              <div className="candidate-section-head">
+                <div>
+                  <p className="candidate-question-title">Domain experience</p>
+                  <p className="candidate-muted">Industries or product domains where you have hands-on experience.</p>
+                </div>
+                {profile.domain_experience.length < MAX_DOMAIN_EXPERIENCE && (
+                  <button type="button" className="candidate-button candidate-button-compact" onClick={() => setProfile({ ...profile, domain_experience: [...profile.domain_experience, { domain: 'saas', years: 1 }] })}>Add domain</button>
+                )}
               </div>
-            ))}
-            {profile.domain_experience.length < MAX_DOMAIN_EXPERIENCE && (
-              <button type="button" className="candidate-button" onClick={() => setProfile({ ...profile, domain_experience: [...profile.domain_experience, { domain: 'saas', years: 1 }] })}>Add domain</button>
-            )}
+              <div className="candidate-entry-list">
+                {profile.domain_experience.map((entry, index) => (
+                  <div key={index} className="candidate-entry-row">
+                    <Select label={`Domain ${index + 1}`} value={entry.domain} options={DOMAIN_OPTIONS.map((item) => item.value)} labels={DOMAIN_OPTIONS} onChange={(value) => updateDomainExperience(index, { domain: value })} inputClass={inputClass} labelClass={labelClass} />
+                    <Field label="Years" value={entry.years > 0 ? String(entry.years) : ''} onChange={(value) => updateDomainExperience(index, { years: Number.parseFloat(value) || 0 })} inputClass={inputClass} labelClass={labelClass} type="number" />
+                    <button type="button" className="candidate-button candidate-remove-button" onClick={() => setProfile({ ...profile, domain_experience: profile.domain_experience.filter((_, entryIndex) => entryIndex !== index) })}>Remove</button>
+                  </div>
+                ))}
+              </div>
+            </div>
 
-            <p className="candidate-question-title">Experience timeline</p>
-            <p className="candidate-muted">Optional supporting history. Used as evidence for skill depth, not as the main match.</p>
-            {profile.experience_timeline.map((entry, index) => (
-              <div key={index} className="candidate-grid candidate-grid-3">
-                <Field label={`Timeline area ${index + 1}`} value={entry.domain} onChange={(value) => updateExperienceTimeline(index, { domain: value })} inputClass={inputClass} labelClass={labelClass} placeholder="e.g. fintech backend" />
-                <Field label="Years" value={entry.years > 0 ? String(entry.years) : ''} onChange={(value) => updateExperienceTimeline(index, { years: Number.parseFloat(value) || 0 })} inputClass={inputClass} labelClass={labelClass} type="number" />
-                <button type="button" className="candidate-button" onClick={() => setProfile({ ...profile, experience_timeline: profile.experience_timeline.filter((_, entryIndex) => entryIndex !== index) })}>Remove</button>
-              </div>
-            ))}
-            {profile.experience_timeline.length < MAX_EXPERIENCE_TIMELINE && (
-              <button type="button" className="candidate-button" onClick={() => setProfile({ ...profile, experience_timeline: [...profile.experience_timeline, { domain: '', years: 1 }] })}>Add timeline item</button>
-            )}
           </div>
 
           <div className="candidate-voice-card">
-            <p className="candidate-question-title">Impact examples</p>
+            <p className="candidate-question-title">Project examples</p>
             <p className="candidate-muted">Optional. Add up to 3 concrete examples. Keep company names out.</p>
             {profile.extracted_projects.map((project, index) => (
               <div key={index} className="candidate-impact-card">
