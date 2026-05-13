@@ -7,6 +7,7 @@ export async function GET(request: Request) {
   const code = searchParams.get('code');
   const token_hash = searchParams.get('token_hash');
   const type = searchParams.get('type');
+  const accountType = searchParams.get('account_type') === 'candidate' ? 'candidate' : 'hirer';
 
   const cookieStore = cookies();
 
@@ -31,7 +32,7 @@ export async function GET(request: Request) {
   if (code) {
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) {
-      return NextResponse.redirect(`${origin}/dashboard`);
+      return NextResponse.redirect(`${origin}/auth?type=${accountType}&oauth=complete`);
     }
   }
 
@@ -42,10 +43,10 @@ export async function GET(request: Request) {
       type: type as 'signup' | 'email' | 'recovery' | 'invite',
     });
     if (!error) {
-      return NextResponse.redirect(`${origin}/dashboard`);
+      return NextResponse.redirect(`${origin}/auth?type=${accountType}&confirmed=true`);
     }
   }
 
   // Fallback: redirect to auth page with login tab active
-  return NextResponse.redirect(`${origin}/auth?confirmed=true`);
+  return NextResponse.redirect(`${origin}/auth?type=${accountType}&confirmed=true`);
 }

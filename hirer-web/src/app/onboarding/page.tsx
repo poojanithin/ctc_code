@@ -36,6 +36,17 @@ export default function OnboardingPage() {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { window.location.href = '/auth'; return; }
 
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('account_type')
+        .eq('auth_user_id', session.user.id)
+        .maybeSingle();
+
+      if (profile?.account_type && !['hirer', 'admin'].includes(profile.account_type)) {
+        setError('This account is registered for candidate access. Use a hirer account to create a company profile.');
+        return;
+      }
+
       const res = await fetch(edgeFunctionUrl('auth-signup'), {
         method: 'POST',
         headers: {

@@ -74,6 +74,7 @@ interface RolePreview {
   salary_min: number | null;
   salary_max: number | null;
   required_skills: string[];
+  voice_question: string | null;
 }
 
 interface McqQuestion {
@@ -241,6 +242,7 @@ export default function CandidateApplyPage() {
   const [assessmentId, setAssessmentId] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, 'A' | 'B' | 'C' | 'D'>>({});
   const [mcqStartedAt, setMcqStartedAt] = useState<number | null>(null);
+  const [tabSwitchCount, setTabSwitchCount] = useState(0);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [recording, setRecording] = useState(false);
   const [cvUploading, setCvUploading] = useState(false);
@@ -253,37 +255,75 @@ export default function CandidateApplyPage() {
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<BlobPart[]>([]);
 
+  const ensureCandidateProfile = useCallback(async (userId: string) => {
+    const { data: profile, error: profileError } = await supabase
+      .from('profiles')
+      .select('account_type')
+      .eq('auth_user_id', userId)
+      .maybeSingle();
+
+    if (profileError) throw profileError;
+
+    const accountType = profile?.account_type as 'candidate' | 'hirer' | 'admin' | undefined;
+    if (accountType && accountType !== 'candidate' && accountType !== 'admin') {
+      throw new Error('This browser is signed in as a hirer. Sign out before using candidate access.');
+    }
+    if (accountType) return;
+
+    const { data: existingHirer } = await supabase
+      .from('hirers')
+      .select('id')
+      .eq('auth_user_id', userId)
+      .maybeSingle();
+    if (existingHirer) {
+      throw new Error('This email already has a hirer account. Use a different email for candidate access.');
+    }
+
+    const { error: insertError } = await supabase.from('profiles').insert({
+      auth_user_id: userId,
+      account_type: 'candidate',
+    });
+    if (insertError) throw insertError;
+  }, []);
+
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const { data: sessionData } = await supabase.auth.getSession();
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
 
-      if (!mounted) return;
-      const token = sessionData.session?.access_token ?? null;
-      const currentAuthEmail = sessionData.session?.user.email ?? '';
-      setSessionToken(token);
-      setAuthEmail(currentAuthEmail);
-      setSkills(FALLBACK_SKILLS);
-      if (token) {
-        setProfile((prev) => ({ ...prev, contact_email: currentAuthEmail || prev.contact_email }));
-        void loadExistingProfile(currentAuthEmail);
-        setStage('profile');
+        if (!mounted) return;
+        const token = sessionData.session?.access_token ?? null;
+        const currentUserId = sessionData.session?.user.id;
+        const currentAuthEmail = sessionData.session?.user.email ?? '';
+        setSessionToken(token);
+        setAuthEmail(currentAuthEmail);
+        setSkills(FALLBACK_SKILLS);
+        if (token) {
+          if (currentUserId) await ensureCandidateProfile(currentUserId);
+          setProfile((prev) => ({ ...prev, contact_email: currentAuthEmail || prev.contact_email }));
+          await loadExistingProfile(currentAuthEmail);
+          setStage('profile');
+        }
+
+        const { data: skillRows } = await supabase
+          .from('skills')
+          .select('name')
+          .order('name', { ascending: true })
+          .limit(120);
+
+        if (!mounted) return;
+        const fetchedSkills = ((skillRows ?? []) as Array<{ name: string }>).map((row) => row.name);
+        if (fetchedSkills.length > 0) setSkills(fetchedSkills);
+      } catch (err) {
+        if (mounted) setError(getErrorMessage(err, 'Could not load candidate access.'));
+      } finally {
+        if (mounted) setLoading(false);
       }
-      setLoading(false);
-
-      const { data: skillRows } = await supabase
-        .from('skills')
-        .select('name')
-        .order('name', { ascending: true })
-        .limit(120);
-
-      if (!mounted) return;
-      const fetchedSkills = ((skillRows ?? []) as Array<{ name: string }>).map((row) => row.name);
-      if (fetchedSkills.length > 0) setSkills(fetchedSkills);
     })();
 
     return () => { mounted = false; };
-  }, []);
+  }, [ensureCandidateProfile]);
 
   useEffect(() => {
     return () => {
@@ -304,10 +344,40 @@ export default function CandidateApplyPage() {
     return token;
   }, [refreshSessionToken, sessionToken]);
 
+  useEffect(() => {
+    if (stage !== 'mcq' || !assessmentId) return;
+
+    const recordTabSwitch = async () => {
+      setTabSwitchCount((count) => count + 1);
+      try {
+        const token = sessionToken ?? await refreshSessionToken();
+        if (!token) return;
+        await fetch(edgeFunctionUrl('mcq-tab-flag'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ role_id: roleId, assessment_id: assessmentId }),
+        });
+      } catch {
+        // Non-fatal: the assessment can continue even if telemetry logging fails.
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void recordTabSwitch();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [assessmentId, refreshSessionToken, roleId, sessionToken, stage]);
+
   const loadRole = useCallback(async () => {
     const { data, error: roleError } = await supabase
       .from('roles')
-      .select('id,title,category,week_one,work_preference,city,country,currency,salary_min,salary_max,required_skills')
+      .select('id,title,category,week_one,work_preference,city,country,currency,salary_min,salary_max,required_skills,voice_question')
       .eq('id', roleId)
       .single();
 
@@ -390,6 +460,8 @@ export default function CandidateApplyPage() {
       }
 
       const signedInEmail = result.data.user?.email ?? email.trim();
+      const signedInUserId = result.data.user?.id;
+      if (signedInUserId) await ensureCandidateProfile(signedInUserId);
       setSessionToken(token);
       setAuthEmail(signedInEmail);
       setProfile((prev) => ({ ...prev, contact_email: signedInEmail }));
@@ -614,6 +686,7 @@ export default function CandidateApplyPage() {
     setAssessmentId(body.assessment_id ?? null);
     setQuestions(body.questions);
     setAnswers({});
+    setTabSwitchCount(0);
     setMcqStartedAt(Date.now());
     return 'mcq';
   };
@@ -965,7 +1038,7 @@ export default function CandidateApplyPage() {
       {stage === 'voice' && (
         <section className="candidate-section">
           <VoiceFlow
-            voiceQuestion={voiceQuestion}
+            voiceQuestion={role?.voice_question ?? 'Tell us about a relevant project you worked on and the impact it had.'}
             recording={recording}
             audioBlob={audioBlob}
             busy={busy}
