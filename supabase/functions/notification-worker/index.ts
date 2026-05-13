@@ -531,7 +531,7 @@ function validateEventBody(
     default:
       return {
         valid: false,
-        error: `Unknown event type: ${body.event}. Supported: match_created, application_expiry_warning, new_role_match, profile_deactivated.`,
+        error: `Unknown event type: ${body.event}.`,
         status: 400,
       };
   }
@@ -1473,10 +1473,33 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return new Response("ok", { headers: corsHeaders() });
   }
 
-  // Validate service-role authorization
+  // Validate service-role authorization. Supabase internal calls may arrive as
+  // a raw service role key or as a JWT with role=service_role.
   const authHeader = req.headers.get("Authorization");
+  const apiKeyHeader = req.headers.get("apikey");
   const expectedKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-  if (!authHeader || !authHeader.includes(expectedKey)) {
+
+  let authorized = false;
+  if (
+    expectedKey &&
+    (apiKeyHeader === expectedKey || (authHeader && authHeader.includes(expectedKey)))
+  ) {
+    authorized = true;
+  }
+
+  if (!authorized && authHeader) {
+    try {
+      const token = authHeader.replace("Bearer ", "");
+      const payload = JSON.parse(atob(token.split(".")[1]));
+      if (payload.role === "service_role" && payload.ref === "qddgfxilizyqlybxrlsy") {
+        authorized = true;
+      }
+    } catch {
+      // Invalid JWT format — not authorized.
+    }
+  }
+
+  if (!authorized) {
     return jsonResponse({ error: "Unauthorized." }, 401);
   }
 
