@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 
 type AccountStatus = 'active' | 'pending' | 'deactivated';
@@ -60,6 +60,7 @@ export default function AdminAccountsPage() {
   const [loading, setLoading] = useState(true);
   const [actionUserId, setActionUserId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const actionInFlightRef = useRef(false);
 
   const fetchAccounts = useCallback(async () => {
     setLoading(true);
@@ -113,12 +114,15 @@ export default function AdminAccountsPage() {
   }, [accounts, filter]);
 
   const runAccountAction = useCallback(async (account: AccountRow, action: 'activate' | 'deactivate') => {
+    if (actionInFlightRef.current) return;
+
     const reason = action === 'deactivate'
       ? window.prompt('Reason for deactivation? This is saved for audit.', account.deactivation_reason ?? '')
-      : 'Admin reactivated account';
+      : account.status === 'pending' ? 'Admin approved account' : 'Admin reactivated account';
 
     if (action === 'deactivate' && reason === null) return;
 
+    actionInFlightRef.current = true;
     setActionUserId(account.auth_user_id);
     setError(null);
 
@@ -146,6 +150,7 @@ export default function AdminAccountsPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : `Could not ${action} account.`);
     } finally {
+      actionInFlightRef.current = false;
       setActionUserId(null);
     }
   }, [fetchAccounts]);
@@ -242,11 +247,21 @@ export default function AdminAccountsPage() {
                     </div>
 
                     <div className="flex flex-wrap gap-2">
-                      {isDeactivated ? (
+                      {isPending ? (
                         <button
                           type="button"
                           onClick={() => void runAccountAction(account, 'activate')}
-                          disabled={busy}
+                          disabled={Boolean(actionUserId)}
+                          className="rounded-[var(--radius-md)] border-0 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                          style={{ background: 'var(--teal)' }}
+                        >
+                          {busy ? 'Approving...' : 'Approve'}
+                        </button>
+                      ) : isDeactivated ? (
+                        <button
+                          type="button"
+                          onClick={() => void runAccountAction(account, 'activate')}
+                          disabled={Boolean(actionUserId)}
                           className="rounded-[var(--radius-md)] border-0 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
                           style={{ background: 'var(--teal)' }}
                         >
@@ -254,21 +269,10 @@ export default function AdminAccountsPage() {
                         </button>
                       ) : (
                         <>
-                          {isPending && (
-                            <button
-                              type="button"
-                              onClick={() => void runAccountAction(account, 'activate')}
-                              disabled={busy}
-                              className="rounded-[var(--radius-md)] border-0 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
-                              style={{ background: 'var(--teal)' }}
-                            >
-                              {busy ? 'Approving...' : 'Approve'}
-                            </button>
-                          )}
                           <button
                             type="button"
                             onClick={() => void runAccountAction(account, 'deactivate')}
-                            disabled={busy}
+                            disabled={Boolean(actionUserId)}
                             className="rounded-[var(--radius-md)] border border-red-200 bg-white px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-60"
                           >
                             {busy ? 'Deactivating...' : 'Deactivate'}
