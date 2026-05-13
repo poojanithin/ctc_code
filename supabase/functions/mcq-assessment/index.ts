@@ -10,7 +10,7 @@
  *   1. Authenticate candidate (JWT)
  *   2. Check for existing completed, valid assessment → 409 if found
  *   3. Check for invalidated assessment (mcq_invalidated=true) → allow retake
- *   4. Fetch up to 10 questions from role_questions JOIN question_bank
+ *   4. Create/reuse a candidate-specific attempt and serve 9 frozen questions
  *   5. Return questions WITHOUT correct_answer field
  *   6. Return { assessment_id, questions, question_count }
  *
@@ -52,15 +52,15 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY) {
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Maximum number of MCQ questions served per assessment. Requirement 3.1 */
-const MAX_QUESTIONS = 10;
+/** Number of platform MCQ questions served per candidate attempt. */
+const MAX_QUESTIONS = 9;
 
 /**
  * Minimum completion time in seconds below which the assessment is flagged
- * for review. 10 questions × 90 seconds each = 900 seconds max; 20% of that
- * is 180 seconds. Requirement 18.5
+ * for review. 9 questions × 90 seconds each = 810 seconds max; 20% of that
+ * is 162 seconds. Requirement 18.5
  */
-const SPEED_FLAG_THRESHOLD_SECONDS = 180;
+const SPEED_FLAG_THRESHOLD_SECONDS = 162;
 
 // ---------------------------------------------------------------------------
 // Client factories
@@ -79,7 +79,7 @@ function getCandidateClient(authHeader: string) {
 
 /**
  * Service-role client — bypasses RLS.
- * Used for all DB reads/writes on assessments, question_bank, role_questions.
+ * Used for all DB reads/writes on assessments and attempt/question tables.
  * Assessment rows are system-managed; candidates cannot mutate them directly.
  */
 function getServiceClient() {
@@ -138,6 +138,340 @@ async function authenticateCandidate(
   }
 
   return { candidateId: candidateData.id as string };
+}
+
+type ServiceClient = ReturnType<typeof getServiceClient>;
+
+interface RoleForAssessment {
+  id: string;
+  title: string | null;
+  category: string | null;
+  required_skills: string[] | null;
+  nice_to_have_skills: string[] | null;
+  pending_required_skills?: string[] | null;
+  pending_nice_to_have_skills?: string[] | null;
+  experience_needed: string | null;
+  week_one?: string | null;
+  private_job_context?: string | null;
+}
+
+interface CandidateQuestionRow {
+  id: string;
+  text: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  correct_answer: string;
+  source_pack_id: string | null;
+  difficulty: string | null;
+  question_order: number | null;
+  transition_text: string | null;
+  explanation: string | null;
+  scoring_dimensions: string[] | null;
+  risk_areas: string[] | null;
+  weight: number | null;
+  usage_total_shown?: number;
+  assessment_scenario_id: string | null;
+  assessment_scenarios?: {
+    title: string | null;
+    context: string | null;
+    scenario_order: number | null;
+  } | null;
+}
+
+function normalizeText(value: unknown): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+function assessmentLevel(experienceNeeded: string | null): string {
+  if (experienceNeeded === "0-2") return "intern";
+  if (experienceNeeded === "3-5") return "mid";
+  return "senior";
+}
+
+async function resolveRoleFamily(
+  serviceClient: ServiceClient,
+  role: RoleForAssessment
+): Promise<{ roleFamilyId: string | null; blueprintId: string | null; level: string; reasoning: Record<string, unknown> }> {
+  const level = assessmentLevel(role.experience_needed);
+  const { data: families } = await serviceClient
+    .from("role_families")
+    .select("id,name,aliases");
+
+  if (!families || families.length === 0) {
+    return { roleFamilyId: null, blueprintId: null, level, reasoning: { reason: "no_role_families_configured" } };
+  }
+
+  const roleText = [
+    role.title,
+    role.category,
+    role.week_one,
+    role.private_job_context,
+    ...(role.required_skills ?? []),
+    ...(role.nice_to_have_skills ?? []),
+    ...(role.pending_required_skills ?? []),
+    ...(role.pending_nice_to_have_skills ?? []),
+  ].filter(Boolean).join(" ").toLowerCase();
+
+  let best = { id: null as string | null, name: null as string | null, score: -1, signals: [] as string[] };
+
+  for (const family of families as Array<{ id: string; name: string; aliases: string[] | null }>) {
+    const names = [family.name, ...(family.aliases ?? [])].filter(Boolean);
+    let score = 0;
+    const signals: string[] = [];
+    for (const name of names) {
+      const needle = normalizeText(name);
+      if (needle && roleText.includes(needle)) {
+        score += 5;
+        signals.push(`alias:${name}`);
+      }
+    }
+
+    const { data: familySkills } = await serviceClient
+      .from("role_family_skills")
+      .select("skills!inner(name),weight")
+      .eq("role_family_id", family.id);
+
+    for (const row of (familySkills ?? []) as Array<{ skills: { name: string }; weight: number | null }>) {
+      const skillName = normalizeText(row.skills.name);
+      if (skillName && roleText.includes(skillName)) {
+        score += Number(row.weight ?? 1);
+        signals.push(`skill:${row.skills.name}`);
+      }
+    }
+
+    if (score > best.score) {
+      best = { id: family.id, name: family.name, score, signals };
+    }
+  }
+
+  if (!best.id || best.score <= 0) {
+    return { roleFamilyId: null, blueprintId: null, level, reasoning: { reason: "no_family_match", level } };
+  }
+
+  const { data: blueprint } = await serviceClient
+    .from("assessment_blueprints")
+    .select("id")
+    .eq("role_family_id", best.id)
+    .eq("level", level)
+    .eq("status", "active")
+    .maybeSingle();
+
+  return {
+    roleFamilyId: best.id,
+    blueprintId: blueprint?.id ?? null,
+    level,
+    reasoning: {
+      role_family: best.name,
+      score: best.score,
+      signals: best.signals,
+      level,
+    },
+  };
+}
+
+async function getUsedQuestionIds(serviceClient: ServiceClient, candidateId: string): Promise<Set<string>> {
+  const { data: attempts } = await serviceClient
+    .from("candidate_assessment_attempts")
+    .select("id")
+    .eq("candidate_id", candidateId);
+
+  const attemptIds = (attempts ?? []).map((row: { id: string }) => row.id);
+  if (attemptIds.length === 0) return new Set();
+
+  const { data: attemptQuestions } = await serviceClient
+    .from("attempt_questions")
+    .select("question_id")
+    .in("attempt_id", attemptIds);
+
+  return new Set((attemptQuestions ?? []).map((row: { question_id: string }) => row.question_id));
+}
+
+function selectScenarioAwareQuestions(
+  rows: CandidateQuestionRow[],
+  usedQuestionIds: Set<string>
+): { selected: CandidateQuestionRow[]; reasoning: Record<string, unknown> } {
+  const unused = rows.filter((row) => !usedQuestionIds.has(row.id));
+  const pool = unused.length >= MAX_QUESTIONS ? unused : rows;
+  const groups = new Map<string, CandidateQuestionRow[]>();
+
+  for (const row of pool) {
+    const key = row.assessment_scenario_id ?? `question:${row.id}`;
+    const current = groups.get(key) ?? [];
+    current.push(row);
+    groups.set(key, current);
+  }
+
+  const scenarioGroups = Array.from(groups.entries()).map(([key, questions]) => ({
+    key,
+    questions: questions.sort((a, b) => Number(a.question_order ?? 0) - Number(b.question_order ?? 0)),
+    scenarioOrder: Number(questions[0]?.assessment_scenarios?.scenario_order ?? 999),
+    usagePenalty: questions.filter((q) => usedQuestionIds.has(q.id)).length,
+    totalShown: questions.reduce((sum, question) => sum + Number(question.usage_total_shown ?? 0), 0),
+    randomTieBreaker: Math.random(),
+  }));
+
+  scenarioGroups.sort((a, b) =>
+    a.usagePenalty - b.usagePenalty ||
+    a.totalShown - b.totalShown ||
+    a.randomTieBreaker - b.randomTieBreaker ||
+    a.scenarioOrder - b.scenarioOrder ||
+    a.key.localeCompare(b.key)
+  );
+
+  const selected: CandidateQuestionRow[] = [];
+  const selectedScenarioKeys: string[] = [];
+  for (const group of scenarioGroups) {
+    if (selected.length >= MAX_QUESTIONS) break;
+    selectedScenarioKeys.push(group.key);
+    for (const question of group.questions) {
+      if (selected.length >= MAX_QUESTIONS) break;
+      selected.push(question);
+    }
+  }
+
+  return {
+    selected: selected.slice(0, MAX_QUESTIONS),
+    reasoning: {
+      strategy: "scenario_aware",
+      requested_count: MAX_QUESTIONS,
+      source_pool_count: rows.length,
+      unused_pool_count: unused.length,
+      selected_scenarios: selectedScenarioKeys,
+      avoided_previous_questions: unused.length >= MAX_QUESTIONS,
+      tie_breaker: "random_among_equal_usage_scenarios",
+      scenario_order_preserved: true,
+    },
+  };
+}
+
+async function fetchPlatformQuestions(
+  serviceClient: ServiceClient,
+  roleFamilyId: string | null,
+  level: string
+): Promise<CandidateQuestionRow[]> {
+  if (!roleFamilyId) return [];
+
+  const { data, error } = await serviceClient
+    .from("questions")
+    .select("id,text,option_a,option_b,option_c,option_d,correct_answer,source_pack_id,difficulty,question_order,transition_text,explanation,scoring_dimensions,risk_areas,weight,assessment_scenario_id,assessment_scenarios(title,context,scenario_order)")
+    .eq("source", "platform")
+    .eq("status", "active")
+    .eq("role_family_id", roleFamilyId)
+    .eq("level", level)
+    .order("source_pack_id", { ascending: true })
+    .order("question_order", { ascending: true });
+
+  if (error) {
+    console.error("platform questions fetch error:", error.message);
+    return [];
+  }
+
+  const rows = (data ?? []) as CandidateQuestionRow[];
+  if (rows.length === 0) return [];
+
+  const { data: usageRows } = await serviceClient
+    .from("question_usage_stats")
+    .select("question_id,total_shown")
+    .in("question_id", rows.map((row) => row.id));
+
+  const usageByQuestion = new Map(
+    ((usageRows ?? []) as Array<{ question_id: string; total_shown: number | null }>)
+      .map((row) => [row.question_id, Number(row.total_shown ?? 0)])
+  );
+
+  return rows.map((row) => ({
+    ...row,
+    usage_total_shown: usageByQuestion.get(row.id) ?? 0,
+  }));
+}
+
+async function fetchLegacyRoleQuestions(
+  serviceClient: ServiceClient,
+  roleId: string
+): Promise<CandidateQuestionRow[]> {
+  const { data, error } = await serviceClient
+    .from("role_questions")
+    .select("questions!inner(id, text, option_a, option_b, option_c, option_d, correct_answer)")
+    .eq("role_id", roleId)
+    .limit(MAX_QUESTIONS);
+
+  if (error) {
+    console.error("legacy role_questions fetch error:", error.message);
+    return [];
+  }
+
+  return ((data ?? []) as Array<{
+    questions: {
+      id: string;
+      text: string;
+      option_a: string;
+      option_b: string;
+      option_c: string;
+      option_d: string;
+      correct_answer: string;
+    };
+  }>).map((row, index) => ({
+    ...row.questions,
+    source_pack_id: null,
+    difficulty: null,
+    question_order: index + 1,
+    transition_text: null,
+    explanation: null,
+    scoring_dimensions: [],
+    risk_areas: [],
+    weight: 1,
+    assessment_scenario_id: null,
+    assessment_scenarios: null,
+  }));
+}
+
+async function incrementQuestionUsage(serviceClient: ServiceClient, questionIds: string[]) {
+  for (const questionId of questionIds) {
+    const { data: existing } = await serviceClient
+      .from("question_usage_stats")
+      .select("total_shown")
+      .eq("question_id", questionId)
+      .maybeSingle();
+
+    await serviceClient
+      .from("question_usage_stats")
+      .upsert({
+        question_id: questionId,
+        total_shown: Number(existing?.total_shown ?? 0) + 1,
+        last_shown_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "question_id" });
+  }
+}
+
+function publicAttemptQuestion(row: {
+  id: string;
+  question_id: string;
+  display_order: number;
+  scenario_title: string | null;
+  scenario_context: string | null;
+  transition_text: string | null;
+  question_text: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+}) {
+  return {
+    id: row.question_id,
+    attempt_question_id: row.id,
+    display_order: row.display_order,
+    scenario_title: row.scenario_title,
+    scenario_context: row.scenario_context,
+    transition_text: row.transition_text,
+    question_text: row.question_text,
+    option_a: row.option_a,
+    option_b: row.option_b,
+    option_c: row.option_c,
+    option_d: row.option_d,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -239,54 +573,150 @@ async function handleGetAssessment(
     assessmentId = newAssessment.id as string;
   }
 
-  // -------------------------------------------------------------------------
-  // 3. Fetch questions from role_questions JOIN questions table
-  //    Limit to MAX_QUESTIONS; serve all if fewer are available.
-  //    NEVER include correct_answer in the response. Requirement 3.1, 3.8
-  // -------------------------------------------------------------------------
-  const { data: questionRows, error: questionsError } = await serviceClient
-    .from("role_questions")
-    .select(
-      "questions!inner(id, text, option_a, option_b, option_c, option_d)"
-    )
-    .eq("role_id", roleId)
-    .limit(MAX_QUESTIONS);
+  const { data: existingAttempt } = await serviceClient
+    .from("candidate_assessment_attempts")
+    .select("id")
+    .eq("assessment_id", assessmentId)
+    .eq("status", "in_progress")
+    .maybeSingle();
 
-  if (questionsError) {
-    console.error("role_questions fetch error:", questionsError.message);
-    captureException(questionsError, { functionName: 'mcq-assessment' });
-    return jsonResponse({ error: "Failed to fetch questions." }, 500);
+  if (existingAttempt?.id) {
+    const { data: existingAttemptQuestions, error: existingAttemptQuestionsError } = await serviceClient
+      .from("attempt_questions")
+      .select("id,question_id,display_order,scenario_title,scenario_context,transition_text,question_text,option_a,option_b,option_c,option_d")
+      .eq("attempt_id", existingAttempt.id)
+      .order("display_order", { ascending: true });
+
+    if (existingAttemptQuestionsError) {
+      console.error("attempt_questions fetch error:", existingAttemptQuestionsError.message);
+      return jsonResponse({ error: "Failed to fetch assessment attempt." }, 500);
+    }
+
+    return jsonResponse(
+      {
+        assessment_id: assessmentId,
+        attempt_id: existingAttempt.id,
+        questions: (existingAttemptQuestions ?? []).map(publicAttemptQuestion),
+        question_count: existingAttemptQuestions?.length ?? 0,
+      },
+      200
+    );
   }
 
-  if (!questionRows || questionRows.length === 0) {
+  const { data: role, error: roleError } = await serviceClient
+    .from("roles")
+    .select("id,title,category,required_skills,nice_to_have_skills,pending_required_skills,pending_nice_to_have_skills,experience_needed,week_one,private_job_context")
+    .eq("id", roleId)
+    .single();
+
+  if (roleError || !role) {
+    return jsonResponse({ error: "Role not found." }, 404);
+  }
+
+  const family = await resolveRoleFamily(serviceClient, role as RoleForAssessment);
+  const platformRows = await fetchPlatformQuestions(serviceClient, family.roleFamilyId, family.level);
+  const usedQuestionIds = await getUsedQuestionIds(serviceClient, candidateId);
+  const platformSelection = selectScenarioAwareQuestions(platformRows, usedQuestionIds);
+  let selectedRows = platformSelection.selected;
+  let selectionReasoning: Record<string, unknown> = {
+    ...family.reasoning,
+    ...platformSelection.reasoning,
+    source: "platform_question_bank",
+  };
+
+  if (selectedRows.length === 0) {
+    selectedRows = await fetchLegacyRoleQuestions(serviceClient, roleId);
+    selectionReasoning = {
+      source: "legacy_role_questions",
+      reason: "no_platform_questions_available",
+      requested_count: MAX_QUESTIONS,
+      selected_count: selectedRows.length,
+    };
+  }
+
+  if (selectedRows.length === 0) {
     return jsonResponse({ error: "No questions found for this role." }, 404);
   }
 
-  // Flatten the join result — each row has a nested questions object
-  const questions = questionRows.map(
-    (row: {
-      questions: {
-        id: string;
-        text: string;
-        option_a: string;
-        option_b: string;
-        option_c: string;
-        option_d: string;
-      };
-    }) => ({
-      id: row.questions.id,
-      question_text: row.questions.text,
-      option_a: row.questions.option_a,
-      option_b: row.questions.option_b,
-      option_c: row.questions.option_c,
-      option_d: row.questions.option_d,
-      // correct_answer intentionally excluded — never exposed to candidates
+  const { data: attempt, error: attemptError } = await serviceClient
+    .from("candidate_assessment_attempts")
+    .insert({
+      assessment_id: assessmentId,
+      candidate_id: candidateId,
+      role_id: roleId,
+      role_family_id: family.roleFamilyId,
+      blueprint_id: family.blueprintId,
+      attempt_number: 1,
+      status: "in_progress",
+      selection_reasoning: {
+        ...selectionReasoning,
+        selected_count: selectedRows.length,
+      },
     })
-  );
+    .select("id")
+    .single();
+
+  if (attemptError || !attempt) {
+    console.error("candidate_assessment_attempt insert error:", attemptError?.message);
+    return jsonResponse({ error: "Failed to create assessment attempt." }, 500);
+  }
+
+  const skillRowsByQuestion = new Map<string, string[]>();
+  const { data: skillRows } = await serviceClient
+    .from("question_skills")
+    .select("question_id,skill_id")
+    .in("question_id", selectedRows.map((row) => row.id));
+
+  for (const row of (skillRows ?? []) as Array<{ question_id: string; skill_id: string }>) {
+    const current = skillRowsByQuestion.get(row.question_id) ?? [];
+    current.push(row.skill_id);
+    skillRowsByQuestion.set(row.question_id, current);
+  }
+
+  const attemptQuestionRows = selectedRows.map((row, index) => ({
+    attempt_id: attempt.id,
+    question_id: row.id,
+    display_order: index + 1,
+    scenario_order: row.assessment_scenarios?.scenario_order ?? null,
+    source_pack_id: row.source_pack_id,
+    selection_reasoning: selectionReasoning,
+    scenario_title: row.assessment_scenarios?.title ?? null,
+    scenario_context: row.assessment_scenarios?.context ?? null,
+    transition_text: row.transition_text,
+    question_text: row.text,
+    option_a: row.option_a,
+    option_b: row.option_b,
+    option_c: row.option_c,
+    option_d: row.option_d,
+    correct_answer: row.correct_answer,
+    explanation: row.explanation,
+    difficulty: row.difficulty,
+    scoring_dimensions: row.scoring_dimensions ?? [],
+    risk_areas: row.risk_areas ?? [],
+    skill_ids: skillRowsByQuestion.get(row.id) ?? [],
+    weight: row.weight ?? 1,
+  }));
+
+  const { data: insertedAttemptQuestions, error: attemptQuestionsError } = await serviceClient
+    .from("attempt_questions")
+    .insert(attemptQuestionRows)
+    .select("id,question_id,display_order,scenario_title,scenario_context,transition_text,question_text,option_a,option_b,option_c,option_d")
+    .order("display_order", { ascending: true });
+
+  if (attemptQuestionsError || !insertedAttemptQuestions) {
+    console.error("attempt_questions insert error:", attemptQuestionsError?.message);
+    await serviceClient.from("candidate_assessment_attempts").delete().eq("id", attempt.id);
+    return jsonResponse({ error: "Failed to prepare assessment questions." }, 500);
+  }
+
+  await incrementQuestionUsage(serviceClient, selectedRows.map((row) => row.id));
+
+  const questions = insertedAttemptQuestions.map(publicAttemptQuestion);
 
   return jsonResponse(
     {
       assessment_id: assessmentId,
+      attempt_id: attempt.id,
       questions,
       question_count: questions.length,
     },
@@ -470,18 +900,37 @@ async function handlePostSubmission(
   }
 
   // -------------------------------------------------------------------------
-  // 3. Fetch the correct answers for all questions in this role.
-  //    We need correct_answer here (server-side only) to calculate the score.
-  //    Requirement 3.7
+  // 3. Fetch the frozen attempt questions.
+  //    Correct answers are read from the attempt snapshot, not the mutable
+  //    question bank. Requirement 3.7
   // -------------------------------------------------------------------------
-  const { data: questionRows, error: questionsError } = await serviceClient
-    .from("role_questions")
-    .select("questions!inner(id, correct_answer, text, option_a, option_b, option_c, option_d)")
+  const { data: attemptData, error: attemptLookupError } = await serviceClient
+    .from("candidate_assessment_attempts")
+    .select("id")
+    .eq("assessment_id", body.assessment_id)
+    .eq("candidate_id", candidateId)
     .eq("role_id", body.role_id)
-    .limit(MAX_QUESTIONS);
+    .eq("status", "in_progress")
+    .maybeSingle();
+
+  if (attemptLookupError) {
+    console.error("attempt lookup error:", attemptLookupError.message);
+    captureException(attemptLookupError, { functionName: 'mcq-assessment' });
+    return jsonResponse({ error: "Failed to fetch assessment attempt." }, 500);
+  }
+
+  if (!attemptData?.id) {
+    return jsonResponse({ error: "Assessment attempt not found." }, 404);
+  }
+
+  const { data: questionRows, error: questionsError } = await serviceClient
+    .from("attempt_questions")
+    .select("id, question_id, correct_answer, question_text, option_a, option_b, option_c, option_d, explanation, scoring_dimensions, skill_ids, weight")
+    .eq("attempt_id", attemptData.id)
+    .order("display_order", { ascending: true });
 
   if (questionsError) {
-    console.error("role_questions fetch error (scoring):", questionsError.message);
+    console.error("attempt_questions fetch error (scoring):", questionsError.message);
     captureException(questionsError, { functionName: 'mcq-assessment' });
     return jsonResponse({ error: "Failed to fetch questions for scoring." }, 500);
   }
@@ -498,10 +947,13 @@ async function handlePostSubmission(
   let correctCount = 0;
 
   for (const row of questionRows as Array<{
-    questions: { id: string; correct_answer: string; text: string; option_a: string; option_b: string; option_c: string; option_d: string };
+    id: string;
+    question_id: string;
+    correct_answer: string;
+    weight: number | null;
   }>) {
-    const questionId = row.questions.id;
-    const correctAnswer = row.questions.correct_answer;
+    const questionId = row.question_id;
+    const correctAnswer = row.correct_answer;
     const candidateAnswer = body.answers[questionId];
 
     if (candidateAnswer === correctAnswer) {
@@ -514,30 +966,45 @@ async function handlePostSubmission(
   // Build MCQ breakdown for per-question audit trail
   const pointsPerQuestion = Math.round(100 / totalQuestions);
   const mcqBreakdown = (questionRows as Array<{
-    questions: { id: string; correct_answer: string; text: string; option_a: string; option_b: string; option_c: string; option_d: string };
+    id: string;
+    question_id: string;
+    correct_answer: string;
+    question_text: string;
+    option_a: string;
+    option_b: string;
+    option_c: string;
+    option_d: string;
+    explanation: string | null;
+    scoring_dimensions: string[] | null;
+    skill_ids: string[] | null;
+    weight: number | null;
   }>).map(row => {
-    const questionId = row.questions.id;
-    const correctAnswer = row.questions.correct_answer;
+    const questionId = row.question_id;
+    const correctAnswer = row.correct_answer;
     const candidateAnswer = body.answers[questionId] ?? null;
     const isCorrect = candidateAnswer === correctAnswer;
     return {
       question_id: questionId,
-      question_text: row.questions.text,
-      option_a: row.questions.option_a,
-      option_b: row.questions.option_b,
-      option_c: row.questions.option_c,
-      option_d: row.questions.option_d,
+      attempt_question_id: row.id,
+      question_text: row.question_text,
+      option_a: row.option_a,
+      option_b: row.option_b,
+      option_c: row.option_c,
+      option_d: row.option_d,
       correct_answer: correctAnswer,
       candidate_answer: candidateAnswer,
       is_correct: isCorrect,
       points_awarded: isCorrect ? pointsPerQuestion : 0,
       points_possible: pointsPerQuestion,
+      explanation: row.explanation,
+      scoring_dimensions: row.scoring_dimensions ?? [],
+      skill_ids: row.skill_ids ?? [],
     };
   });
 
   // -------------------------------------------------------------------------
   // 5. Determine speed_flagged.
-  //    Flag if completion_time_seconds < 180 (20% of max 900s for 10 questions).
+  //    Flag if completion_time_seconds < 162 (20% of max 810s for 9 questions).
   //    Requirement 18.5
   // -------------------------------------------------------------------------
   const speedFlagged = body.completion_time_seconds < SPEED_FLAG_THRESHOLD_SECONDS;
@@ -623,6 +1090,59 @@ async function handlePostSubmission(
     console.error("assessments update error:", updateError.message);
     captureException(updateError, { functionName: 'mcq-assessment' });
     return jsonResponse({ error: "Failed to store assessment results." }, 500);
+  }
+
+  const answerRows = (questionRows as Array<{
+    id: string;
+    question_id: string;
+    correct_answer: string;
+  }>).map((row) => {
+    const selectedAnswer = body.answers[row.question_id] ?? null;
+    return {
+      attempt_id: attemptData.id,
+      attempt_question_id: row.id,
+      question_id: row.question_id,
+      selected_answer: selectedAnswer,
+      correct_answer: row.correct_answer,
+      is_correct: selectedAnswer === row.correct_answer,
+      time_seconds: body.question_times?.[row.question_id] ?? null,
+    };
+  });
+
+  const { error: answersInsertError } = await serviceClient
+    .from("candidate_assessment_answers")
+    .upsert(answerRows, { onConflict: "attempt_question_id" });
+
+  if (answersInsertError) {
+    console.error("candidate_assessment_answers upsert error:", answersInsertError.message);
+    captureException(answersInsertError, { functionName: 'mcq-assessment' });
+    return jsonResponse({ error: "Failed to store assessment answers." }, 500);
+  }
+
+  await serviceClient
+    .from("candidate_assessment_attempts")
+    .update({
+      status: "submitted",
+      submitted_at: now,
+    })
+    .eq("id", attemptData.id);
+
+  for (const answer of answerRows) {
+    const { data: usage } = await serviceClient
+      .from("question_usage_stats")
+      .select("total_shown,total_correct,total_incorrect")
+      .eq("question_id", answer.question_id)
+      .maybeSingle();
+
+    await serviceClient
+      .from("question_usage_stats")
+      .upsert({
+        question_id: answer.question_id,
+        total_shown: Number(usage?.total_shown ?? 0),
+        total_correct: Number(usage?.total_correct ?? 0) + (answer.is_correct ? 1 : 0),
+        total_incorrect: Number(usage?.total_incorrect ?? 0) + (answer.is_correct ? 0 : 1),
+        updated_at: now,
+      }, { onConflict: "question_id" });
   }
 
   // -------------------------------------------------------------------------

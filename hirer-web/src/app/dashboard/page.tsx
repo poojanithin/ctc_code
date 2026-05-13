@@ -668,14 +668,6 @@ export default function DashboardPage() {
 
       if (!originalRole) { alert('Could not fetch role data.'); return; }
 
-      // Fetch linked MCQ question IDs
-      const { data: roleQuestions } = await supabase
-        .from('role_questions')
-        .select('question_id')
-        .eq('role_id', roleId);
-
-      const mcqQuestionIds = (roleQuestions ?? []).map((rq: { question_id: string }) => rq.question_id);
-
       // Build repost payload
       const payload = {
         title: originalRole.title,
@@ -696,7 +688,6 @@ export default function DashboardPage() {
         team_size: originalRole.team_size,
         private_job_context: originalRole.private_job_context,
         voice_question: originalRole.voice_question,
-        mcq_question_ids: mcqQuestionIds,
         reposted_from: roleId,
         repost_count: originalRole.repost_count ?? 0,
         weight_domain_relevance: originalRole.weight_domain_relevance,

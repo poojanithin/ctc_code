@@ -80,6 +80,11 @@ interface RolePreview {
 
 interface McqQuestion {
   id: string;
+  attempt_question_id?: string;
+  display_order?: number;
+  scenario_title?: string | null;
+  scenario_context?: string | null;
+  transition_text?: string | null;
   question_text: string;
   option_a: string;
   option_b: string;
@@ -1437,6 +1442,15 @@ function McqFlow({
       )}
 
       <div className="candidate-question-card">
+        {question.scenario_title && (
+          <p className="candidate-eyebrow">{question.scenario_title}</p>
+        )}
+        {question.scenario_context && (
+          <p className="candidate-muted">{question.scenario_context}</p>
+        )}
+        {question.transition_text && (
+          <p className="candidate-muted"><em>{question.transition_text}</em></p>
+        )}
         <p className="candidate-question-title">{question.question_text}</p>
         <div className="candidate-grid candidate-grid-2" style={{ marginTop: '16px' }}>
           {(['A', 'B', 'C', 'D'] as const).map((letter) => {

@@ -22,6 +22,11 @@ const DECOY_FAST_THRESHOLD_SECONDS = 10;
 
 interface MCQQuestion {
   id: string;
+  attempt_question_id?: string;
+  display_order?: number;
+  scenario_title?: string | null;
+  scenario_context?: string | null;
+  transition_text?: string | null;
   question_text: string;
   option_a: string;
   option_b: string;
@@ -414,6 +419,16 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
         {/* Anti-photography overlay — washes out to cameras */}
         <View style={styles.polarisationOverlay} pointerEvents="none" />
 
+        {q.scenario_title ? (
+          <Text style={styles.scenarioTitle}>{q.scenario_title}</Text>
+        ) : null}
+        {q.scenario_context ? (
+          <Text style={styles.scenarioContext}>{q.scenario_context}</Text>
+        ) : null}
+        {q.transition_text ? (
+          <Text style={styles.transitionText}>{q.transition_text}</Text>
+        ) : null}
+
         {/* Question text */}
         <Text style={styles.questionText} accessibilityRole="header">{q.question_text}</Text>
 
@@ -466,6 +481,9 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     // Additional: mix-blend-mode equivalent via opacity layering
   },
+  scenarioTitle: { fontSize: 14, fontWeight: '700', color: '#111827', marginBottom: 8, zIndex: 2 },
+  scenarioContext: { fontSize: 13, color: '#4b5563', lineHeight: 20, marginBottom: 14, zIndex: 2 },
+  transitionText: { fontSize: 13, color: '#6b7280', fontStyle: 'italic', lineHeight: 20, marginBottom: 14, zIndex: 2 },
   questionText: { fontSize: 18, fontWeight: '600', color: '#111827', lineHeight: 26, marginBottom: 28, zIndex: 2 },
   optionsContainer: { gap: 12, zIndex: 2 },
   option: {
