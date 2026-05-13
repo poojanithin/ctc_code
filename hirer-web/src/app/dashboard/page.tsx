@@ -929,7 +929,7 @@ export default function DashboardPage() {
                 <div className="mt-3">
                   <p className="text-[9px] uppercase tracking-wider text-gray-300 font-semibold m-0 mb-1.5">Additional skills</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {detailCandidate.secondary_skills.slice(0, 10).map(s => (
+                    {detailCandidate.secondary_skills.slice(0, 8).map(s => (
                       <span key={s} className="rounded-full px-2 py-0.5 text-[10px] text-gray-400">{s}</span>
                     ))}
                   </div>
@@ -1400,7 +1400,7 @@ export default function DashboardPage() {
                           <div className="mt-2">
                             <p className="text-[9px] uppercase tracking-wider text-gray-300 font-semibold m-0 mb-1">Additional skills</p>
                             <div className="flex flex-wrap gap-1">
-                              {focusCandidate.secondary_skills.slice(0, 6).map(s => (
+                              {focusCandidate.secondary_skills.slice(0, 8).map(s => (
                                 <span key={s} className="rounded-full px-2 py-0.5 text-[9px] text-gray-400">{s}</span>
                               ))}
                             </div>

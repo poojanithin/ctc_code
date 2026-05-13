@@ -16,7 +16,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { ROLE_EXPIRY_DAYS } from "./constants.ts";
+import { NICE_TO_HAVE_SKILLS_MAX, REQUIRED_SKILLS_MAX, ROLE_EXPIRY_DAYS } from "./constants.ts";
 import { validateRolePostBody } from "./validation.ts";
 import { isRepostAllowed, filterCarryForwardCandidates } from "../_shared/ghost-job-logic.ts";
 import { appendAuditLog, createAuditEntry } from "../_shared/audit-logger.ts";
@@ -237,11 +237,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: "Failed to validate skills." }, 500);
   }
 
-  const normalizedRequiredSkills = normalizeSkillList(body.required_skills, canonicalSkillNames, 8);
+  const normalizedRequiredSkills = normalizeSkillList(body.required_skills, canonicalSkillNames, REQUIRED_SKILLS_MAX);
   const normalizedNiceSkills = normalizeSkillList(
     body.nice_to_have_skills ?? [],
     canonicalSkillNames,
-    4,
+    NICE_TO_HAVE_SKILLS_MAX,
     normalizedRequiredSkills.canonical
   );
 

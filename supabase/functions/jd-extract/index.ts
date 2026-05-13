@@ -185,7 +185,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   "category": "one of: Engineering, Product, Design, Data, Marketing, Sales, Operations, Finance, Legal, HR, Other",
   "experience_band": "one of: 0-2, 3-5, 6-10, 10+",
   "required_skills": ["array of strings, max 8, normalised lowercase, most important first"],
-  "nice_to_have_skills": ["array of strings, max 4, normalised lowercase"],
+  "nice_to_have_skills": ["array of strings, max 8, normalised lowercase"],
   "week_one": "string max 280 chars - what will this person do in week one. Infer from responsibilities. Be specific and concrete.",
   "private_context": "string max 1000 chars - synthesise ideal candidate profile from requirements. Include seniority signals, must-have experience, what good looks like. Write as internal notes for matching.",
   "salary_min": "number or null - only if explicitly stated",

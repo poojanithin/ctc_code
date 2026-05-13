@@ -25,7 +25,7 @@ const LOCATION_FLEXIBILITY = [
   'anywhere',
 ] as const;
 const MAX_PRIMARY_SKILLS = 5;
-const MAX_SECONDARY_SKILLS = 10;
+const MAX_SECONDARY_SKILLS = 8;
 const MAX_IMPACT_EXAMPLES = 3;
 
 // ALL_SKILLS is now fetched from the skills table — see useEffect in ProfileBuilderScreen

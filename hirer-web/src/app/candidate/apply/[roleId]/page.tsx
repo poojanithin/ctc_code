@@ -24,7 +24,7 @@ const LOCATION_FLEXIBILITY = [
   { value: 'anywhere', label: 'Anywhere' },
 ];
 const MAX_PRIMARY_SKILLS = 5;
-const MAX_SECONDARY_SKILLS = 10;
+const MAX_SECONDARY_SKILLS = 8;
 const MAX_IMPACT_EXAMPLES = 3;
 
 const CATEGORY_FIELDS: Record<string, Array<{ key: string; label: string; options: string[] }>> = {

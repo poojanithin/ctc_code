@@ -2,7 +2,7 @@
  * P8 — Role array constraints are database-enforced
  *
  * Validates: Requirements 2.1 (candidates.skills max 5),
- *            10.1 (roles.required_skills max 8, nice_to_have_skills max 4)
+ *            10.1 (roles.required_skills max 8, nice_to_have_skills max 8)
  *
  * Uses Jest + Supabase service-role client (bypasses RLS) to test raw DB
  * CHECK constraints. Uses fast-check for property generation.
@@ -288,10 +288,10 @@ describe('P8 — roles.required_skills array constraint (max 8)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// P8 — roles.nice_to_have_skills CHECK (array_length(nice_to_have_skills, 1) <= 4)
+// P8 — roles.nice_to_have_skills CHECK (array_length(nice_to_have_skills, 1) <= 8)
 // ---------------------------------------------------------------------------
 
-describe('P8 — roles.nice_to_have_skills array constraint (max 4)', () => {
+describe('P8 — roles.nice_to_have_skills array constraint (max 8)', () => {
   let hirerId: string;
 
   beforeAll(async () => {
@@ -299,15 +299,15 @@ describe('P8 — roles.nice_to_have_skills array constraint (max 4)', () => {
   });
 
   /**
-   * Property: for any array with length > 4, INSERT into roles must
+   * Property: for any array with length > 8, INSERT into roles must
    * throw a PostgreSQL check constraint error.
    *
    * Validates: Requirement 10.1
    */
-  it('rejects nice_to_have_skills arrays longer than 4 (property test)', async () => {
+  it('rejects nice_to_have_skills arrays longer than 8 (property test)', async () => {
     await fc.assert(
       fc.asyncProperty(
-        fc.integer({ min: 5, max: 50 }),
+        fc.integer({ min: 9, max: 50 }),
         async (length) => {
           const { error } = await insertRole(hirerId, makeSkills(3), makeSkills(length));
           expect(error).not.toBeNull();
@@ -316,18 +316,6 @@ describe('P8 — roles.nice_to_have_skills array constraint (max 4)', () => {
       ),
       { numRuns: 10 },
     );
-  });
-
-  it('rejects nice_to_have_skills array of length 5', async () => {
-    const { error } = await insertRole(hirerId, makeSkills(3), makeSkills(5));
-    expect(error).not.toBeNull();
-    expect(isCheckConstraintError(error)).toBe(true);
-  });
-
-  it('rejects nice_to_have_skills array of length 6', async () => {
-    const { error } = await insertRole(hirerId, makeSkills(3), makeSkills(6));
-    expect(error).not.toBeNull();
-    expect(isCheckConstraintError(error)).toBe(true);
   });
 
   it('rejects nice_to_have_skills array of length 10', async () => {
@@ -348,6 +336,11 @@ describe('P8 — roles.nice_to_have_skills array constraint (max 4)', () => {
 
   it('accepts nice_to_have_skills array of length 4', async () => {
     const { error } = await insertRole(hirerId, makeSkills(3), makeSkills(4));
+    expect(isCheckConstraintError(error)).toBe(false);
+  });
+
+  it('accepts nice_to_have_skills array of length 8', async () => {
+    const { error } = await insertRole(hirerId, makeSkills(3), makeSkills(8));
     expect(isCheckConstraintError(error)).toBe(false);
   });
 

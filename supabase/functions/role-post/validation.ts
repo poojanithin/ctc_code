@@ -160,7 +160,7 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
   }
 
   // -------------------------------------------------------------------------
-  // nice_to_have_skills — optional; if provided, array of 0–4 non-empty strings
+  // nice_to_have_skills — optional; if provided, array of 0–8 non-empty strings
   // -------------------------------------------------------------------------
   if (body.nice_to_have_skills !== undefined && body.nice_to_have_skills !== null) {
     if (!Array.isArray(body.nice_to_have_skills)) {

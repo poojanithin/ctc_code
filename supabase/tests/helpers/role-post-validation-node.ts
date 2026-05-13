@@ -41,7 +41,7 @@ export type WorkPreference = (typeof WORK_PREFERENCE_VALUES)[number];
 export const WEEK_ONE_MAX_CHARS = 280;
 export const REQUIRED_SKILLS_MIN = 1;
 export const REQUIRED_SKILLS_MAX = 8;
-export const NICE_TO_HAVE_SKILLS_MAX = 4;
+export const NICE_TO_HAVE_SKILLS_MAX = 8;
 export const MCQ_QUESTIONS_MIN = 3;
 export const ROLE_EXPIRY_DAYS = 7;
 
@@ -165,7 +165,7 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
     }
   }
 
-  // nice_to_have_skills — optional; if provided, array of 0–4 non-empty strings
+  // nice_to_have_skills — optional; if provided, array of 0–8 non-empty strings
   if (body.nice_to_have_skills !== undefined && body.nice_to_have_skills !== null) {
     if (!Array.isArray(body.nice_to_have_skills)) {
       return { valid: false, status: 400, error: "nice_to_have_skills must be an array." };

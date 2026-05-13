@@ -204,7 +204,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const normalizedSecondary = normalizeSkillList(
     body.secondary_skills ?? [],
     canonicalSkillNames,
-    10,
+    8,
     normalizedPrimary.canonical
   );
 

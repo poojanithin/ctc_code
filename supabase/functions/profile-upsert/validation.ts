@@ -269,7 +269,7 @@ export function validateProfileBody(raw: unknown): ValidationOutcome {
   }
 
   // -------------------------------------------------------------------------
-  // 8. secondary_skills — optional array of max 10 non-empty strings
+  // 8. secondary_skills — optional array of max 8 non-empty strings
   //    Validated against canonical skills table in index.ts (same as primary).
   //    Must not overlap with primary skills (checked in index.ts).
   // -------------------------------------------------------------------------
@@ -277,8 +277,8 @@ export function validateProfileBody(raw: unknown): ValidationOutcome {
     if (!Array.isArray(body.secondary_skills)) {
       return { valid: false, status: 400, error: "secondary_skills must be an array." };
     }
-    if (body.secondary_skills.length > 10) {
-      return { valid: false, status: 400, error: "secondary_skills can have at most 10 items." };
+    if (body.secondary_skills.length > 8) {
+      return { valid: false, status: 400, error: "secondary_skills can have at most 8 items." };
     }
     for (const skill of body.secondary_skills) {
       if (typeof skill !== "string" || skill.trim().length === 0) {

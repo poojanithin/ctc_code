@@ -55,7 +55,7 @@ export const REQUIRED_SKILLS_MIN = 1;
 export const REQUIRED_SKILLS_MAX = 8;
 
 /** Maximum number of items in nice_to_have_skills. */
-export const NICE_TO_HAVE_SKILLS_MAX = 4;
+export const NICE_TO_HAVE_SKILLS_MAX = 8;
 
 /** Minimum number of MCQ questions that must be attached to a role. */
 export const MCQ_QUESTIONS_MIN = 3;

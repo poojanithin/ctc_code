@@ -156,7 +156,7 @@ export default function NewRolePage() {
         ...(extracted.visa_sponsorship === true ? { visa_sponsorship_available: true } : {}),
         ...(extracted.relocation_support === true ? { relocation_support_available: true } : {}),
         ...(extracted.required_skills?.length && prev.required_skills.length === 0 ? { required_skills: extracted.required_skills.slice(0, 8) } : {}),
-        ...(extracted.nice_to_have_skills?.length && prev.nice_to_have_skills.length === 0 ? { nice_to_have_skills: extracted.nice_to_have_skills.slice(0, 4) } : {}),
+        ...(extracted.nice_to_have_skills?.length && prev.nice_to_have_skills.length === 0 ? { nice_to_have_skills: extracted.nice_to_have_skills.slice(0, 8) } : {}),
       }));
 
       setExtractionDone(true);
@@ -638,7 +638,7 @@ export default function NewRolePage() {
                 : [...prev.nice_to_have_skills, skill],
             }));
           }}
-          max={4}
+          max={8}
         />
 
         {/* ----------------------------------------------------------------- */}

@@ -26,7 +26,7 @@ const YEARS_EXPERIENCE = ['0-2','3-5','6-10','10+'] as const;
 const WORK_PREFERENCES = ['Remote','Hybrid','On-site'] as const;
 const LOCATION_FLEXIBILITY = ['city_only','same_country','same_region','anywhere'] as const;
 const MAX_PRIMARY_SKILLS = 5;
-const MAX_SECONDARY_SKILLS = 10;
+const MAX_SECONDARY_SKILLS = 8;
 const MAX_IMPACT_EXAMPLES = 3;
 
 // ---------------------------------------------------------------------------

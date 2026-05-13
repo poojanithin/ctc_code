@@ -439,7 +439,7 @@ async function approveSuggestedSkill(
     const hasSecondary = pendingSecondary.some((value) => skillMatches(value, rawSkill));
 
     const skills = hasPrimary ? addSkill(row.skills as string[] | null, canonicalSkill, 5) : ((row.skills as string[] | null) ?? []);
-    const secondarySkills = hasSecondary ? addSkill(row.secondary_skills as string[] | null, canonicalSkill, 10) : ((row.secondary_skills as string[] | null) ?? []);
+    const secondarySkills = hasSecondary ? addSkill(row.secondary_skills as string[] | null, canonicalSkill, 8) : ((row.secondary_skills as string[] | null) ?? []);
 
     const { error: updateError } = await serviceClient
       .from("candidates")
@@ -477,7 +477,7 @@ async function approveSuggestedSkill(
     const hasNice = pendingNice.some((value) => skillMatches(value, rawSkill));
 
     const requiredSkills = hasRequired ? addSkill(row.required_skills as string[] | null, canonicalSkill, 8) : ((row.required_skills as string[] | null) ?? []);
-    const niceSkills = hasNice ? addSkill(row.nice_to_have_skills as string[] | null, canonicalSkill, 4) : ((row.nice_to_have_skills as string[] | null) ?? []);
+    const niceSkills = hasNice ? addSkill(row.nice_to_have_skills as string[] | null, canonicalSkill, 8) : ((row.nice_to_have_skills as string[] | null) ?? []);
 
     const { error: updateError } = await serviceClient
       .from("roles")

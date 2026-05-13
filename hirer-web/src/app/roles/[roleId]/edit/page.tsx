@@ -425,7 +425,7 @@ export default function EditRolePage({ params }: Props) {
                 : [...prev.nice_to_have_skills, skill],
             }));
           }}
-          max={4}
+          max={8}
         />
 
         {/* Actions */}

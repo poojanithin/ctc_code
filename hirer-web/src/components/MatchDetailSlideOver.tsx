@@ -191,7 +191,7 @@ export default function MatchDetailSlideOver({ open, match, onClose, onReachOut,
                     <div className="mt-2.5">
                       <p className="text-[9px] uppercase tracking-wider text-gray-300 font-semibold m-0 mb-1">Additional skills</p>
                       <div className="flex flex-wrap gap-1.5">
-                        {detail.secondary_skills.slice(0, 10).map(s => (
+                        {detail.secondary_skills.slice(0, 8).map(s => (
                           <span key={s} className="rounded-full px-2 py-0.5 text-[10px] text-gray-400">{s}</span>
                         ))}
                       </div>
