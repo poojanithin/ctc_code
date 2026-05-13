@@ -150,6 +150,11 @@ export default function AdminAccountsPage() {
     }
   }, [fetchAccounts]);
 
+  const handleSignOut = useCallback(async () => {
+    await supabase.auth.signOut();
+    window.location.href = '/auth?type=hirer&tab=login';
+  }, []);
+
   return (
     <main className="min-h-screen bg-gray-50 px-5 py-8 font-figtree text-gray-950">
       <div className="mx-auto w-full max-w-6xl">
@@ -161,14 +166,23 @@ export default function AdminAccountsPage() {
               Activate or deactivate hirer, candidate, and admin accounts. Deactivation also blocks login.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void fetchAccounts()}
-            className="rounded-[var(--radius-md)] border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-gray-800"
-            disabled={loading}
-          >
-            Refresh
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void fetchAccounts()}
+              className="rounded-[var(--radius-md)] border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-gray-800"
+              disabled={loading}
+            >
+              Refresh
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="rounded-[var(--radius-md)] border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-gray-800"
+            >
+              Log out
+            </button>
+          </div>
         </div>
 
         <div className="mb-4 rounded-[var(--radius-lg)] border border-gray-200 bg-white p-4">
