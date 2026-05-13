@@ -113,7 +113,8 @@ async function main() {
   );
 
   const skillsByRaw = new Map();
-  const counters = { packs: 0, scenarios: 0, questions: 0, questionSkills: 0 };
+  const seenQuestionKeys = new Set();
+  const counters = { packs: 0, scenarios: 0, questions: 0, duplicateQuestionsSkipped: 0, questionSkills: 0 };
 
   for (const pack of packs) {
     counters.packs += 1;
@@ -194,6 +195,14 @@ async function main() {
       counters.scenarios += 1;
 
       for (const question of scenario.questions ?? []) {
+        const sourceQuestionId = `${scenario.scenario_id ?? scenarioKey}:${question.question_id}`;
+        const sourceQuestionKey = `${pack.assessment_pack_id}:${sourceQuestionId}`;
+        if (seenQuestionKeys.has(sourceQuestionKey)) {
+          counters.duplicateQuestionsSkipped += 1;
+          continue;
+        }
+        seenQuestionKeys.add(sourceQuestionKey);
+
         const skillTags = splitTags(question.ai_age_skill);
         const scoringDimensions = splitTags(question.scoring_dimension);
         const riskAreas = splitTags(question.risk_area);
@@ -223,7 +232,7 @@ async function main() {
             role_family_id: roleFamily.id,
             assessment_scenario_id: scenarioRow.id,
             source_pack_id: pack.assessment_pack_id,
-            source_question_id: `${scenario.scenario_id ?? scenarioKey}:${question.question_id}`,
+            source_question_id: sourceQuestionId,
             level: pack.level,
             difficulty: question.difficulty,
             question_order: Number(question.order),
