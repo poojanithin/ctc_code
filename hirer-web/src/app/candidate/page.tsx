@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 import styles from './candidate.module.css';
 
@@ -59,7 +60,26 @@ const FALLBACK_SKILLS = [
   'AWS', 'Docker', 'Kubernetes', 'Product Management', 'UI/UX Design',
 ];
 
-type Stage = 'auth' | 'profile' | 'done';
+type Stage = 'auth' | 'profile' | 'feed';
+
+interface RoleFeedItem {
+  id: string;
+  title: string;
+  category: string | null;
+  work_preference: string | null;
+  city: string | null;
+  country: string | null;
+  salary_min: number | null;
+  salary_max: number | null;
+  required_skills: string[] | null;
+  week_one: string | null;
+  experience_needed: string | null;
+  visa_sponsorship_available: boolean | null;
+  relocation_support_available: boolean | null;
+  posted_at: string | null;
+  expires_at: string | null;
+  match_score: number | null;
+}
 
 interface CandidateProfileForm {
   first_name: string;
@@ -189,20 +209,26 @@ async function parseJson(res: Response): Promise<unknown> {
 }
 
 export default function CandidateEntryPage() {
+  const router = useRouter();
   const [stage, setStage] = useState<Stage>('auth');
   const [authMode, setAuthMode] = useState<'signup' | 'login'>('signup');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [authEmail, setAuthEmail] = useState('');
+  const [candidateId, setCandidateId] = useState<string | null>(null);
   const [profile, setProfile] = useState<CandidateProfileForm>(initialProfile);
   const [profileAlreadyComplete, setProfileAlreadyComplete] = useState(false);
   const [skills, setSkills] = useState<string[]>(FALLBACK_SKILLS);
+  const [roles, setRoles] = useState<RoleFeedItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [rolesLoading, setRolesLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [roleActionId, setRoleActionId] = useState<string | null>(null);
   const [cvUploading, setCvUploading] = useState(false);
   const [cvExtractedMessage, setCvExtractedMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [feedNotice, setFeedNotice] = useState<string | null>(null);
 
   const ensureCandidateProfile = useCallback(async (userId: string) => {
     const { data: profile, error: profileError } = await supabase
@@ -262,8 +288,13 @@ export default function CandidateEntryPage() {
 
         if (token) {
           if (currentUserId) await ensureCandidateProfile(currentUserId);
-          await loadExistingProfile(currentAuthEmail);
-          if (mounted) setStage('profile');
+          const existingCandidate = await loadExistingProfile(currentAuthEmail);
+          if (existingCandidate?.profile_complete === true) {
+            await loadRoleFeed(existingCandidate.id);
+            if (mounted) setStage('feed');
+          } else if (mounted) {
+            setStage('profile');
+          }
         }
       } catch (err) {
         if (mounted) setError(getErrorMessage(err, 'Could not load candidate access.'));
@@ -288,13 +319,14 @@ export default function CandidateEntryPage() {
     return token;
   }, [refreshSessionToken, sessionToken]);
 
-  const loadExistingProfile = async (currentAuthEmail: string) => {
+  const loadExistingProfile = async (currentAuthEmail: string): Promise<CandidateRow | null> => {
     const { data: candidate } = await supabase
       .from('candidates')
       .select('id,first_name,profile_complete,role_category,years_experience,skills,secondary_skills,what_you_want_next,work_preference,city,country,location_flexibility,requires_visa_sponsorship,category_fields,extracted_projects,extracted_experience_timeline,leadership_signals,portfolio_url,github_url,linkedin_url')
       .maybeSingle();
 
     const candidateRow = candidate as CandidateRow | null;
+    setCandidateId(candidateRow?.id ?? null);
     let identity: CandidateIdentityRow | null = null;
 
     if (candidateRow?.id) {
@@ -341,6 +373,48 @@ export default function CandidateEntryPage() {
       github_url: candidateRow?.github_url ?? prev.github_url,
       linkedin_url: candidateRow?.linkedin_url ?? prev.linkedin_url,
     }));
+    return candidateRow;
+  };
+
+  const loadRoleFeed = async (nextCandidateId?: string | null) => {
+    const id = nextCandidateId ?? candidateId;
+    if (!id) return;
+    setRolesLoading(true);
+    setFeedNotice(null);
+    try {
+      const { data, error: rpcError } = await supabase.rpc('get_candidate_swipe_roles', {
+        p_candidate_id: id,
+        p_limit: 30,
+      });
+      if (rpcError) throw rpcError;
+      setRoles((data ?? []) as RoleFeedItem[]);
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not load matching roles.'));
+    } finally {
+      setRolesLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setError(null);
+    setFeedNotice(null);
+    setBusy(true);
+    try {
+      await supabase.auth.signOut();
+      setSessionToken(null);
+      setAuthEmail('');
+      setCandidateId(null);
+      setProfile(initialProfile);
+      setProfileAlreadyComplete(false);
+      setRoles([]);
+      setEmail('');
+      setPassword('');
+      setStage('auth');
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not sign out.'));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleAuth = async () => {
@@ -370,8 +444,13 @@ export default function CandidateEntryPage() {
       setSessionToken(token);
       setAuthEmail(signedInEmail);
       setProfile((prev) => ({ ...prev, contact_email: signedInEmail }));
-      await loadExistingProfile(signedInEmail);
-      setStage('profile');
+      const existingCandidate = await loadExistingProfile(signedInEmail);
+      if (existingCandidate?.profile_complete === true) {
+        await loadRoleFeed(existingCandidate.id);
+        setStage('feed');
+      } else {
+        setStage('profile');
+      }
     } catch (err) {
       setError(getErrorMessage(err, 'Could not authenticate. Please try again.'));
     } finally {
@@ -515,11 +594,68 @@ export default function CandidateEntryPage() {
       if (!res.ok) throw new Error(getErrorMessage(body, 'Could not save profile.'));
 
       setProfileAlreadyComplete(true);
-      setStage('done');
+      const savedCandidate = await loadExistingProfile(authEmail || profile.contact_email.trim());
+      await loadRoleFeed(savedCandidate?.id ?? candidateId);
+      setStage('feed');
     } catch (err) {
       setError(getErrorMessage(err, 'Could not save profile.'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const passRole = async (role: RoleFeedItem) => {
+    setError(null);
+    setFeedNotice(null);
+    setRoleActionId(role.id);
+    try {
+      const token = await requireToken();
+      const res = await fetch(edgeFunctionUrl('swipe-candidate'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ role_id: role.id, direction: 'no' }),
+      });
+      const body = await parseJson(res);
+      if (!res.ok) throw new Error(getErrorMessage(body, 'Could not save that choice.'));
+      setRoles((prev) => prev.filter((item) => item.id !== role.id));
+      setFeedNotice('Role removed from your feed.');
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not save that choice.'));
+    } finally {
+      setRoleActionId(null);
+    }
+  };
+
+  const skipRole = (role: RoleFeedItem) => {
+    setFeedNotice(null);
+    setRoles((prev) => {
+      if (prev.length <= 1) return prev;
+      const index = prev.findIndex((item) => item.id === role.id);
+      if (index < 0) return prev;
+      const next = [...prev];
+      const [skipped] = next.splice(index, 1);
+      next.push(skipped);
+      return next;
+    });
+  };
+
+  const applyToRole = async (role: RoleFeedItem) => {
+    setError(null);
+    setFeedNotice(null);
+    setRoleActionId(role.id);
+    try {
+      const token = await requireToken();
+      const res = await fetch(edgeFunctionUrl('swipe-candidate'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ role_id: role.id, direction: 'yes' }),
+      });
+      const body = await parseJson(res);
+      if (!res.ok) throw new Error(getErrorMessage(body, 'Could not apply to this role.'));
+      router.push(`/candidate/apply/${role.id}`);
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not apply to this role.'));
+      setRoleActionId(null);
     }
   };
 
@@ -536,12 +672,12 @@ export default function CandidateEntryPage() {
   }
 
   return (
-    <Shell>
+    <Shell signedInEmail={authEmail} onSignOut={handleSignOut} busy={busy}>
       <div className="candidate-header">
         <p className="candidate-eyebrow">Candidate profile</p>
         <h1 className="candidate-title">Create your CutTheCrap candidate profile</h1>
         <p className="candidate-muted">
-          Build your profile now. When a suitable role link arrives, log in with the same email and continue straight to the role assessment.
+          Build your profile now. Browse matching roles and continue to the assessment when a role looks suitable.
         </p>
       </div>
 
@@ -733,24 +869,70 @@ export default function CandidateEntryPage() {
         </section>
       )}
 
-      {stage === 'done' && (
-        <section className="candidate-done">
-          <h2 className="candidate-subtitle">Profile ready</h2>
-          <p className="candidate-muted">
-            Your candidate profile is saved. When you receive a role link, open it and log in with this same email to continue to the role assessment.
-          </p>
+      {stage === 'feed' && (
+        <section className="candidate-section">
+          <div className="candidate-feed-head">
+            <div>
+              <h2 className="candidate-subtitle">Matching roles</h2>
+              <p className="candidate-muted">Browse roles that meet your profile and the hirer&apos;s matching threshold.</p>
+            </div>
+            <button type="button" className="candidate-button" disabled={rolesLoading} onClick={() => void loadRoleFeed(candidateId)}>
+              {rolesLoading ? 'Refreshing...' : 'Refresh'}
+            </button>
+          </div>
+
+          {feedNotice && <p className="candidate-success-text">{feedNotice}</p>}
+
+          {rolesLoading ? (
+            <div className="candidate-role-empty">
+              <p className="candidate-muted">Loading matching roles...</p>
+            </div>
+          ) : roles.length === 0 ? (
+            <div className="candidate-role-empty">
+              <h3 className="candidate-question-title">No matching roles right now.</h3>
+              <p className="candidate-muted">
+                We only show roles that clear the role&apos;s matching threshold and have not already been applied to or passed.
+              </p>
+            </div>
+          ) : (
+            <RoleFeedCard
+              role={roles[0]}
+              count={roles.length}
+              busy={roleActionId === roles[0].id}
+              onApply={() => void applyToRole(roles[0])}
+              onSkip={() => skipRole(roles[0])}
+              onPass={() => void passRole(roles[0])}
+            />
+          )}
         </section>
       )}
     </Shell>
   );
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
+function Shell({
+  children,
+  signedInEmail,
+  busy,
+  onSignOut,
+}: {
+  children: React.ReactNode;
+  signedInEmail?: string;
+  busy?: boolean;
+  onSignOut?: () => void;
+}) {
   return (
     <main className={`${styles.globals} candidate-web`}>
       <div className="candidate-card">
-        <div className="candidate-brand">
-          Cut<span>The</span>Crap
+        <div className="candidate-brand-row">
+          <div className="candidate-brand">
+            Cut<span>The</span>Crap
+          </div>
+          {signedInEmail && onSignOut && (
+            <button type="button" className="candidate-button candidate-logout" disabled={busy} onClick={onSignOut}>
+              Log out
+            </button>
+          )}
         </div>
         {children}
       </div>
@@ -760,9 +942,9 @@ function Shell({ children }: { children: React.ReactNode }) {
 
 function StepNav({ stage }: { stage: Stage }) {
   const steps: Array<{ key: Stage; label: string }> = [
-    { key: 'auth', label: 'Auth' },
+    { key: 'auth', label: 'Access' },
     { key: 'profile', label: 'Profile' },
-    { key: 'done', label: 'Ready' },
+    { key: 'feed', label: 'Roles' },
   ];
   const activeIndex = steps.findIndex((step) => step.key === stage);
   return (
@@ -774,6 +956,82 @@ function StepNav({ stage }: { stage: Stage }) {
       ))}
     </div>
   );
+}
+
+function RoleFeedCard({
+  role,
+  count,
+  busy,
+  onApply,
+  onSkip,
+  onPass,
+}: {
+  role: RoleFeedItem;
+  count: number;
+  busy: boolean;
+  onApply: () => void;
+  onSkip: () => void;
+  onPass: () => void;
+}) {
+  const matchScore = role.match_score ?? 0;
+  const matchLabel = matchScore >= 0.7 ? 'Strong match' : matchScore >= 0.4 ? 'Good match' : 'Possible match';
+  const salary = role.salary_min && role.salary_max
+    ? `AED ${Number(role.salary_min).toLocaleString()} - ${Number(role.salary_max).toLocaleString()}`
+    : null;
+  const postedLabel = role.posted_at ? formatPostedDate(role.posted_at) : null;
+
+  return (
+    <article className="candidate-feed-card">
+      <div className="candidate-feed-card-top">
+        <span className="candidate-pill candidate-pill-accent">{matchLabel}</span>
+        <span className="candidate-muted-inline">1 of {count}</span>
+      </div>
+      <p className="candidate-eyebrow">{role.category ?? 'Role'}</p>
+      <h3 className="candidate-role-title">{role.title}</h3>
+      <div className="candidate-meta-row">
+        {role.experience_needed && <span className="candidate-pill">{role.experience_needed} experience</span>}
+        {role.work_preference && <span className="candidate-pill">{role.work_preference}</span>}
+        {(role.city || role.country) && <span className="candidate-pill">{[role.city, role.country].filter(Boolean).join(', ')}</span>}
+      </div>
+      <div className="candidate-meta-row">
+        {role.visa_sponsorship_available && <span className="candidate-pill candidate-pill-accent">Visa sponsorship</span>}
+        {role.relocation_support_available && <span className="candidate-pill candidate-pill-accent">Relocation support</span>}
+      </div>
+      {salary && <p className="candidate-salary">{salary}</p>}
+      {role.week_one && (
+        <div>
+          <p className="candidate-question-title">Week one</p>
+          <p className="candidate-muted">{role.week_one}</p>
+        </div>
+      )}
+      {role.required_skills && role.required_skills.length > 0 && (
+        <div>
+          <p className="candidate-question-title">Key skills</p>
+          <div className="candidate-tag-grid">
+            {role.required_skills.slice(0, 8).map((skill) => (
+              <span key={skill} className="candidate-pill">{skill}</span>
+            ))}
+          </div>
+        </div>
+      )}
+      {postedLabel && <p className="candidate-muted">{postedLabel}</p>}
+      <div className="candidate-feed-actions">
+        <button type="button" className="candidate-button" disabled={busy} onClick={onPass}>Pass</button>
+        <button type="button" className="candidate-button" disabled={busy || count <= 1} onClick={onSkip}>Skip</button>
+        <button type="button" className="candidate-button candidate-button-primary" disabled={busy} onClick={onApply}>
+          {busy ? 'Opening...' : 'Apply'}
+        </button>
+      </div>
+    </article>
+  );
+}
+
+function formatPostedDate(value: string): string {
+  const postedAt = new Date(value).getTime();
+  if (Number.isNaN(postedAt)) return '';
+  const days = Math.floor((Date.now() - postedAt) / (24 * 60 * 60 * 1000));
+  if (days <= 0) return 'Posted today';
+  return `Posted ${days} day${days === 1 ? '' : 's'} ago`;
 }
 
 function SkillSearchSelect({

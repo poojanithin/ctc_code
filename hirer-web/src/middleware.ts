@@ -40,6 +40,7 @@ export async function middleware(request: NextRequest) {
   const isCandidatePath = path === '/candidate' || path.startsWith('/candidate/')
   const isPublicPath = path === '/' || path.startsWith('/_next') || path.startsWith('/api/auth') || path.startsWith('/review/') || isCandidatePath
   const isPendingPath = path === '/pending'
+  const isOnboardingPath = path === '/onboarding'
 
   if (!user && !isAuthPath && !isPublicPath) {
     const url = request.nextUrl.clone()
@@ -83,6 +84,10 @@ export async function middleware(request: NextRequest) {
       url.pathname = profile?.account_type === 'candidate' ? '/candidate' : '/auth'
       if (!profile) url.searchParams.set('type', 'hirer')
       return NextResponse.redirect(url)
+    }
+
+    if (isOnboardingPath) {
+      return supabaseResponse
     }
 
     const { data: hirer } = await supabase

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 import styles from '../../candidate.module.css';
 
@@ -226,6 +226,7 @@ async function parseJson(res: Response): Promise<unknown> {
 }
 
 export default function CandidateApplyPage() {
+  const router = useRouter();
   const params = useParams<{ roleId: string }>();
   const roleId = params.roleId;
 
@@ -786,6 +787,26 @@ export default function CandidateApplyPage() {
     }
   };
 
+  const handleSignOut = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      stopRecording();
+      await supabase.auth.signOut();
+      setSessionToken(null);
+      setAuthEmail('');
+      setEmail('');
+      setPassword('');
+      setAudioBlob(null);
+      setStage('auth');
+      router.refresh();
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not sign out.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const buttonClass = 'candidate-button candidate-button-primary';
   const inputClass = 'candidate-input';
   const labelClass = 'candidate-label';
@@ -795,7 +816,7 @@ export default function CandidateApplyPage() {
   }
 
   return (
-    <Shell>
+    <Shell signedInEmail={authEmail} onSignOut={handleSignOut} busy={busy}>
       <div className="candidate-header">
         <p className="candidate-eyebrow">Candidate assessment</p>
         <h1 className="candidate-title">Complete your CutTheCrap assessment</h1>
@@ -1061,12 +1082,29 @@ export default function CandidateApplyPage() {
   );
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
+function Shell({
+  children,
+  signedInEmail,
+  busy,
+  onSignOut,
+}: {
+  children: React.ReactNode;
+  signedInEmail?: string;
+  busy?: boolean;
+  onSignOut?: () => void;
+}) {
   return (
     <main className={`${styles.globals} candidate-web`}>
       <div className="candidate-card">
-        <div className="candidate-brand">
-          Cut<span>The</span>Crap
+        <div className="candidate-brand-row">
+          <div className="candidate-brand">
+            Cut<span>The</span>Crap
+          </div>
+          {signedInEmail && onSignOut && (
+            <button type="button" className="candidate-button candidate-logout" disabled={busy} onClick={onSignOut}>
+              Log out
+            </button>
+          )}
         </div>
         {children}
       </div>

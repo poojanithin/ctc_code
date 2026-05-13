@@ -377,6 +377,18 @@
   letter-spacing: -0.02em;
 }
 
+.globals :global(.candidate-brand-row) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 32px;
+}
+
+.globals :global(.candidate-brand-row .candidate-brand) {
+  margin-bottom: 0;
+}
+
 .globals :global(.candidate-brand span),
 .globals :global(.candidate-eyebrow) {
   color: var(--candidate-teal);
@@ -549,6 +561,10 @@
   color: #fff;
 }
 
+.globals :global(.candidate-logout) {
+  flex: 0 0 auto;
+}
+
 .globals :global(.candidate-button-danger) {
   border-color: #dc2626;
   background: #dc2626;
@@ -700,6 +716,58 @@
   padding: 12px;
 }
 
+.globals :global(.candidate-feed-head) {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.globals :global(.candidate-feed-card) {
+  display: grid;
+  gap: 18px;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #fff;
+  padding: 20px;
+}
+
+.globals :global(.candidate-feed-card-top) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.globals :global(.candidate-role-title) {
+  margin: 0;
+  color: #111827;
+  font-size: clamp(24px, 4vw, 34px);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+
+.globals :global(.candidate-salary) {
+  margin: 0;
+  color: #111827;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.globals :global(.candidate-feed-actions) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.globals :global(.candidate-role-empty) {
+  border: 1px dashed #d1d5db;
+  border-radius: 10px;
+  background: #f9fafb;
+  padding: 20px;
+}
+
 @media (max-width: 720px) {
   .globals {
     padding: 16px;
@@ -711,6 +779,16 @@
 
   .globals :global(.candidate-grid-2),
   .globals :global(.candidate-grid-3) {
+    grid-template-columns: 1fr;
+  }
+
+  .globals :global(.candidate-feed-head),
+  .globals :global(.candidate-brand-row) {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .globals :global(.candidate-feed-actions) {
     grid-template-columns: 1fr;
   }
 }
