@@ -20,13 +20,31 @@ import { useState, useCallback, useEffect, FormEvent } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 
 type Tab = 'signup' | 'login';
+type AccountType = 'hirer' | 'candidate';
 
 // Module-level Supabase client — created once, stable across renders.
 // Fixes infinite re-render loop caused by new instance in dependency arrays.
 const supabase = createClient();
 
+function readAccountType(value: string | null): AccountType {
+  return value === 'candidate' ? 'candidate' : 'hirer';
+}
+
+function destinationFor(type: AccountType): string {
+  return type === 'candidate' ? '/candidate' : '/dashboard';
+}
+
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error) return err.message;
+  if (err && typeof err === 'object' && 'message' in err && typeof err.message === 'string') {
+    return err.message;
+  }
+  return fallback;
+}
+
 export default function AuthPage() {
   const [tab, setTab] = useState<Tab>('signup');
+  const [accountType, setAccountType] = useState<AccountType>('hirer');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -39,6 +57,8 @@ export default function AuthPage() {
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
+      const selectedType = readAccountType(params.get('type'));
+      setAccountType(selectedType);
 
       // Read invite token from URL
       const invite = params.get('invite');
@@ -81,8 +101,80 @@ export default function AuthPage() {
         // Clear the hash to prevent showing the error again on refresh
         window.history.replaceState({}, '', window.location.pathname);
       }
+
+      void (async () => {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) return;
+
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('account_type')
+          .eq('auth_user_id', session.user.id)
+          .maybeSingle();
+
+        const existingType = profile?.account_type as AccountType | 'admin' | undefined;
+        if (existingType === 'candidate') {
+          window.location.href = '/candidate';
+          return;
+        }
+        if (existingType === 'hirer' || existingType === 'admin') {
+          window.location.href = '/dashboard';
+          return;
+        }
+
+        if (params.get('oauth') === 'complete') {
+          const { error: insertError } = await supabase.from('profiles').insert({
+            auth_user_id: session.user.id,
+            account_type: selectedType,
+          });
+          if (insertError) {
+            setError(insertError.message);
+            return;
+          }
+          window.location.href = destinationFor(selectedType);
+        }
+      })();
     }
   }, []); // empty — runs once on mount only
+
+  const ensureAccountProfile = useCallback(async (userId: string): Promise<AccountType | 'admin'> => {
+    const { data: existingProfile, error: profileError } = await supabase
+      .from('profiles')
+      .select('account_type')
+      .eq('auth_user_id', userId)
+      .maybeSingle();
+
+    if (profileError) throw profileError;
+
+    const existingType = existingProfile?.account_type as AccountType | 'admin' | undefined;
+    if (existingType) {
+      if (existingType === accountType || existingType === 'admin') return existingType;
+      await supabase.auth.signOut();
+      throw new Error(`This email is registered as a ${existingType}. Use a different email for ${accountType} access.`);
+    }
+
+    const [{ data: existingCandidate }, { data: existingHirer }] = await Promise.all([
+      supabase.from('candidates').select('id').eq('auth_user_id', userId).maybeSingle(),
+      supabase.from('hirers').select('id').eq('auth_user_id', userId).maybeSingle(),
+    ]);
+
+    if (accountType === 'candidate' && existingHirer) {
+      await supabase.auth.signOut();
+      throw new Error('This email already has a hirer account. Use a different email for candidate access.');
+    }
+    if (accountType === 'hirer' && existingCandidate) {
+      await supabase.auth.signOut();
+      throw new Error('This email already has a candidate account. Use a different email for hirer access.');
+    }
+
+    const { error: insertError } = await supabase.from('profiles').insert({
+      auth_user_id: userId,
+      account_type: accountType,
+    });
+
+    if (insertError) throw insertError;
+    return accountType;
+  }, [accountType]);
 
   const handleSignup = useCallback(async () => {
     // Client-side validation
@@ -121,8 +213,8 @@ export default function AuthPage() {
         email: email.trim().toLowerCase(),
         password,
         options: {
-          data: { role: 'hirer', auto_approved: autoApproved },
-          emailRedirectTo: `${window.location.origin}/auth/callback`,
+          data: { auto_approved: autoApproved },
+          emailRedirectTo: `${window.location.origin}/auth/callback?account_type=${accountType}`,
         },
       });
 
@@ -132,8 +224,8 @@ export default function AuthPage() {
           signUpErr.message.toLowerCase().includes('already exists') ||
           signUpErr.message.toLowerCase().includes('user already')
         ) {
-          setError('This email is already registered but not confirmed yet.');
-          setShowResendButton(true);
+          setError('This email is already registered. Log in with the correct account type, or use a different email.');
+          setShowResendButton(false);
         } else {
           setError(signUpErr.message);
         }
@@ -143,8 +235,8 @@ export default function AuthPage() {
       // Detect duplicate signup: Supabase returns user with empty identities array
       // when the email already exists (to prevent email enumeration)
       if (signUpData.user && signUpData.user.identities && signUpData.user.identities.length === 0) {
-        setError('This email is already registered but not confirmed yet.');
-        setShowResendButton(true);
+        setError('This email is already registered. Log in with the correct account type, or use a different email.');
+        setShowResendButton(false);
         return;
       }
 
@@ -159,14 +251,17 @@ export default function AuthPage() {
         return;
       }
 
+      if (!signUpData.user?.id) throw new Error('Could not load your account.');
+      await ensureAccountProfile(signUpData.user.id);
+
       // Session available immediately — redirect to dashboard (onboarding will handle company details)
-      window.location.href = '/dashboard';
-    } catch {
-      setError('Network error. Please check your connection and try again.');
+      window.location.href = destinationFor(accountType);
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not create this account. Please check the details and try again.'));
     } finally {
       setLoading(false);
     }
-  }, [email, password, inviteToken]);
+  }, [accountType, email, ensureAccountProfile, inviteToken, password]);
 
   const handleLogin = useCallback(async () => {
     if (!email.trim() || !password) { setError('Email and password are required.'); return; }
@@ -176,7 +271,7 @@ export default function AuthPage() {
     setSuccess(null);
 
     try {
-      const { error: signInErr } = await supabase.auth.signInWithPassword({
+      const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
         email: email.trim().toLowerCase(),
         password,
       });
@@ -196,23 +291,26 @@ export default function AuthPage() {
         return;
       }
 
+      if (!signInData.user) throw new Error('Could not load your account.');
+      await ensureAccountProfile(signInData.user.id);
+
       // Full page reload so middleware picks up the new session cookies
-      window.location.href = '/dashboard';
-    } catch {
-      setError('Network error. Please check your connection and try again.');
+      window.location.href = destinationFor(accountType);
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not log in. Please check your connection and try again.'));
     } finally {
       setLoading(false);
     }
-  }, [email, password]);
+  }, [accountType, email, ensureAccountProfile, password]);
 
   const handleGoogleOAuth = useCallback(async () => {
     setError(null);
     const { error: oauthErr } = await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: `${window.location.origin}/auth/callback` },
+      options: { redirectTo: `${window.location.origin}/auth/callback?account_type=${accountType}` },
     });
     if (oauthErr) setError(oauthErr.message);
-  }, []);
+  }, [accountType]);
 
   const handleResendConfirmation = useCallback(async () => {
     if (!email.trim()) { setError('Enter your email address to resend the confirmation.'); return; }
@@ -251,7 +349,20 @@ export default function AuthPage() {
     <main className="min-h-screen flex items-center justify-center p-6" style={{ background: 'var(--bg-tertiary)' }}>
       <div className="bg-white rounded-[var(--radius-lg)] p-10 w-full max-w-md" style={{ border: '0.5px solid var(--border)' }}>
         <h1 className="font-syne text-2xl font-extrabold text-gray-900 text-center m-0 mb-1">Cut<span style={{ color: 'var(--teal)' }}>The</span>Crapp</h1>
-        <p className="text-sm text-gray-500 text-center mb-7 font-figtree">Hire without the noise.</p>
+        <p className="text-sm text-gray-500 text-center mb-2 font-figtree">
+          {accountType === 'hirer' ? 'Hirer access' : 'Candidate access'}
+        </p>
+
+        <p className="text-center text-xs text-gray-400 m-0 mb-6 font-figtree">
+          {accountType === 'hirer' ? 'Looking for candidate access? ' : 'Hiring? '}
+          <a
+            href={`/auth?type=${accountType === 'hirer' ? 'candidate' : 'hirer'}&tab=${tab}`}
+            className="font-semibold no-underline hover:underline"
+            style={{ color: 'var(--teal)' }}
+          >
+            {accountType === 'hirer' ? 'Continue as candidate' : 'Continue as hirer'}
+          </a>
+        </p>
 
         {/* Tab switcher */}
         <div className="flex bg-gray-100 rounded-[var(--radius-md)] p-1 mb-6" role="tablist">
@@ -301,7 +412,6 @@ export default function AuthPage() {
               Resend confirmation email
             </button>
           )}
-
           <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900 font-figtree">
             Email *
             <input
@@ -341,8 +451,8 @@ export default function AuthPage() {
             {loading
               ? 'Loading...'
               : tab === 'signup'
-              ? 'Create Account'
-              : 'Log In'}
+              ? accountType === 'hirer' ? 'Create hirer account' : 'Create candidate account'
+              : accountType === 'hirer' ? 'Log in as hirer' : 'Log in as candidate'}
           </button>
         </form>
 
@@ -360,18 +470,6 @@ export default function AuthPage() {
           <span aria-hidden className="font-bold mr-2" style={{ color: 'var(--teal)' }}>G</span>
           {tab === 'signup' ? 'Sign up with Google' : 'Log in with Google'}
         </button>
-
-        <p className="text-center text-sm text-gray-500 m-0 font-figtree">
-          {tab === 'signup' ? 'Already have an account? ' : "Don't have an account? "}
-          <button
-            type="button"
-            className="bg-transparent border-none font-semibold cursor-pointer text-sm p-0 hover:underline font-figtree"
-            style={{ color: 'var(--teal)' }}
-            onClick={() => { setTab(tab === 'signup' ? 'login' : 'signup'); setError(null); setSuccess(null); }}
-          >
-            {tab === 'signup' ? 'Log In' : 'Sign Up'}
-          </button>
-        </p>
 
         <p className="text-center text-xs text-gray-400 m-0 mt-4 font-figtree">
           By using CutTheCrapp, you agree to our{' '}

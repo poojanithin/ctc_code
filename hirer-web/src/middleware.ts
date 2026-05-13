@@ -37,32 +37,67 @@ export async function middleware(request: NextRequest) {
 
   const path = request.nextUrl.pathname
   const isAuthPath = path === '/auth' || path.startsWith('/auth/')
-  const isPublicPath = path === '/' || path.startsWith('/_next') || path.startsWith('/api/auth') || path.startsWith('/review/') || path === '/candidate' || path.startsWith('/candidate/')
+  const isCandidatePath = path === '/candidate' || path.startsWith('/candidate/')
+  const isPublicPath = path === '/' || path.startsWith('/_next') || path.startsWith('/api/auth') || path.startsWith('/review/') || isCandidatePath
   const isPendingPath = path === '/pending'
 
   if (!user && !isAuthPath && !isPublicPath) {
     const url = request.nextUrl.clone()
     url.pathname = '/auth'
+    url.searchParams.set('type', 'hirer')
     return NextResponse.redirect(url)
   }
 
-  if (user && isAuthPath) {
-    const url = request.nextUrl.clone()
-    url.pathname = '/dashboard'
-    return NextResponse.redirect(url)
+  if (user && path === '/auth') {
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('account_type')
+      .eq('auth_user_id', user.id)
+      .single()
+
+    if (profile?.account_type === 'candidate') {
+      const url = request.nextUrl.clone()
+      url.pathname = '/candidate'
+      url.search = ''
+      return NextResponse.redirect(url)
+    }
+
+    if (profile?.account_type === 'hirer' || profile?.account_type === 'admin') {
+      const url = request.nextUrl.clone()
+      url.pathname = '/dashboard'
+      url.search = ''
+      return NextResponse.redirect(url)
+    }
   }
 
-  // Approval gate: if user is authenticated and on a protected page,
-  // check if they have an approved hirer account
+  // Account-type gate: protected hirer routes require a hirer/admin profile.
   if (user && !isAuthPath && !isPublicPath && !isPendingPath && !path.startsWith('/auth/')) {
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('account_type')
+      .eq('auth_user_id', user.id)
+      .single()
+
+    if (!profile || !['hirer', 'admin'].includes(profile.account_type)) {
+      const url = request.nextUrl.clone()
+      url.pathname = profile?.account_type === 'candidate' ? '/candidate' : '/auth'
+      if (!profile) url.searchParams.set('type', 'hirer')
+      return NextResponse.redirect(url)
+    }
+
     const { data: hirer } = await supabase
       .from('hirers')
       .select('approved_at')
       .eq('auth_user_id', user.id)
       .single()
 
-    // If hirer row exists but not approved, redirect to pending page
-    if (hirer && !hirer.approved_at) {
+    if (!hirer) {
+      const url = request.nextUrl.clone()
+      url.pathname = '/onboarding'
+      return NextResponse.redirect(url)
+    }
+
+    if (!hirer.approved_at) {
       const url = request.nextUrl.clone()
       url.pathname = '/pending'
       return NextResponse.redirect(url)
