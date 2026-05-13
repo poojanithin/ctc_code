@@ -17,6 +17,16 @@ import {
   EMBEDDING_DOCUMENT_VERSION,
   sha256Hex,
 } from "../_shared/embedding-documents.ts";
+import {
+  DOMAIN_VALUES,
+  LEADERSHIP_LEVELS,
+  SCALE_VALUES,
+  TRAJECTORY_LEVELS,
+  isDomainValue,
+  isLeadershipLevel,
+  isScaleValue,
+  isTrajectoryLevel,
+} from "../_shared/matching-constants.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -89,7 +99,7 @@ async function regenerateRoleEmbedding(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const { data: role, error } = await serviceClient
     .from("roles")
-    .select("title,category,week_one,required_skills,pending_required_skills,nice_to_have_skills,pending_nice_to_have_skills,experience_needed,work_preference,who_can_apply,visa_sponsorship_available,relocation_support_available,team_size,private_job_context,voice_question,scoring_rubric")
+    .select("title,category,week_one,required_skills,pending_required_skills,nice_to_have_skills,pending_nice_to_have_skills,experience_needed,work_preference,who_can_apply,visa_sponsorship_available,relocation_support_available,team_size,voice_question,domain_requirements,scale_requirement,leadership_requirement,trajectory_requirement")
     .eq("id", roleId)
     .single();
 
@@ -209,6 +219,43 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (salaryMax < salaryMin) {
     return jsonResponse({ error: "salary_max must be greater than or equal to salary_min." }, 400);
   }
+  if (body.domain_requirements !== undefined && body.domain_requirements !== null) {
+    if (!Array.isArray(body.domain_requirements)) {
+      return jsonResponse({ error: "domain_requirements must be an array." }, 400);
+    }
+    if (body.domain_requirements.length > 5) {
+      return jsonResponse({ error: "domain_requirements can have at most 5 items." }, 400);
+    }
+    const seenDomains = new Set<string>();
+    for (let i = 0; i < body.domain_requirements.length; i++) {
+      const entry = body.domain_requirements[i] as Record<string, unknown>;
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        return jsonResponse({ error: `domain_requirements[${i}] must be an object with { domain, priority, required }.` }, 400);
+      }
+      if (!isDomainValue(entry.domain)) {
+        return jsonResponse({ error: `domain_requirements[${i}].domain must be one of: ${DOMAIN_VALUES.join(", ")}.` }, 400);
+      }
+      if (seenDomains.has(entry.domain)) {
+        return jsonResponse({ error: `domain_requirements contains duplicate domain: ${entry.domain}.` }, 400);
+      }
+      seenDomains.add(entry.domain);
+      if (entry.priority !== "primary" && entry.priority !== "secondary") {
+        return jsonResponse({ error: `domain_requirements[${i}].priority must be primary or secondary.` }, 400);
+      }
+      if (typeof entry.required !== "boolean") {
+        return jsonResponse({ error: `domain_requirements[${i}].required must be a boolean.` }, 400);
+      }
+    }
+  }
+  if (body.scale_requirement !== undefined && body.scale_requirement !== null && !isScaleValue(body.scale_requirement)) {
+    return jsonResponse({ error: `scale_requirement must be one of: ${SCALE_VALUES.join(", ")}.` }, 400);
+  }
+  if (body.leadership_requirement !== undefined && body.leadership_requirement !== null && !isLeadershipLevel(body.leadership_requirement)) {
+    return jsonResponse({ error: `leadership_requirement must be one of: ${LEADERSHIP_LEVELS.join(", ")}.` }, 400);
+  }
+  if (body.trajectory_requirement !== undefined && body.trajectory_requirement !== null && !isTrajectoryLevel(body.trajectory_requirement)) {
+    return jsonResponse({ error: `trajectory_requirement must be one of: ${TRAJECTORY_LEVELS.join(", ")}.` }, 400);
+  }
 
   const serviceClient = getServiceClient();
   const roleId = body.role_id.trim();
@@ -256,6 +303,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     pending_nice_to_have_skills: normalizedNice.pending,
     raw_nice_to_have_skills_text: normalizedNice.rawText || null,
     private_job_context: privateContext,
+    domain_requirements: body.domain_requirements ?? [],
+    scale_requirement: body.scale_requirement ?? "growth",
+    leadership_requirement: body.leadership_requirement ?? "individual",
+    trajectory_requirement: body.trajectory_requirement ?? "ic_lead",
     updated_at: new Date().toISOString(),
   };
 

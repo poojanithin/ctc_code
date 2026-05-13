@@ -24,6 +24,7 @@ const LOCATION_FLEXIBILITY = [
   'same_region',
   'anywhere',
 ] as const;
+const SCALE_EXPERIENCE = ['early','growth','series_b','enterprise'] as const;
 const MAX_PRIMARY_SKILLS = 5;
 const MAX_SECONDARY_SKILLS = 8;
 const MAX_IMPACT_EXAMPLES = 3;
@@ -73,6 +74,22 @@ function displayOption(value: string): string {
     case 'anywhere': return 'Anywhere';
     default: return value;
   }
+}
+
+function normaliseScaleExperience(value: string | null | undefined): string | null {
+  const text = (value ?? '').toLowerCase();
+  if (!text) return null;
+  if (text.includes('enterprise') || /[1-9]\d{3,}/.test(text)) return 'enterprise';
+  if (text.includes('series b') || text.includes('series c') || /[1-9]\d{2}/.test(text)) return 'series_b';
+  if (text.includes('series a') || text.includes('growth') || text.includes('startup') || /\d{2}/.test(text)) return 'growth';
+  return 'early';
+}
+
+function deriveLeadershipLevel(form: Pick<ProfileForm, 'team_size_managed' | 'hired_team' | 'budget_ownership' | 'mentoring' | 'stakeholder_management' | 'cross_functional'>): string {
+  if (form.team_size_managed >= 8 || (form.budget_ownership && form.stakeholder_management)) return 'senior_leader';
+  if (form.team_size_managed >= 4 || form.hired_team) return 'manager';
+  if (form.mentoring || form.cross_functional || form.stakeholder_management) return 'tech_lead';
+  return 'individual';
 }
 
 // ---------------------------------------------------------------------------
@@ -397,7 +414,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
     projects: Array<{ description: string; scale: string | null }>;
     experience_timeline: Array<{ domain: string; years: number }>;
     largest_scale: string | null;
-    leadership_signals: {
+    leadership_evidence: {
       team_size_managed: number;
       hired_team: boolean;
       cross_functional: boolean;
@@ -426,7 +443,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
       // Load existing profile if it exists
       const { data: candidate } = await supabase
         .from('candidates')
-        .select('first_name,role_category,years_experience,skills,secondary_skills,what_you_want_next,work_preference,city,country,location_flexibility,requires_visa_sponsorship,category_fields,extracted_projects,portfolio_url,github_url,linkedin_url')
+        .select('first_name,role_category,years_experience,skills,secondary_skills,what_you_want_next,work_preference,city,country,location_flexibility,requires_visa_sponsorship,category_fields,extracted_projects,scale_experience,extracted_experience_timeline,portfolio_url,github_url,linkedin_url')
         .eq('auth_user_id', session.user.id)
         .single();
 
@@ -457,6 +474,10 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
         extracted_projects: Array.isArray(candidate?.extracted_projects)
           ? (candidate.extracted_projects as ImpactProject[]).slice(0, MAX_IMPACT_EXAMPLES)
           : prev.extracted_projects,
+        company_scale: candidate?.scale_experience ?? prev.company_scale,
+        experience_timeline: Array.isArray(candidate?.extracted_experience_timeline)
+          ? (candidate.extracted_experience_timeline as Array<{ domain: string; years: number }>).slice(0, 5)
+          : prev.experience_timeline,
         portfolio_url: candidate?.portfolio_url ?? prev.portfolio_url,
         github_url: candidate?.github_url ?? prev.github_url,
         linkedin_url: candidate?.linkedin_url ?? prev.linkedin_url,
@@ -530,7 +551,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           projects: Array<{ description: string; scale: string | null }>;
           experience_timeline: Array<{ domain: string; years: number }>;
           largest_scale: string | null;
-          leadership_signals?: {
+          leadership_evidence?: {
             team_size_managed: number;
             hired_team: boolean;
             cross_functional: boolean;
@@ -551,33 +572,35 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
         return;
       }
 
+      const extracted = data.extracted;
       setCvExtracted({
-        ...data.extracted,
-        leadership_signals: data.extracted.leadership_signals ?? null,
+        ...extracted,
+        leadership_evidence: extracted.leadership_evidence ?? null,
         cv_version: data.cv_version ?? 1,
         cv_cooldown_until: data.cv_cooldown_until ?? null,
       });
 
       // Pre-populate extracted data where available. Candidate can adjust before saving.
-      const extractedSkills = data.extracted.skills.slice(0, MAX_PRIMARY_SKILLS);
-      const extractedProjects = data.extracted.projects.slice(0, MAX_IMPACT_EXAMPLES);
+      const extractedSkills = extracted.skills.slice(0, MAX_PRIMARY_SKILLS);
+      const extractedProjects = extracted.projects.slice(0, MAX_IMPACT_EXAMPLES);
       if (extractedSkills.length > 0 || extractedProjects.length > 0) {
         setForm((prev) => ({
           ...prev,
           skills: extractedSkills.length > 0 ? extractedSkills : prev.skills,
           extracted_projects: extractedProjects.length > 0 ? extractedProjects : prev.extracted_projects,
+          company_scale: extracted.largest_scale ?? prev.company_scale,
           // Pre-fill experience timeline from CV
-          experience_timeline: data.extracted.experience_timeline?.length > 0
-            ? data.extracted.experience_timeline.slice(0, 5)
+          experience_timeline: extracted.experience_timeline?.length > 0
+            ? extracted.experience_timeline.slice(0, 5)
             : prev.experience_timeline,
           // Pre-fill leadership signals from CV
-          ...(data.extracted.leadership_signals ? {
-            team_size_managed: data.extracted.leadership_signals.team_size_managed ?? prev.team_size_managed,
-            hired_team: data.extracted.leadership_signals.hired_team ?? prev.hired_team,
-            cross_functional: data.extracted.leadership_signals.cross_functional ?? prev.cross_functional,
-            budget_ownership: data.extracted.leadership_signals.budget_ownership ?? prev.budget_ownership,
-            mentoring: data.extracted.leadership_signals.mentoring ?? prev.mentoring,
-            stakeholder_management: data.extracted.leadership_signals.stakeholder_management ?? prev.stakeholder_management,
+          ...(extracted.leadership_evidence ? {
+            team_size_managed: extracted.leadership_evidence.team_size_managed ?? prev.team_size_managed,
+            hired_team: extracted.leadership_evidence.hired_team ?? prev.hired_team,
+            cross_functional: extracted.leadership_evidence.cross_functional ?? prev.cross_functional,
+            budget_ownership: extracted.leadership_evidence.budget_ownership ?? prev.budget_ownership,
+            mentoring: extracted.leadership_evidence.mentoring ?? prev.mentoring,
+            stakeholder_management: extracted.leadership_evidence.stakeholder_management ?? prev.stakeholder_management,
           } : {}),
         }));
       }
@@ -677,19 +700,9 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           github_url: form.github_url.trim() || null,
           linkedin_url: form.linkedin_url.trim() || null,
           // Scoring fields
-          extracted_scale: form.team_size_managed >= 500 ? 'enterprise'
-            : form.team_size_managed >= 100 ? 'series_b'
-            : form.team_size_managed >= 20 ? 'growth'
-            : 'early',
+          scale_experience: normaliseScaleExperience(form.company_scale),
+          leadership_level: deriveLeadershipLevel(form),
           extracted_experience_timeline: form.experience_timeline.filter(e => e.domain.trim() && e.years > 0),
-          leadership_signals: {
-            team_size_managed: form.team_size_managed,
-            hired_team: form.hired_team,
-            cross_functional: form.cross_functional,
-            budget_ownership: form.budget_ownership,
-            mentoring: form.mentoring,
-            stakeholder_management: form.stakeholder_management,
-          },
         }),
       });
 
@@ -890,6 +903,13 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           </View>
           <Text style={styles.checkboxLabel}>I require visa sponsorship</Text>
         </TouchableOpacity>
+
+        <DropdownField
+          label="Largest company/product scale"
+          value={normaliseScaleExperience(form.company_scale) ?? ''}
+          options={SCALE_EXPERIENCE}
+          onSelect={(v) => setField('company_scale', v)}
+        />
 
         {/* Leadership Signals — for seniority scoring */}
         <View style={styles.fieldGroup}>

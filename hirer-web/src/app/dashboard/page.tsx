@@ -63,9 +63,9 @@ interface ReviewCandidate {
   filler_word_ratio: number | null;
   profile_completeness: number | null;
   extracted_projects: Array<{ description: string; scale: string | null }>;
-  extracted_scale: string | null;
+  scale_experience: string | null;
   integrity_score: string | null;
-  cv_relevance_score: number | null;
+  structured_fit_score: number | null;
   score_domain_relevance: number | null;
   score_scale_match: number | null;
   score_skills_depth: number | null;
@@ -108,11 +108,11 @@ type ScanFilter = 'all' | 'skipped' | 'shortlisted';
 // Helpers
 // ---------------------------------------------------------------------------
 function computeMatchScore(c: ReviewCandidate): number {
-  // Use the real match % from the matching engine (stored as cv_relevance_score 0-1)
-  if (c.cv_relevance_score != null && c.cv_relevance_score > 0) {
-    return Math.round(c.cv_relevance_score * 100);
+  // Use the deterministic structured match % from the matching engine.
+  if (c.structured_fit_score != null && c.structured_fit_score > 0) {
+    return Math.round(c.structured_fit_score * 100);
   }
-  // Fallback: compute from dimension scores × equal weights if cv_relevance_score not available
+  // Fallback: compute from dimension scores × equal weights if structured fit is not available.
   const dims = [
     c.score_domain_relevance,
     c.score_scale_match,
@@ -246,7 +246,14 @@ export default function DashboardPage() {
   const [deciding, setDeciding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [roleSkills, setRoleSkills] = useState<{ required: string[]; niceToHave: string[] }>({ required: [], niceToHave: [] });
-  const [roleDetail, setRoleDetail] = useState<{ weights: Record<string, number>; scoring_rubric: Record<string, string>; private_job_context: string | null } | null>(null);
+  const [roleDetail, setRoleDetail] = useState<{
+    weights: Record<string, number>;
+    experience_needed: string | null;
+    scale_requirement: string | null;
+    leadership_requirement: string | null;
+    trajectory_requirement: string | null;
+    private_job_context: string | null;
+  } | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('focus');
   const [scanFilter, setScanFilter] = useState<ScanFilter>('all');
   const [detailCandidate, setDetailCandidate] = useState<ReviewCandidate | null>(null);
@@ -318,7 +325,7 @@ export default function DashboardPage() {
   const fetchQueue = useCallback(async (roleId: string, currentHirerId?: string | null) => {
     const { data: roleData } = await supabase
       .from('roles')
-      .select('required_skills,nice_to_have_skills,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory,scoring_rubric,private_job_context')
+      .select('required_skills,nice_to_have_skills,experience_needed,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory,scale_requirement,leadership_requirement,trajectory_requirement,private_job_context')
       .eq('id', roleId)
       .single();
 
@@ -335,14 +342,17 @@ export default function DashboardPage() {
           seniority_signals: (roleData as Record<string, unknown>).weight_seniority_signals as number ?? 15,
           trajectory: (roleData as Record<string, unknown>).weight_trajectory as number ?? 15,
         },
-        scoring_rubric: ((roleData as Record<string, unknown>).scoring_rubric as Record<string, string>) ?? {},
+        experience_needed: (roleData as Record<string, unknown>).experience_needed as string | null ?? null,
+        scale_requirement: (roleData as Record<string, unknown>).scale_requirement as string | null ?? null,
+        leadership_requirement: (roleData as Record<string, unknown>).leadership_requirement as string | null ?? null,
+        trajectory_requirement: (roleData as Record<string, unknown>).trajectory_requirement as string | null ?? null,
         private_job_context: (roleData as Record<string, unknown>).private_job_context as string | null ?? null,
       });
     }
 
     const { data: queueData } = await supabase
       .from('review_queue')
-      .select('id,candidate_id,skills_overlap_count,mcq_score,voice_score,profile_completeness,cv_relevance_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory,hirer_reviewed')
+      .select('id,candidate_id,skills_overlap_count,mcq_score,voice_score,profile_completeness,structured_fit_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory,hirer_reviewed')
       .eq('role_id', roleId)
       .eq('hirer_reviewed', false)
       .order('rank', { ascending: true })
@@ -350,7 +360,7 @@ export default function DashboardPage() {
 
     const enriched = await Promise.all((queueData ?? []).map(async (entry) => {
       const [{ data: candidate }, { data: assessment }, { data: application }] = await Promise.all([
-        supabase.from('candidates').select('first_name,skills,secondary_skills,years_experience,city,work_preference,extracted_projects,extracted_scale').eq('id', entry.candidate_id).single(),
+        supabase.from('candidates').select('first_name,skills,secondary_skills,years_experience,city,work_preference,extracted_projects,scale_experience').eq('id', entry.candidate_id).single(),
         supabase.from('assessments').select('voice_summary,integrity_score,raw_transcript,filler_word_ratio,mcq_breakdown,tab_flag_count,speed_flagged,screenshot_attempts').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
         supabase.from('applications').select('id,decision_id,candidate_yes').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
       ]);
@@ -373,9 +383,9 @@ export default function DashboardPage() {
         filler_word_ratio: (assessment as { filler_word_ratio?: number | null } | null)?.filler_word_ratio ?? null,
         profile_completeness: entry.profile_completeness,
         extracted_projects: (candidate?.extracted_projects ?? []) as Array<{ description: string; scale: string | null }>,
-        extracted_scale: candidate?.extracted_scale ?? null,
+        scale_experience: candidate?.scale_experience ?? null,
         integrity_score: (assessment as { integrity_score?: string | null } | null)?.integrity_score ?? null,
-        cv_relevance_score: (entry as Record<string, unknown>).cv_relevance_score as number | null ?? null,
+        structured_fit_score: (entry as Record<string, unknown>).structured_fit_score as number | null ?? null,
         score_domain_relevance: (entry as Record<string, unknown>).score_domain_relevance as number | null ?? null,
         score_scale_match: (entry as Record<string, unknown>).score_scale_match as number | null ?? null,
         score_skills_depth: (entry as Record<string, unknown>).score_skills_depth as number | null ?? null,
@@ -416,7 +426,7 @@ export default function DashboardPage() {
         supabase.from('candidates').select('first_name').eq('id', m.candidate_id).single(),
         supabase.from('roles').select('title').eq('id', m.role_id).single(),
         supabase.from('match_relays').select('relay_address').eq('match_id', m.id).eq('is_active', true).maybeSingle(),
-        supabase.from('review_queue').select('cv_relevance_score').eq('candidate_id', m.candidate_id).eq('role_id', m.role_id).maybeSingle(),
+        supabase.from('review_queue').select('structured_fit_score').eq('candidate_id', m.candidate_id).eq('role_id', m.role_id).maybeSingle(),
       ]);
       const firstName = candidate?.first_name ?? 'Candidate';
       return {
@@ -427,7 +437,7 @@ export default function DashboardPage() {
         relay_email: relay?.relay_address ?? null,
         role_title: role?.title ?? '',
         role_id: m.role_id,
-        match_pct: queueEntry?.cv_relevance_score ? Math.round(queueEntry.cv_relevance_score * 100) : null,
+        match_pct: queueEntry?.structured_fit_score ? Math.round(queueEntry.structured_fit_score * 100) : null,
         skills: [],
         outreach_status: (m.outreach_status ?? 'not_contacted') as MatchRecord['outreach_status'],
         outreach_sent_at: m.outreach_sent_at ?? null,
@@ -560,7 +570,7 @@ export default function DashboardPage() {
         relay_email: null,
         role_title: selectedRole?.title || '',
         role_id: selectedRoleId || undefined,
-        match_pct: candidate.cv_relevance_score ? Math.round(candidate.cv_relevance_score * 100) : null,
+        match_pct: candidate.structured_fit_score ? Math.round(candidate.structured_fit_score * 100) : null,
         skills: candidate.skills,
         outreach_status: 'not_contacted',
         outreach_sent_at: null,
@@ -668,13 +678,13 @@ export default function DashboardPage() {
   const handleExportCsv = async (roleId: string, roleTitle: string) => {
     const { data: queueData } = await supabase
       .from('review_queue')
-      .select('candidate_id, skills_overlap_count, mcq_score, voice_score, rank_score, hirer_reviewed, cv_relevance_score')
+      .select('candidate_id, skills_overlap_count, mcq_score, voice_score, rank_score, hirer_reviewed, structured_fit_score')
       .eq('role_id', roleId).order('rank_score', { ascending: false });
     if (!queueData || queueData.length === 0) { alert('No candidates to export.'); return; }
-    const rows: string[][] = [['Candidate ID','Skills Overlap','MCQ Score','Voice Score','Rank Score','CV Relevance','Reviewed','Experience','Work Pref','Skills']];
+    const rows: string[][] = [['Candidate ID','Skills Overlap','MCQ Score','Voice Score','Rank Score','Structured Fit','Reviewed','Experience','Work Pref','Skills']];
     for (const entry of queueData) {
       const { data: c } = await supabase.from('candidates').select('years_experience,work_preference,skills').eq('id', entry.candidate_id).single();
-      rows.push([entry.candidate_id, String(entry.skills_overlap_count ?? ''), entry.mcq_score != null ? String(Math.round(entry.mcq_score)) : '', entry.voice_score != null ? String(entry.voice_score) : '', entry.rank_score != null ? String(Math.round(entry.rank_score * 100) / 100) : '', entry.cv_relevance_score != null ? String(Math.round(entry.cv_relevance_score * 100)) + '%' : '', entry.hirer_reviewed ? 'Yes' : 'No', c?.years_experience ?? '', c?.work_preference ?? '', ((c?.skills ?? []) as string[]).join('; ')]);
+      rows.push([entry.candidate_id, String(entry.skills_overlap_count ?? ''), entry.mcq_score != null ? String(Math.round(entry.mcq_score)) : '', entry.voice_score != null ? String(entry.voice_score) : '', entry.rank_score != null ? String(Math.round(entry.rank_score * 100) / 100) : '', entry.structured_fit_score != null ? String(Math.round(entry.structured_fit_score * 100)) + '%' : '', entry.hirer_reviewed ? 'Yes' : 'No', c?.years_experience ?? '', c?.work_preference ?? '', ((c?.skills ?? []) as string[]).join('; ')]);
     }
     const csv = rows.map(r => r.map(cell => `"${cell.replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -705,7 +715,7 @@ export default function DashboardPage() {
       // Fetch original role data
       const { data: originalRole } = await supabase
         .from('roles')
-        .select('title,category,week_one,required_skills,nice_to_have_skills,experience_needed,work_preference,city,country,who_can_apply,visa_sponsorship_available,relocation_support_available,currency,salary_min,salary_max,team_size,private_job_context,voice_question,repost_count,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory,similarity_threshold,scoring_rubric')
+        .select('title,category,week_one,required_skills,nice_to_have_skills,experience_needed,work_preference,city,country,who_can_apply,visa_sponsorship_available,relocation_support_available,currency,salary_min,salary_max,team_size,private_job_context,voice_question,repost_count,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory,similarity_threshold,scale_requirement,leadership_requirement,trajectory_requirement,domain_requirements')
         .eq('id', roleId)
         .single();
 
@@ -739,7 +749,10 @@ export default function DashboardPage() {
         weight_seniority_signals: originalRole.weight_seniority_signals,
         weight_trajectory: originalRole.weight_trajectory,
         similarity_threshold: originalRole.similarity_threshold,
-        scoring_rubric: originalRole.scoring_rubric,
+        scale_requirement: originalRole.scale_requirement,
+        leadership_requirement: originalRole.leadership_requirement,
+        trajectory_requirement: originalRole.trajectory_requirement,
+        domain_requirements: originalRole.domain_requirements,
       };
 
       const res = await fetch(edgeFunctionUrl('role-post'), {
@@ -770,7 +783,6 @@ export default function DashboardPage() {
   const handleDeleteRole = async (roleId: string, roleTitle: string) => {
     if (!confirm(`Permanently delete "${roleTitle}"? This cannot be undone.`)) return;
     await supabase.from('review_queue').delete().eq('role_id', roleId);
-    await supabase.from('role_questions').delete().eq('role_id', roleId);
     await supabase.from('applications').delete().eq('role_id', roleId);
     await supabase.from('assessments').delete().eq('role_id', roleId);
     await supabase.from('matches').delete().eq('role_id', roleId);
@@ -901,10 +913,10 @@ export default function DashboardPage() {
               {roleDetail && (
                 <div className="mt-4 p-3 rounded-[var(--radius-md)] bg-gray-50 text-xs text-gray-600 space-y-2">
                   <p className="m-0 font-semibold text-gray-700">Your scoring criteria:</p>
-                  {roleDetail.scoring_rubric.seniority && <p className="m-0">Seniority ideal: <strong>{roleDetail.scoring_rubric.seniority}</strong></p>}
-                  {roleDetail.scoring_rubric.scale && <p className="m-0">Scale ideal: <strong>{roleDetail.scoring_rubric.scale}</strong></p>}
-                  {roleDetail.scoring_rubric.trajectory && <p className="m-0">Trajectory ideal: <strong>{roleDetail.scoring_rubric.trajectory}</strong></p>}
-                  {roleDetail.scoring_rubric.leadership && <p className="m-0">Leadership needed: <strong>{roleDetail.scoring_rubric.leadership}</strong></p>}
+                  {roleDetail.experience_needed && <p className="m-0">Experience needed: <strong>{roleDetail.experience_needed}</strong></p>}
+                  {roleDetail.scale_requirement && <p className="m-0">Scale needed: <strong>{roleDetail.scale_requirement}</strong></p>}
+                  {roleDetail.trajectory_requirement && <p className="m-0">Trajectory needed: <strong>{roleDetail.trajectory_requirement}</strong></p>}
+                  {roleDetail.leadership_requirement && <p className="m-0">Leadership needed: <strong>{roleDetail.leadership_requirement}</strong></p>}
                   <p className="m-0">Required skills: <strong>{roleSkills.required.join(', ')}</strong></p>
                   {roleSkills.niceToHave.length > 0 && <p className="m-0">Nice to have: <strong>{roleSkills.niceToHave.join(', ')}</strong></p>}
                   {roleDetail.private_job_context && (

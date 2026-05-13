@@ -161,7 +161,7 @@ async function regenerateCandidateEmbedding(
 ): Promise<boolean> {
   const { data: candidate } = await serviceClient
     .from("candidates")
-    .select("role_category,skills,pending_skills,secondary_skills,pending_secondary_skills,years_experience,work_preference,location_flexibility,requires_visa_sponsorship,what_you_want_next,extracted_projects,extracted_scale,extracted_experience_timeline,leadership_signals,category_fields")
+    .select("role_category,skills,pending_skills,secondary_skills,pending_secondary_skills,years_experience,work_preference,location_flexibility,requires_visa_sponsorship,what_you_want_next,extracted_projects,extracted_experience_timeline,category_fields,domain_experience,scale_experience,leadership_level,trajectory_level")
     .eq("id", candidateId)
     .single();
 
@@ -186,7 +186,7 @@ async function regenerateRoleEmbedding(
 ): Promise<boolean> {
   const { data: role } = await serviceClient
     .from("roles")
-    .select("title,category,week_one,required_skills,pending_required_skills,nice_to_have_skills,pending_nice_to_have_skills,experience_needed,work_preference,who_can_apply,visa_sponsorship_available,relocation_support_available,team_size,private_job_context,voice_question,scoring_rubric")
+    .select("title,category,week_one,required_skills,pending_required_skills,nice_to_have_skills,pending_nice_to_have_skills,experience_needed,work_preference,who_can_apply,visa_sponsorship_available,relocation_support_available,team_size,voice_question,domain_requirements,scale_requirement,leadership_requirement,trajectory_requirement")
     .eq("id", roleId)
     .single();
 

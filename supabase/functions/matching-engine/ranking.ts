@@ -7,20 +7,22 @@
  * rank_score = (
  *   skills_overlap_count * 0.44 +
  *   mcq_score_normalized * 0.31 +
- *   cv_relevance_score * 0.12 +
+ *   structured_fit_score * 0.12 +
  *   selectivity_score * 0.06 +
  *   profile_completeness * 0.04 +
- *   recency_score * 0.03
+ *   recency_score * 0.03 +
+ *   evidence_similarity_score * 0.02
  * )
  *
  * Where:
  *   - skills_overlap_count: overlapping skills / max(required_skills.length, 1), 0-1
  *   - mcq_score_normalized: mcq_score / 100
- *   - cv_relevance_score: from Claude CV analysis (0-1), defaults to 0.5
+ *   - structured_fit_score: deterministic structured profile-role fit (0-1), defaults to 0.5
  *   - selectivity_score: from candidates.selectivity_score (already 0-1)
  *   - profile_completeness: 1.0 if profile_complete = true, else 0.5
  *   - recency_score: 1.0 if last_active_at within 7 days,
  *                    0.5 if within 30 days, 0.0 otherwise
+ *   - evidence_similarity_score: tie-breaker between role evidence and candidate impact examples
  *
  * No demographic inputs. No voice score (removed for bias-free ranking).
  * All inputs are logged. Requirements: 13.2, 13.3, 13.4.
@@ -30,11 +32,11 @@
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Weights must sum to 1.0. Voice score removed — redistributed proportionally. */
+/** Base ranking weights sum to 1.0. Evidence similarity and relocation are small additive boosts. */
 export const RANKING_WEIGHTS = {
   skills_overlap: 0.44,
   mcq_score: 0.31,
-  cv_relevance: 0.12,
+  structured_fit: 0.12,
   selectivity: 0.06,
   profile_completeness: 0.04,
   recency: 0.03,
@@ -65,14 +67,16 @@ export interface RankingInputs {
   profile_complete: boolean;
   /** ISO 8601 timestamp of the candidate's last activity. */
   last_active_at: string;
-  /** CV relevance score 0-1 from Claude, defaults to 0.5 if not available. Requirement 27.7 */
-  cv_relevance_score?: number | null;
+  /** Structured profile-role fit score 0-1, defaults to 0.5 if not available. Requirement 27.7 */
+  structured_fit_score?: number | null;
   /** Experience band match score 0-1. */
   experience_match_score?: number;
   /** Category match score 0 or 1. */
   category_match_score?: number;
   /** Relocation boost +0.05 when candidate open to relocation and role offers support. Req 32.5 */
   relocation_boost?: number;
+  /** Evidence similarity 0-1 between role context/week-one work and candidate impact examples. Tie-breaker only. */
+  evidence_similarity_score?: number;
 }
 
 /**
@@ -90,9 +94,10 @@ export interface RankingResult {
     selectivity_score: number;
     profile_completeness: number;
     recency_score: number;
-    cv_relevance_score: number;
+    structured_fit_score: number;
     experience_match_score: number;
     category_match_score: number;
+    evidence_similarity_score: number;
   };
 }
 
@@ -194,14 +199,15 @@ export function computeRecencyScore(lastActiveAt: string, now: Date = new Date()
  *   rank_score = (
  *     skills_overlap_score * 0.44 +
  *     mcq_score_normalized * 0.31 +
- *     cv_relevance_score * 0.12 +
+ *     structured_fit_score * 0.12 +
  *     selectivity_score * 0.06 +
  *     profile_completeness * 0.04 +
- *     recency_score * 0.03
+ *     recency_score * 0.03 +
+ *     evidence_similarity_score * 0.02
  *   )
  *
- * cv_relevance_score defaults to 0.5 (neutral) when private_job_context
- * or candidate CV data is absent — no penalty for missing data.
+ * structured_fit_score defaults to 0.5 (neutral) when structured matching data
+ * is absent — no penalty for missing optional evidence.
  *
  * This function is pure — it does not perform any database operations.
  * Requirements: 13.2, 13.3
@@ -217,9 +223,9 @@ export function computeRankScore(inputs: RankingInputs, now: Date = new Date()):
   const profileCompleteness = computeProfileCompleteness(inputs.profile_complete);
   const recencyScore = computeRecencyScore(inputs.last_active_at, now);
 
-  // cv_relevance_score defaults to 0.5 (neutral)
-  const cvRelevanceScore = (inputs.cv_relevance_score != null && inputs.cv_relevance_score !== undefined)
-    ? Math.min(Math.max(inputs.cv_relevance_score, 0.0), 1.0)
+  // Structured profile-role fit defaults to 0.5 (neutral)
+  const structuredFitScore = (inputs.structured_fit_score != null && inputs.structured_fit_score !== undefined)
+    ? Math.min(Math.max(inputs.structured_fit_score, 0.0), 1.0)
     : 0.5;
 
   // experience_match_score: 1.0 if within 1 band, 0.5 if within 2, 0.0 otherwise
@@ -227,15 +233,17 @@ export function computeRankScore(inputs: RankingInputs, now: Date = new Date()):
 
   // category_match_score: 1.0 if category matches, 0.0 otherwise
   const categoryMatchScore = inputs.category_match_score ?? 0.0;
+  const evidenceSimilarityScore = Math.min(Math.max(inputs.evidence_similarity_score ?? 0.0, 0.0), 1.0);
 
   // New formula — voice_score removed from rank_score calculation
   const rankScore =
     skillsOverlapNormalized * RANKING_WEIGHTS.skills_overlap +
     mcqScoreNormalized * RANKING_WEIGHTS.mcq_score +
-    cvRelevanceScore * RANKING_WEIGHTS.cv_relevance +
+    structuredFitScore * RANKING_WEIGHTS.structured_fit +
     selectivityScore * RANKING_WEIGHTS.selectivity +
     profileCompleteness * RANKING_WEIGHTS.profile_completeness +
     recencyScore * RANKING_WEIGHTS.recency +
+    evidenceSimilarityScore * 0.02 +
     (inputs.relocation_boost ?? 0); // Relocation boost — Requirement 32.5
 
   return {
@@ -249,9 +257,10 @@ export function computeRankScore(inputs: RankingInputs, now: Date = new Date()):
       selectivity_score: selectivityScore,
       profile_completeness: profileCompleteness,
       recency_score: recencyScore,
-      cv_relevance_score: cvRelevanceScore,
+      structured_fit_score: structuredFitScore,
       experience_match_score: experienceMatchScore,
       category_match_score: categoryMatchScore,
+      evidence_similarity_score: evidenceSimilarityScore,
     },
   };
 }

@@ -10,10 +10,19 @@ import {
   REQUIRED_SKILLS_MAX,
   REQUIRED_SKILLS_MIN,
   ROLE_CATEGORIES,
-  UUID_REGEX,
   WEEK_ONE_MAX_CHARS,
   WORK_PREFERENCE_VALUES,
 } from "./constants.ts";
+import {
+  DOMAIN_VALUES,
+  LEADERSHIP_LEVELS,
+  SCALE_VALUES,
+  TRAJECTORY_LEVELS,
+  isDomainValue,
+  isLeadershipLevel,
+  isScaleValue,
+  isTrajectoryLevel,
+} from "../_shared/matching-constants.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -36,7 +45,6 @@ export interface RolePostBody {
   salary_min: number;
   salary_max: number;
   team_size: string;
-  mcq_question_ids?: string[];
   voice_question?: string;
   private_job_context?: string;
   reposted_from?: string;
@@ -51,7 +59,10 @@ export interface RolePostBody {
   weight_trajectory?: number;
   matching_formula_confirmed?: boolean;
   similarity_threshold?: number;
-  scoring_rubric?: Record<string, string>;
+  domain_requirements?: Array<{ domain: string; priority: "primary" | "secondary"; required: boolean }>;
+  scale_requirement?: string;
+  leadership_requirement?: string;
+  trajectory_requirement?: string;
 }
 
 export interface ValidationResult {
@@ -77,10 +88,6 @@ function isNonEmptyString(value: unknown): value is string {
 
 function isPositiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value > 0;
-}
-
-function isValidUuid(value: unknown): value is string {
-  return typeof value === "string" && UUID_REGEX.test(value);
 }
 
 // ---------------------------------------------------------------------------
@@ -292,27 +299,6 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
   }
 
   // -------------------------------------------------------------------------
-  // mcq_question_ids — legacy optional field.
-  // Platform MCQs are now selected per candidate assessment attempt. Hirers
-  // provide only the mandatory role-specific voice question.
-  // -------------------------------------------------------------------------
-  if (body.mcq_question_ids !== undefined && body.mcq_question_ids !== null) {
-    if (!Array.isArray(body.mcq_question_ids)) {
-      return { valid: false, status: 400, error: "mcq_question_ids must be an array when provided." };
-    }
-
-    for (const id of body.mcq_question_ids) {
-      if (!isValidUuid(id)) {
-        return {
-          valid: false,
-          status: 400,
-          error: `mcq_question_ids contains an invalid UUID: ${id}`,
-        };
-      }
-    }
-  }
-
-  // -------------------------------------------------------------------------
   // voice_question — required; must be non-empty string, max 150 chars
   // -------------------------------------------------------------------------
   if (!isNonEmptyString(body.voice_question)) {
@@ -343,6 +329,53 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
       status: 400,
       error: "private_job_context must not exceed 1000 characters.",
     };
+  }
+
+  if (body.domain_requirements !== undefined && body.domain_requirements !== null) {
+    if (!Array.isArray(body.domain_requirements)) {
+      return { valid: false, status: 400, error: "domain_requirements must be an array." };
+    }
+    if (body.domain_requirements.length > 5) {
+      return { valid: false, status: 400, error: "domain_requirements can have at most 5 items." };
+    }
+    const seenDomains = new Set<string>();
+    for (let i = 0; i < body.domain_requirements.length; i++) {
+      const entry = body.domain_requirements[i] as Record<string, unknown>;
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        return { valid: false, status: 400, error: `domain_requirements[${i}] must be an object with { domain, priority, required }.` };
+      }
+      if (!isDomainValue(entry.domain)) {
+        return { valid: false, status: 400, error: `domain_requirements[${i}].domain must be one of: ${DOMAIN_VALUES.join(", ")}.` };
+      }
+      if (seenDomains.has(entry.domain)) {
+        return { valid: false, status: 400, error: `domain_requirements contains duplicate domain: ${entry.domain}.` };
+      }
+      seenDomains.add(entry.domain);
+      if (entry.priority !== "primary" && entry.priority !== "secondary") {
+        return { valid: false, status: 400, error: `domain_requirements[${i}].priority must be primary or secondary.` };
+      }
+      if (typeof entry.required !== "boolean") {
+        return { valid: false, status: 400, error: `domain_requirements[${i}].required must be a boolean.` };
+      }
+    }
+  }
+
+  if (body.scale_requirement !== undefined && body.scale_requirement !== null) {
+    if (!isScaleValue(body.scale_requirement)) {
+      return { valid: false, status: 400, error: `scale_requirement must be one of: ${SCALE_VALUES.join(", ")}.` };
+    }
+  }
+
+  if (body.leadership_requirement !== undefined && body.leadership_requirement !== null) {
+    if (!isLeadershipLevel(body.leadership_requirement)) {
+      return { valid: false, status: 400, error: `leadership_requirement must be one of: ${LEADERSHIP_LEVELS.join(", ")}.` };
+    }
+  }
+
+  if (body.trajectory_requirement !== undefined && body.trajectory_requirement !== null) {
+    if (!isTrajectoryLevel(body.trajectory_requirement)) {
+      return { valid: false, status: 400, error: `trajectory_requirement must be one of: ${TRAJECTORY_LEVELS.join(", ")}.` };
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -432,20 +465,6 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
     }
     if (body.similarity_threshold < 0.0 || body.similarity_threshold > 1.0) {
       return { valid: false, status: 400, error: "similarity_threshold must be between 0.0 and 1.0." };
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // scoring_rubric — optional; if provided, must be an object with string values
-  // -------------------------------------------------------------------------
-  if (body.scoring_rubric !== undefined && body.scoring_rubric !== null) {
-    if (typeof body.scoring_rubric !== "object" || Array.isArray(body.scoring_rubric)) {
-      return { valid: false, status: 400, error: "scoring_rubric must be an object." };
-    }
-    for (const [key, val] of Object.entries(body.scoring_rubric as Record<string, unknown>)) {
-      if (typeof val !== "string") {
-        return { valid: false, status: 400, error: `scoring_rubric.${key} must be a string.` };
-      }
     }
   }
 

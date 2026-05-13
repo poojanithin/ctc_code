@@ -49,7 +49,7 @@ interface ExtractedProfile {
   github_url: string;
   linkedin_url: string;
   extracted_projects: ImpactProject[];
-  extracted_scale: string;
+  scale_experience: string;
   extracted_experience_timeline: Array<{ domain: string; years: number }>;
 }
 
@@ -76,6 +76,15 @@ function displayOption(value: string): string {
     case 'anywhere': return 'Anywhere';
     default: return value;
   }
+}
+
+function normaliseScaleExperience(value: string | null | undefined): string | null {
+  const text = (value ?? '').toLowerCase();
+  if (!text) return null;
+  if (text.includes('enterprise') || /[1-9]\d{3,}/.test(text)) return 'enterprise';
+  if (text.includes('series b') || text.includes('series c') || /[1-9]\d{2}/.test(text)) return 'series_b';
+  if (text.includes('series a') || text.includes('growth') || text.includes('startup') || /\d{2}/.test(text)) return 'growth';
+  return 'early';
 }
 
 function Field({
@@ -321,7 +330,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
     work_preference: '', city: '', country: '',
     location_flexibility: '', requires_visa_sponsorship: false,
     portfolio_url: '', github_url: '', linkedin_url: '',
-    extracted_projects: [], extracted_scale: '',
+    extracted_projects: [], scale_experience: '',
     extracted_experience_timeline: [],
   });
 
@@ -395,7 +404,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         extracted_projects: Array.isArray(ext.projects)
           ? (ext.projects as ImpactProject[]).slice(0, MAX_IMPACT_EXAMPLES)
           : [],
-        extracted_scale: (ext.largest_scale as string) ?? '',
+        scale_experience: (ext.largest_scale as string) ?? '',
         extracted_experience_timeline: Array.isArray(ext.experience_timeline)
           ? (ext.experience_timeline as Array<{ domain: string; years: number }>)
           : [],
@@ -453,6 +462,8 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
           portfolio_url: profile.portfolio_url.trim() || null,
           github_url: profile.github_url.trim() || null,
           linkedin_url: profile.linkedin_url.trim() || null,
+          scale_experience: normaliseScaleExperience(profile.scale_experience),
+          extracted_experience_timeline: profile.extracted_experience_timeline.filter((entry) => entry.domain.trim() && entry.years > 0),
         }),
       });
 
@@ -647,10 +658,10 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         {/* Section 4: Work history */}
         <Text style={styles.sectionLabel}>Work history</Text>
 
-        {profile.extracted_scale ? (
+        {profile.scale_experience ? (
           <View style={styles.extractedScaleBox}>
             <Text style={styles.hint}>Largest system detected from CV</Text>
-            <Text style={styles.extractedScaleText}>{profile.extracted_scale}</Text>
+            <Text style={styles.scaleExperienceText}>{profile.scale_experience}</Text>
           </View>
         ) : null}
 
@@ -791,7 +802,7 @@ const styles = StyleSheet.create({
   addProjectBtn: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, borderStyle: 'dashed', paddingVertical: 12, alignItems: 'center', marginTop: 8 },
   addProjectText: { fontSize: 14, color: '#6b7280', fontWeight: '600' },
   extractedScaleBox: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 12, backgroundColor: '#f9fafb', marginBottom: 12 },
-  extractedScaleText: { fontSize: 14, color: BRAND, lineHeight: 20 },
+  scaleExperienceText: { fontSize: 14, color: BRAND, lineHeight: 20 },
   // Timeline
   timelineRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
   timelineDomain: { fontSize: 14, color: BRAND },

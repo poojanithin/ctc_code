@@ -14,6 +14,16 @@ import {
   WORK_PREFERENCE_VALUES,
   YEARS_EXPERIENCE_VALUES,
 } from "./constants.ts";
+import {
+  DOMAIN_VALUES,
+  LEADERSHIP_LEVELS,
+  SCALE_VALUES,
+  TRAJECTORY_LEVELS,
+  isDomainValue,
+  isLeadershipLevel,
+  isScaleValue,
+  isTrajectoryLevel,
+} from "../_shared/matching-constants.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -38,6 +48,10 @@ export interface ProfileUpsertBody {
   linkedin_url?: string;
   extracted_projects?: Array<{ description: string; scale: string | null }>;
   secondary_skills?: string[];
+  domain_experience?: Array<{ domain: string; years: number }>;
+  scale_experience?: string | null;
+  leadership_level?: string;
+  trajectory_level?: string;
   [key: string]: unknown;
 }
 
@@ -290,12 +304,6 @@ export function validateProfileBody(raw: unknown): ValidationOutcome {
   // -------------------------------------------------------------------------
   // Scoring fields — optional but validated if present
   // -------------------------------------------------------------------------
-  if (body.extracted_scale !== undefined && body.extracted_scale !== null) {
-    if (typeof body.extracted_scale !== "string") {
-      return { valid: false, status: 400, error: "extracted_scale must be a string." };
-    }
-  }
-
   if (body.extracted_experience_timeline !== undefined && body.extracted_experience_timeline !== null) {
     if (!Array.isArray(body.extracted_experience_timeline)) {
       return { valid: false, status: 400, error: "extracted_experience_timeline must be an array." };
@@ -313,13 +321,47 @@ export function validateProfileBody(raw: unknown): ValidationOutcome {
     }
   }
 
-  if (body.leadership_signals !== undefined && body.leadership_signals !== null) {
-    if (typeof body.leadership_signals !== "object" || Array.isArray(body.leadership_signals)) {
-      return { valid: false, status: 400, error: "leadership_signals must be an object." };
+  if (body.domain_experience !== undefined && body.domain_experience !== null) {
+    if (!Array.isArray(body.domain_experience)) {
+      return { valid: false, status: 400, error: "domain_experience must be an array." };
     }
-    const ls = body.leadership_signals as Record<string, unknown>;
-    if (ls.team_size_managed !== undefined && typeof ls.team_size_managed !== "number") {
-      return { valid: false, status: 400, error: "leadership_signals.team_size_managed must be a number." };
+    if (body.domain_experience.length > 5) {
+      return { valid: false, status: 400, error: "domain_experience can have at most 5 items." };
+    }
+    const seenDomains = new Set<string>();
+    for (let i = 0; i < body.domain_experience.length; i++) {
+      const entry = body.domain_experience[i] as Record<string, unknown>;
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        return { valid: false, status: 400, error: `domain_experience[${i}] must be an object with { domain, years }.` };
+      }
+      if (!isDomainValue(entry.domain)) {
+        return { valid: false, status: 400, error: `domain_experience[${i}].domain must be one of: ${DOMAIN_VALUES.join(", ")}.` };
+      }
+      if (seenDomains.has(entry.domain)) {
+        return { valid: false, status: 400, error: `domain_experience contains duplicate domain: ${entry.domain}.` };
+      }
+      seenDomains.add(entry.domain);
+      if (typeof entry.years !== "number" || !Number.isFinite(entry.years) || entry.years < 0 || entry.years > 50) {
+        return { valid: false, status: 400, error: `domain_experience[${i}].years must be a number between 0 and 50.` };
+      }
+    }
+  }
+
+  if (body.scale_experience !== undefined && body.scale_experience !== null && body.scale_experience !== "") {
+    if (!isScaleValue(body.scale_experience)) {
+      return { valid: false, status: 400, error: `scale_experience must be one of: ${SCALE_VALUES.join(", ")}.` };
+    }
+  }
+
+  if (body.leadership_level !== undefined && body.leadership_level !== null) {
+    if (!isLeadershipLevel(body.leadership_level)) {
+      return { valid: false, status: 400, error: `leadership_level must be one of: ${LEADERSHIP_LEVELS.join(", ")}.` };
+    }
+  }
+
+  if (body.trajectory_level !== undefined && body.trajectory_level !== null) {
+    if (!isTrajectoryLevel(body.trajectory_level)) {
+      return { valid: false, status: 400, error: `trajectory_level must be one of: ${TRAJECTORY_LEVELS.join(", ")}.` };
     }
   }
 

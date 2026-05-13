@@ -130,7 +130,8 @@ export function experienceWithinOneBand(
   const candidateIdx = experienceBandIndex(candidateBand);
   const roleIdx = experienceBandIndex(roleBand);
   if (candidateIdx === -1 || roleIdx === -1) return false;
-  return Math.abs(candidateIdx - roleIdx) <= 1;
+  if (candidateIdx >= roleIdx) return true;
+  return roleIdx - candidateIdx <= 1;
 }
 
 /**

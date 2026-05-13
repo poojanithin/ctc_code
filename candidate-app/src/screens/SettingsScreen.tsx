@@ -24,7 +24,7 @@ type HirerPreview = {
   location_flexibility: string;
   requires_visa_sponsorship: boolean;
   extracted_projects: Array<{ description: string; scale: string | null }>;
-  extracted_scale: string | null;
+  scale_experience: string | null;
 };
 
 export default function SettingsScreen({ onAccountDeleted }: Props): React.JSX.Element {
@@ -38,7 +38,7 @@ export default function SettingsScreen({ onAccountDeleted }: Props): React.JSX.E
 
     const { data } = await supabase
       .from('candidates')
-      .select('skills,secondary_skills,years_experience,work_preference,city,country,location_flexibility,requires_visa_sponsorship,extracted_projects,extracted_scale')
+      .select('skills,secondary_skills,years_experience,work_preference,city,country,location_flexibility,requires_visa_sponsorship,extracted_projects,scale_experience')
       .eq('auth_user_id', session.user.id)
       .single();
 
@@ -181,10 +181,10 @@ export default function SettingsScreen({ onAccountDeleted }: Props): React.JSX.E
             <Text style={styles.hirerPreviewLabel}>Visa sponsorship</Text>
             <Text style={styles.hirerPreviewValue}>{hirerPreview.requires_visa_sponsorship ? 'Required' : 'Not required'}</Text>
 
-            {hirerPreview.extracted_scale ? (
+            {hirerPreview.scale_experience ? (
               <>
                 <Text style={styles.hirerPreviewLabel}>Largest system built</Text>
-                <Text style={styles.hirerPreviewValue}>{hirerPreview.extracted_scale}</Text>
+                <Text style={styles.hirerPreviewValue}>{hirerPreview.scale_experience}</Text>
               </>
             ) : null}
 

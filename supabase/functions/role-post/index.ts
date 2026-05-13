@@ -97,7 +97,7 @@ async function regenerateRoleEmbedding(
 ): Promise<{ ok: true; sourceHash: string } | { ok: false; error: string }> {
   const { data: role, error: fetchError } = await serviceClient
     .from("roles")
-    .select("title,category,week_one,required_skills,pending_required_skills,nice_to_have_skills,pending_nice_to_have_skills,experience_needed,work_preference,who_can_apply,visa_sponsorship_available,relocation_support_available,team_size,private_job_context,voice_question,scoring_rubric")
+    .select("title,category,week_one,required_skills,pending_required_skills,nice_to_have_skills,pending_nice_to_have_skills,experience_needed,work_preference,who_can_apply,visa_sponsorship_available,relocation_support_available,team_size,voice_question,domain_requirements,scale_requirement,leadership_requirement,trajectory_requirement")
     .eq("id", roleId)
     .single();
 
@@ -281,32 +281,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
   }
 
-  const legacyMcqQuestionIds = body.mcq_question_ids ?? [];
-  if (legacyMcqQuestionIds.length > 0) {
-    const { data: mcqRows, error: mcqLookupError } = await serviceClient
-      .from("questions")
-      .select("id, hirer_id")
-      .in("id", legacyMcqQuestionIds)
-      .or(`hirer_id.eq.${hirerId},hirer_id.is.null`);
-
-    if (mcqLookupError) {
-      console.error("questions lookup error:", mcqLookupError.message);
-      captureException(mcqLookupError, { functionName: 'role-post' });
-      return jsonResponse({ error: "Failed to verify legacy MCQ questions." }, 500);
-    }
-
-    const foundMcqIds = new Set((mcqRows ?? []).map((r: { id: string }) => r.id));
-    const missingMcqIds = legacyMcqQuestionIds.filter((id) => !foundMcqIds.has(id));
-    if (missingMcqIds.length > 0) {
-      return jsonResponse(
-        {
-          error: `The following legacy MCQ question IDs were not found or do not belong to your account: ${missingMcqIds.join(", ")}`,
-        },
-        400
-      );
-    }
-  }
-
   // -------------------------------------------------------------------------
   // 3. Insert into roles — hirer-scoped client (RLS enforces hirer_id ownership)
   //    expires_at = now() + 7 days — Requirement 10.6
@@ -344,6 +318,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     salary_min: body.salary_min,
     salary_max: body.salary_max,
     team_size: body.team_size.trim(),
+    domain_requirements: body.domain_requirements ?? [],
+    scale_requirement: body.scale_requirement ?? "growth",
+    leadership_requirement: body.leadership_requirement ?? "individual",
+    trajectory_requirement: body.trajectory_requirement ?? "ic_lead",
     expires_at: expiresAt,
     ...(body.private_job_context?.trim()
       ? { private_job_context: body.private_job_context.trim() }
@@ -366,8 +344,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
     ...(body.similarity_threshold !== undefined ? { similarity_threshold: body.similarity_threshold } : {}),
     // Voice question text — mandatory for new roles
     ...(body.voice_question?.trim() ? { voice_question: body.voice_question.trim() } : {}),
-    // Scoring rubric for deterministic dimension scoring
-    ...(body.scoring_rubric ? { scoring_rubric: body.scoring_rubric } : {}),
   };
 
   const { data: roleData, error: roleInsertError } = await hirerClient
@@ -392,23 +368,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
     roleId,
     source: "role_nice_to_have",
   });
-
-  if (legacyMcqQuestionIds.length > 0) {
-    const { error: roleQuestionsError } = await serviceClient
-      .from("role_questions")
-      .insert(legacyMcqQuestionIds.map((questionId) => ({
-        role_id: roleId,
-        question_id: questionId,
-        legacy_attachment: true,
-      })));
-
-    if (roleQuestionsError) {
-      console.error("role_questions insert error:", roleQuestionsError.message);
-      captureException(roleQuestionsError, { functionName: 'role-post' });
-      await serviceClient.from("roles").delete().eq("id", roleId);
-      return jsonResponse({ error: "Failed to attach legacy MCQ questions to role." }, 500);
-    }
-  }
 
   // -------------------------------------------------------------------------
   // 4. Generate role embedding before returning success. Matching only includes

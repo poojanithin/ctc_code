@@ -26,6 +26,48 @@ const LOCATION_FLEXIBILITY = [
 const MAX_PRIMARY_SKILLS = 5;
 const MAX_SECONDARY_SKILLS = 8;
 const MAX_IMPACT_EXAMPLES = 3;
+const MAX_DOMAIN_EXPERIENCE = 5;
+const MAX_EXPERIENCE_TIMELINE = 5;
+
+const DOMAIN_OPTIONS = [
+  { value: 'fintech', label: 'Fintech' },
+  { value: 'payments', label: 'Payments' },
+  { value: 'banking', label: 'Banking' },
+  { value: 'lending', label: 'Lending' },
+  { value: 'insurance', label: 'Insurance' },
+  { value: 'healthtech', label: 'Healthtech' },
+  { value: 'ecommerce', label: 'Ecommerce' },
+  { value: 'logistics', label: 'Logistics' },
+  { value: 'saas', label: 'SaaS' },
+  { value: 'cybersecurity', label: 'Cybersecurity' },
+  { value: 'ai_infrastructure', label: 'AI infrastructure' },
+  { value: 'developer_tools', label: 'Developer tools' },
+  { value: 'telecom', label: 'Telecom' },
+  { value: 'government', label: 'Government' },
+  { value: 'other', label: 'Other' },
+];
+
+const SCALE_OPTIONS = [
+  { value: '', label: 'Select scale' },
+  { value: 'early', label: 'Early stage' },
+  { value: 'growth', label: 'Growth / Series A' },
+  { value: 'series_b', label: 'Series B/C' },
+  { value: 'enterprise', label: 'Enterprise' },
+];
+
+const LEADERSHIP_LEVEL_OPTIONS = [
+  { value: 'individual', label: 'Individual contributor' },
+  { value: 'tech_lead', label: 'Tech lead / mentoring' },
+  { value: 'manager', label: 'Manager' },
+  { value: 'senior_leader', label: 'Senior leader' },
+];
+
+const TRAJECTORY_LEVEL_OPTIONS = [
+  { value: 'ic_only', label: 'IC only' },
+  { value: 'ic_lead', label: 'IC to lead' },
+  { value: 'ic_lead_head', label: 'IC to lead/head' },
+  { value: 'founder_operator', label: 'Founder/operator' },
+];
 
 const CATEGORY_FIELDS: Record<string, Array<{ key: string; label: string; options: string[] }>> = {
   Engineering: [
@@ -122,16 +164,14 @@ interface CandidateProfileForm {
   requires_visa_sponsorship: boolean;
   category_fields: Record<string, string>;
   extracted_projects: Array<{ description: string; scale: string | null }>;
+  domain_experience: Array<{ domain: string; years: number }>;
+  scale_experience: string;
+  leadership_level: string;
+  trajectory_level: string;
   portfolio_url: string;
   github_url: string;
   linkedin_url: string;
   experience_timeline: Array<{ domain: string; years: number }>;
-  team_size_managed: number;
-  hired_team: boolean;
-  cross_functional: boolean;
-  budget_ownership: boolean;
-  mentoring: boolean;
-  stakeholder_management: boolean;
 }
 
 const initialProfile: CandidateProfileForm = {
@@ -150,16 +190,14 @@ const initialProfile: CandidateProfileForm = {
   requires_visa_sponsorship: false,
   category_fields: {},
   extracted_projects: [],
+  domain_experience: [],
+  scale_experience: '',
+  leadership_level: 'individual',
+  trajectory_level: 'ic_only',
   portfolio_url: '',
   github_url: '',
   linkedin_url: '',
   experience_timeline: [],
-  team_size_managed: 0,
-  hired_team: false,
-  cross_functional: false,
-  budget_ownership: false,
-  mentoring: false,
-  stakeholder_management: false,
 };
 
 interface CandidateRow {
@@ -179,15 +217,11 @@ interface CandidateRow {
   requires_visa_sponsorship: boolean | null;
   category_fields: Record<string, string> | null;
   extracted_projects: Array<{ description: string; scale: string | null }> | null;
+  domain_experience: Array<{ domain: string; years: number }> | null;
+  scale_experience: string | null;
+  leadership_level: string | null;
+  trajectory_level: string | null;
   extracted_experience_timeline: Array<{ domain: string; years: number }> | null;
-  leadership_signals: {
-    team_size_managed?: number;
-    hired_team?: boolean;
-    cross_functional?: boolean;
-    budget_ownership?: boolean;
-    mentoring?: boolean;
-    stakeholder_management?: boolean;
-  } | null;
   portfolio_url: string | null;
   github_url: string | null;
   linkedin_url: string | null;
@@ -207,14 +241,6 @@ interface CvExtractResponse {
     portfolio_url?: string | null;
     github_url?: string | null;
     linkedin_url?: string | null;
-    leadership_signals?: {
-      team_size_managed?: number;
-      hired_team?: boolean;
-      cross_functional?: boolean;
-      budget_ownership?: boolean;
-      mentoring?: boolean;
-      stakeholder_management?: boolean;
-    };
   };
   error?: string;
 }
@@ -240,6 +266,15 @@ function uniqueSkills(values: Array<string[] | null | undefined>): string[] {
     }
   }
   return result;
+}
+
+function normaliseScaleExperience(value: string | null | undefined): string {
+  const text = (value ?? '').toLowerCase();
+  if (!text) return '';
+  if (text.includes('enterprise') || /[1-9]\d{3,}/.test(text)) return 'enterprise';
+  if (text.includes('series b') || text.includes('series c') || /[1-9]\d{2}/.test(text)) return 'series_b';
+  if (text.includes('series a') || text.includes('growth') || text.includes('startup') || /\d{2}/.test(text)) return 'growth';
+  return 'early';
 }
 
 async function parseJson(res: Response): Promise<unknown> {
@@ -429,7 +464,7 @@ export default function CandidateApplyPage() {
   const loadExistingProfile = async (currentAuthEmail: string) => {
     const { data: candidate } = await supabase
       .from('candidates')
-      .select('id,first_name,role_category,years_experience,skills,pending_skills,secondary_skills,pending_secondary_skills,what_you_want_next,work_preference,city,country,location_flexibility,requires_visa_sponsorship,category_fields,extracted_projects,extracted_experience_timeline,leadership_signals,portfolio_url,github_url,linkedin_url')
+      .select('id,first_name,role_category,years_experience,skills,pending_skills,secondary_skills,pending_secondary_skills,what_you_want_next,work_preference,city,country,location_flexibility,requires_visa_sponsorship,category_fields,extracted_projects,domain_experience,scale_experience,leadership_level,trajectory_level,extracted_experience_timeline,portfolio_url,github_url,linkedin_url')
       .maybeSingle();
 
     const candidateRow = candidate as CandidateRow | null;
@@ -465,15 +500,15 @@ export default function CandidateApplyPage() {
       extracted_projects: Array.isArray(candidateRow?.extracted_projects)
         ? candidateRow.extracted_projects.slice(0, MAX_IMPACT_EXAMPLES)
         : prev.extracted_projects,
+      domain_experience: Array.isArray(candidateRow?.domain_experience)
+        ? candidateRow.domain_experience.slice(0, MAX_DOMAIN_EXPERIENCE)
+        : prev.domain_experience,
+      scale_experience: candidateRow?.scale_experience ?? prev.scale_experience,
+      leadership_level: candidateRow?.leadership_level ?? prev.leadership_level,
+      trajectory_level: candidateRow?.trajectory_level ?? prev.trajectory_level,
       experience_timeline: Array.isArray(candidateRow?.extracted_experience_timeline)
-        ? candidateRow.extracted_experience_timeline.slice(0, 5)
+        ? candidateRow.extracted_experience_timeline.slice(0, MAX_EXPERIENCE_TIMELINE)
         : prev.experience_timeline,
-      team_size_managed: candidateRow?.leadership_signals?.team_size_managed ?? prev.team_size_managed,
-      hired_team: candidateRow?.leadership_signals?.hired_team ?? prev.hired_team,
-      cross_functional: candidateRow?.leadership_signals?.cross_functional ?? prev.cross_functional,
-      budget_ownership: candidateRow?.leadership_signals?.budget_ownership ?? prev.budget_ownership,
-      mentoring: candidateRow?.leadership_signals?.mentoring ?? prev.mentoring,
-      stakeholder_management: candidateRow?.leadership_signals?.stakeholder_management ?? prev.stakeholder_management,
       portfolio_url: candidateRow?.portfolio_url ?? prev.portfolio_url,
       github_url: candidateRow?.github_url ?? prev.github_url,
       linkedin_url: candidateRow?.linkedin_url ?? prev.linkedin_url,
@@ -561,6 +596,22 @@ export default function CandidateApplyPage() {
     });
   };
 
+  const updateDomainExperience = (index: number, patch: Partial<{ domain: string; years: number }>) => {
+    setProfile((prev) => {
+      const domainExperience = [...prev.domain_experience];
+      domainExperience[index] = { ...domainExperience[index], ...patch };
+      return { ...prev, domain_experience: domainExperience };
+    });
+  };
+
+  const updateExperienceTimeline = (index: number, patch: Partial<{ domain: string; years: number }>) => {
+    setProfile((prev) => {
+      const experienceTimeline = [...prev.experience_timeline];
+      experienceTimeline[index] = { ...experienceTimeline[index], ...patch };
+      return { ...prev, experience_timeline: experienceTimeline };
+    });
+  };
+
   const handleCvUpload = async (file: File | null) => {
     if (!file) return;
     setError(null);
@@ -601,15 +652,12 @@ export default function CandidateApplyPage() {
         extracted_projects: extracted.projects.length > 0
           ? extracted.projects.slice(0, MAX_IMPACT_EXAMPLES)
           : prev.extracted_projects,
+        scale_experience: extracted.largest_scale
+          ? normaliseScaleExperience(extracted.largest_scale)
+          : prev.scale_experience,
         experience_timeline: extracted.experience_timeline?.length
-          ? extracted.experience_timeline.slice(0, 5)
+          ? extracted.experience_timeline.slice(0, MAX_EXPERIENCE_TIMELINE)
           : prev.experience_timeline,
-        team_size_managed: extracted.leadership_signals?.team_size_managed ?? prev.team_size_managed,
-        hired_team: extracted.leadership_signals?.hired_team ?? prev.hired_team,
-        cross_functional: extracted.leadership_signals?.cross_functional ?? prev.cross_functional,
-        budget_ownership: extracted.leadership_signals?.budget_ownership ?? prev.budget_ownership,
-        mentoring: extracted.leadership_signals?.mentoring ?? prev.mentoring,
-        stakeholder_management: extracted.leadership_signals?.stakeholder_management ?? prev.stakeholder_management,
         portfolio_url: extracted.portfolio_url ?? prev.portfolio_url,
         github_url: extracted.github_url ?? prev.github_url,
         linkedin_url: extracted.linkedin_url ?? prev.linkedin_url,
@@ -665,19 +713,13 @@ export default function CandidateApplyPage() {
         portfolio_url: profile.portfolio_url.trim() || undefined,
         github_url: profile.github_url.trim() || undefined,
         linkedin_url: profile.linkedin_url.trim() || undefined,
-        extracted_scale: profile.team_size_managed >= 500 ? 'enterprise'
-          : profile.team_size_managed >= 100 ? 'series_b'
-            : profile.team_size_managed >= 20 ? 'growth'
-              : 'early',
+        domain_experience: profile.domain_experience
+          .filter((entry) => entry.domain && Number.isFinite(entry.years))
+          .map((entry) => ({ domain: entry.domain, years: Math.max(0, entry.years) })),
+        scale_experience: profile.scale_experience || null,
+        leadership_level: profile.leadership_level,
+        trajectory_level: profile.trajectory_level,
         extracted_experience_timeline: profile.experience_timeline.filter((entry) => entry.domain.trim() && entry.years > 0),
-        leadership_signals: {
-          team_size_managed: profile.team_size_managed,
-          hired_team: profile.hired_team,
-          cross_functional: profile.cross_functional,
-          budget_ownership: profile.budget_ownership,
-          mentoring: profile.mentoring,
-          stakeholder_management: profile.stakeholder_management,
-        },
       };
 
       const res = await fetch(edgeFunctionUrl('profile-upsert'), {
@@ -1051,27 +1093,39 @@ export default function CandidateApplyPage() {
           </label>
 
           <div className="candidate-voice-card">
-            <p className="candidate-question-title">Leadership and ownership</p>
-            <Field
-              label="Largest team you have led"
-              value={profile.team_size_managed > 0 ? String(profile.team_size_managed) : ''}
-              onChange={(value) => setProfile({ ...profile, team_size_managed: Number.parseInt(value, 10) || 0 })}
-              inputClass={inputClass}
-              labelClass={labelClass}
-              type="number"
-            />
-            {[
-              { key: 'hired_team' as const, label: 'I have hired and built a team' },
-              { key: 'cross_functional' as const, label: 'I have led cross-functional projects' },
-              { key: 'budget_ownership' as const, label: 'I have owned a budget or P&L' },
-              { key: 'mentoring' as const, label: 'I have mentored junior team members' },
-              { key: 'stakeholder_management' as const, label: 'I have managed external stakeholders' },
-            ].map((item) => (
-              <label key={item.key} className="candidate-checkbox">
-                <input type="checkbox" checked={profile[item.key]} onChange={(event) => setProfile({ ...profile, [item.key]: event.target.checked })} />
-                {item.label}
-              </label>
+            <p className="candidate-question-title">Structured matching signals</p>
+            <p className="candidate-muted">These make matching deterministic. Use the closest fit; impact examples stay as supporting evidence.</p>
+            <div className="candidate-grid candidate-grid-3">
+              <Select label="Largest company/product scale" value={profile.scale_experience} options={SCALE_OPTIONS.map((item) => item.value)} labels={SCALE_OPTIONS} onChange={(value) => setProfile({ ...profile, scale_experience: value })} inputClass={inputClass} labelClass={labelClass} />
+              <Select label="Leadership level" value={profile.leadership_level} options={LEADERSHIP_LEVEL_OPTIONS.map((item) => item.value)} labels={LEADERSHIP_LEVEL_OPTIONS} onChange={(value) => setProfile({ ...profile, leadership_level: value })} inputClass={inputClass} labelClass={labelClass} />
+              <Select label="Career trajectory" value={profile.trajectory_level} options={TRAJECTORY_LEVEL_OPTIONS.map((item) => item.value)} labels={TRAJECTORY_LEVEL_OPTIONS} onChange={(value) => setProfile({ ...profile, trajectory_level: value })} inputClass={inputClass} labelClass={labelClass} />
+            </div>
+
+            <p className="candidate-question-title">Domain experience</p>
+            <p className="candidate-muted">Add domains where you have real work experience. This maps directly to role domain requirements.</p>
+            {profile.domain_experience.map((entry, index) => (
+              <div key={index} className="candidate-grid candidate-grid-3">
+                <Select label={`Domain ${index + 1}`} value={entry.domain} options={DOMAIN_OPTIONS.map((item) => item.value)} labels={DOMAIN_OPTIONS} onChange={(value) => updateDomainExperience(index, { domain: value })} inputClass={inputClass} labelClass={labelClass} />
+                <Field label="Years" value={entry.years > 0 ? String(entry.years) : ''} onChange={(value) => updateDomainExperience(index, { years: Number.parseFloat(value) || 0 })} inputClass={inputClass} labelClass={labelClass} type="number" />
+                <button type="button" className="candidate-button" onClick={() => setProfile({ ...profile, domain_experience: profile.domain_experience.filter((_, entryIndex) => entryIndex !== index) })}>Remove</button>
+              </div>
             ))}
+            {profile.domain_experience.length < MAX_DOMAIN_EXPERIENCE && (
+              <button type="button" className="candidate-button" onClick={() => setProfile({ ...profile, domain_experience: [...profile.domain_experience, { domain: 'saas', years: 1 }] })}>Add domain</button>
+            )}
+
+            <p className="candidate-question-title">Experience timeline</p>
+            <p className="candidate-muted">Optional supporting history. Used as evidence for skill depth, not as the main match.</p>
+            {profile.experience_timeline.map((entry, index) => (
+              <div key={index} className="candidate-grid candidate-grid-3">
+                <Field label={`Timeline area ${index + 1}`} value={entry.domain} onChange={(value) => updateExperienceTimeline(index, { domain: value })} inputClass={inputClass} labelClass={labelClass} placeholder="e.g. fintech backend" />
+                <Field label="Years" value={entry.years > 0 ? String(entry.years) : ''} onChange={(value) => updateExperienceTimeline(index, { years: Number.parseFloat(value) || 0 })} inputClass={inputClass} labelClass={labelClass} type="number" />
+                <button type="button" className="candidate-button" onClick={() => setProfile({ ...profile, experience_timeline: profile.experience_timeline.filter((_, entryIndex) => entryIndex !== index) })}>Remove</button>
+              </div>
+            ))}
+            {profile.experience_timeline.length < MAX_EXPERIENCE_TIMELINE && (
+              <button type="button" className="candidate-button" onClick={() => setProfile({ ...profile, experience_timeline: [...profile.experience_timeline, { domain: '', years: 1 }] })}>Add timeline item</button>
+            )}
           </div>
 
           <div className="candidate-voice-card">

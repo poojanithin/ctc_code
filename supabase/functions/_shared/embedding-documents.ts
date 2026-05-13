@@ -58,9 +58,11 @@ export function buildCandidateEmbeddingDocument(input: Record<string, unknown>):
   appendLine(lines, "Requires visa sponsorship", String(Boolean(input.requires_visa_sponsorship)));
   appendJsonSignal(lines, "Career goals", input.what_you_want_next);
   appendJsonSignal(lines, "Extracted projects", input.extracted_projects);
-  appendLine(lines, "Extracted scale", input.extracted_scale);
+  appendJsonSignal(lines, "Domain experience", input.domain_experience);
+  appendLine(lines, "Scale experience", input.scale_experience);
+  appendLine(lines, "Leadership level", input.leadership_level);
+  appendLine(lines, "Trajectory level", input.trajectory_level);
   appendJsonSignal(lines, "Experience timeline", input.extracted_experience_timeline);
-  appendJsonSignal(lines, "Leadership signals", input.leadership_signals);
   appendJsonSignal(lines, "Category-specific fields", input.category_fields);
   return lines.join("\n");
 }
@@ -84,9 +86,11 @@ export function buildRoleEmbeddingDocument(input: Record<string, unknown>): stri
   appendLine(lines, "Visa sponsorship available", String(Boolean(input.visa_sponsorship_available)));
   appendLine(lines, "Relocation support available", String(Boolean(input.relocation_support_available)));
   appendLine(lines, "Team size", input.team_size);
-  appendLine(lines, "Private role context", input.private_job_context);
   appendLine(lines, "Voice question", input.voice_question);
-  appendJsonSignal(lines, "Scoring rubric", input.scoring_rubric);
+  appendJsonSignal(lines, "Domain requirements", input.domain_requirements);
+  appendLine(lines, "Scale requirement", input.scale_requirement);
+  appendLine(lines, "Leadership requirement", input.leadership_requirement);
+  appendLine(lines, "Trajectory requirement", input.trajectory_requirement);
   return lines.join("\n");
 }
 

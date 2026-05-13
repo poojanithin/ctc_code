@@ -91,7 +91,7 @@ async function regenerateCandidateEmbedding(
 ): Promise<{ ok: true; sourceHash: string } | { ok: false; error: string }> {
   const { data: candidate, error: fetchError } = await serviceClient
     .from("candidates")
-    .select("role_category,skills,pending_skills,secondary_skills,pending_secondary_skills,years_experience,work_preference,location_flexibility,requires_visa_sponsorship,what_you_want_next,extracted_projects,extracted_scale,extracted_experience_timeline,leadership_signals,category_fields")
+    .select("role_category,skills,pending_skills,secondary_skills,pending_secondary_skills,years_experience,work_preference,location_flexibility,requires_visa_sponsorship,what_you_want_next,extracted_projects,extracted_experience_timeline,category_fields,domain_experience,scale_experience,leadership_level,trajectory_level")
     .eq("id", candidateId)
     .single();
 
@@ -271,9 +271,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
       raw_secondary_skills_text: normalizedSecondary.rawText || null,
     } : {}),
     // Scoring fields
-    ...(body.extracted_scale !== undefined ? { extracted_scale: body.extracted_scale } : {}),
     ...(body.extracted_experience_timeline !== undefined ? { extracted_experience_timeline: body.extracted_experience_timeline } : {}),
-    ...(body.leadership_signals !== undefined ? { leadership_signals: body.leadership_signals } : {}),
+    ...(body.domain_experience !== undefined ? { domain_experience: body.domain_experience } : {}),
+    ...(body.scale_experience !== undefined ? {
+      scale_experience: body.scale_experience || null,
+    } : {}),
+    ...(body.leadership_level !== undefined ? { leadership_level: body.leadership_level } : {}),
+    ...(body.trajectory_level !== undefined ? { trajectory_level: body.trajectory_level } : {}),
   };
 
   const { data: candidateData, error: candidateError } = await userClient

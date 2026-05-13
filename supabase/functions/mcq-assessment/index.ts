@@ -387,46 +387,6 @@ async function fetchPlatformQuestions(
   }));
 }
 
-async function fetchLegacyRoleQuestions(
-  serviceClient: ServiceClient,
-  roleId: string
-): Promise<CandidateQuestionRow[]> {
-  const { data, error } = await serviceClient
-    .from("role_questions")
-    .select("questions!inner(id, text, option_a, option_b, option_c, option_d, correct_answer)")
-    .eq("role_id", roleId)
-    .limit(MAX_QUESTIONS);
-
-  if (error) {
-    console.error("legacy role_questions fetch error:", error.message);
-    return [];
-  }
-
-  return ((data ?? []) as Array<{
-    questions: {
-      id: string;
-      text: string;
-      option_a: string;
-      option_b: string;
-      option_c: string;
-      option_d: string;
-      correct_answer: string;
-    };
-  }>).map((row, index) => ({
-    ...row.questions,
-    source_pack_id: null,
-    difficulty: null,
-    question_order: index + 1,
-    transition_text: null,
-    explanation: null,
-    scoring_dimensions: [],
-    risk_areas: [],
-    weight: 1,
-    assessment_scenario_id: null,
-    assessment_scenarios: null,
-  }));
-}
-
 async function incrementQuestionUsage(serviceClient: ServiceClient, questionIds: string[]) {
   for (const questionId of questionIds) {
     const { data: existing } = await serviceClient
@@ -617,22 +577,12 @@ async function handleGetAssessment(
   const platformRows = await fetchPlatformQuestions(serviceClient, family.roleFamilyId, family.level);
   const usedQuestionIds = await getUsedQuestionIds(serviceClient, candidateId);
   const platformSelection = selectScenarioAwareQuestions(platformRows, usedQuestionIds);
-  let selectedRows = platformSelection.selected;
-  let selectionReasoning: Record<string, unknown> = {
+  const selectedRows = platformSelection.selected;
+  const selectionReasoning: Record<string, unknown> = {
     ...family.reasoning,
     ...platformSelection.reasoning,
-    source: "platform_question_bank",
+    source: "platform_questions",
   };
-
-  if (selectedRows.length === 0) {
-    selectedRows = await fetchLegacyRoleQuestions(serviceClient, roleId);
-    selectionReasoning = {
-      source: "legacy_role_questions",
-      reason: "no_platform_questions_available",
-      requested_count: MAX_QUESTIONS,
-      selected_count: selectedRows.length,
-    };
-  }
 
   if (selectedRows.length === 0) {
     return jsonResponse({ error: "No questions found for this role." }, 404);
@@ -1028,12 +978,10 @@ async function handlePostSubmission(
   //    Find if any question in this assessment is a decoy.
   //    Flag if answered in < 10 seconds (AI pattern).
   // -------------------------------------------------------------------------
-  // Note: decoy detection uses a separate query since the questions table
-  // doesn't have is_decoy — we check question_bank for legacy decoys
   let decoyResponse: string | null = null;
   let decoyFlag = false;
 
-  // For now, skip decoy detection since questions table doesn't have is_decoy field
+  // For now, skip decoy detection since the platform questions table doesn't have is_decoy.
   // This can be re-enabled when decoy questions are properly supported
 
   // -------------------------------------------------------------------------

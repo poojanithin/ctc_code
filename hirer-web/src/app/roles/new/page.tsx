@@ -23,6 +23,24 @@ const WHO_CAN_APPLY_OPTIONS = [
   { value: 'same_region', label: 'Same region', desc: 'MENA, South Asia, Europe etc' },
   { value: 'anyone', label: 'Anyone globally', desc: '' },
 ];
+const MAX_DOMAIN_REQUIREMENTS = 5;
+const DOMAIN_OPTIONS = [
+  { value: 'fintech', label: 'Fintech' },
+  { value: 'payments', label: 'Payments' },
+  { value: 'banking', label: 'Banking' },
+  { value: 'lending', label: 'Lending' },
+  { value: 'insurance', label: 'Insurance' },
+  { value: 'healthtech', label: 'Healthtech' },
+  { value: 'ecommerce', label: 'Ecommerce' },
+  { value: 'logistics', label: 'Logistics' },
+  { value: 'saas', label: 'SaaS' },
+  { value: 'cybersecurity', label: 'Cybersecurity' },
+  { value: 'ai_infrastructure', label: 'AI infrastructure' },
+  { value: 'developer_tools', label: 'Developer tools' },
+  { value: 'telecom', label: 'Telecom' },
+  { value: 'government', label: 'Government' },
+  { value: 'other', label: 'Other' },
+];
 
 // ---------------------------------------------------------------------------
 // Matching weight configuration — Requirement 36
@@ -81,6 +99,7 @@ export default function NewRolePage() {
     team_size: '',
     required_skills: [] as string[],
     nice_to_have_skills: [] as string[],
+    domain_requirements: [] as Array<{ domain: string; priority: 'primary' | 'secondary'; required: boolean }>,
     private_job_context: '',
     similarity_threshold: 0.60,
   });
@@ -88,8 +107,7 @@ export default function NewRolePage() {
   const [voiceQuestion, setVoiceQuestion] = useState<VoiceQuestion | null>(null);
   const [weightOrder, setWeightOrder] = useState<WeightCriterion['key'][]>(PRESETS[0].order);
   const [formulaConfirmed, setFormulaConfirmed] = useState(false);
-  const [scoringRubric, setScoringRubric] = useState({
-    seniority: 'mid',
+  const [matchingRequirements, setMatchingRequirements] = useState({
     leadership: 'individual',
     trajectory: 'ic_lead',
     scale: 'growth',
@@ -235,6 +253,7 @@ export default function NewRolePage() {
         team_size: form.team_size,
         required_skills: form.required_skills,
         nice_to_have_skills: form.nice_to_have_skills,
+        domain_requirements: form.domain_requirements,
         voice_question: voiceQuestion?.question_text?.trim() ?? '',
         ...(form.private_job_context.trim() ? { private_job_context: form.private_job_context } : {}),
         similarity_threshold: form.similarity_threshold,
@@ -244,7 +263,9 @@ export default function NewRolePage() {
         weight_seniority_signals: weights.seniority_signals,
         weight_trajectory: weights.trajectory,
         matching_formula_confirmed: formulaConfirmed,
-        scoring_rubric: scoringRubric,
+        scale_requirement: matchingRequirements.scale,
+        leadership_requirement: matchingRequirements.leadership,
+        trajectory_requirement: matchingRequirements.trajectory === 'founder' ? 'founder_operator' : matchingRequirements.trajectory,
       };
 
       const res = await fetch(edgeFunctionUrl('role-post'), {
@@ -286,6 +307,17 @@ export default function NewRolePage() {
   // -------------------------------------------------------------------------
   const updateField = (field: string, value: unknown) => {
     setForm(prev => ({ ...prev, [field]: value }));
+  };
+
+  const updateDomainRequirement = (
+    index: number,
+    patch: Partial<{ domain: string; priority: 'primary' | 'secondary'; required: boolean }>
+  ) => {
+    setForm(prev => {
+      const domainRequirements = [...prev.domain_requirements];
+      domainRequirements[index] = { ...domainRequirements[index], ...patch };
+      return { ...prev, domain_requirements: domainRequirements };
+    });
   };
 
   const moveWeight = (index: number, direction: 'up' | 'down') => {
@@ -642,6 +674,70 @@ export default function NewRolePage() {
         />
 
         {/* ----------------------------------------------------------------- */}
+        {/* Domain requirements */}
+        {/* ----------------------------------------------------------------- */}
+        <div className="bg-white border border-gray-200 rounded-xl p-5">
+          <label className="block text-lg font-semibold text-gray-900 mb-1">Relevant domains</label>
+          <p className="text-xs text-gray-500 mb-3">
+            Optional but recommended. These map directly to candidate domain experience and keep domain relevance deterministic.
+          </p>
+          <div className="space-y-3">
+            {form.domain_requirements.map((entry, index) => (
+              <div key={index} className="grid grid-cols-1 md:grid-cols-[1fr_160px_120px_auto] gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">Domain</label>
+                  <select
+                    value={entry.domain}
+                    onChange={(e) => updateDomainRequirement(index, { domain: e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
+                  >
+                    {DOMAIN_OPTIONS.map(domain => <option key={domain.value} value={domain.value}>{domain.label}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">Priority</label>
+                  <select
+                    value={entry.priority}
+                    onChange={(e) => updateDomainRequirement(index, { priority: e.target.value as 'primary' | 'secondary' })}
+                    className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
+                  >
+                    <option value="primary">Primary</option>
+                    <option value="secondary">Secondary</option>
+                  </select>
+                </div>
+                <label className="flex items-center gap-2 pb-2">
+                  <input
+                    type="checkbox"
+                    checked={entry.required}
+                    onChange={(e) => updateDomainRequirement(index, { required: e.target.checked })}
+                  />
+                  <span className="text-sm text-gray-700">Required</span>
+                </label>
+                <button
+                  type="button"
+                  className="bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 rounded-lg px-4 py-2.5 text-sm font-medium"
+                  onClick={() => setForm(prev => ({ ...prev, domain_requirements: prev.domain_requirements.filter((_, entryIndex) => entryIndex !== index) }))}
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+          </div>
+          {form.domain_requirements.length < MAX_DOMAIN_REQUIREMENTS && (
+            <button
+              type="button"
+              className="mt-3 bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 rounded-lg px-4 py-2.5 text-sm font-medium"
+              onClick={() => setForm(prev => ({
+                ...prev,
+                domain_requirements: [...prev.domain_requirements, { domain: 'saas', priority: prev.domain_requirements.length === 0 ? 'primary' : 'secondary', required: prev.domain_requirements.length === 0 }],
+              }))}
+            >
+              Add domain
+            </button>
+          )}
+        </div>
+
+        {/* ----------------------------------------------------------------- */}
         {/* Voice Question section — MANDATORY */}
         {/* ----------------------------------------------------------------- */}
         <div>
@@ -720,29 +816,6 @@ export default function NewRolePage() {
                     </div>
                     <span className="text-[13px] font-medium text-gray-400 w-9 text-right">{RANK_WEIGHTS[index]}%</span>
                   </div>
-                  {/* Rubric selector for seniority_signals */}
-                  {key === 'seniority_signals' && (
-                    <div className="ml-9 mt-1 mb-2">
-                      <span className="text-[10px] uppercase tracking-wider text-gray-400 block mb-1">Ideal level:</span>
-                      <div className="flex gap-1">
-                        {[
-                          { value: 'junior', label: 'Junior 0-2yr' },
-                          { value: 'mid', label: 'Mid 3-5yr' },
-                          { value: 'senior', label: 'Senior 6-9yr' },
-                          { value: 'principal', label: 'Principal 10+yr' },
-                        ].map(opt => (
-                          <button key={opt.value} type="button"
-                            className="px-2.5 py-1 text-xs rounded-full border-none cursor-pointer"
-                            style={{
-                              background: scoringRubric.seniority === opt.value ? 'var(--teal)' : '#F3F4F6',
-                              color: scoringRubric.seniority === opt.value ? 'white' : '#6B7280',
-                            }}
-                            onClick={() => setScoringRubric(prev => ({ ...prev, seniority: opt.value }))}
-                          >{opt.label}</button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                   {/* Rubric selector for scale_match */}
                   {key === 'scale_match' && (
                     <div className="ml-9 mt-1 mb-2">
@@ -757,10 +830,10 @@ export default function NewRolePage() {
                           <button key={opt.value} type="button"
                             className="px-2.5 py-1 text-xs rounded-full border-none cursor-pointer"
                             style={{
-                              background: scoringRubric.scale === opt.value ? 'var(--teal)' : '#F3F4F6',
-                              color: scoringRubric.scale === opt.value ? 'white' : '#6B7280',
+                              background: matchingRequirements.scale === opt.value ? 'var(--teal)' : '#F3F4F6',
+                              color: matchingRequirements.scale === opt.value ? 'white' : '#6B7280',
                             }}
-                            onClick={() => setScoringRubric(prev => ({ ...prev, scale: opt.value }))}
+                            onClick={() => setMatchingRequirements(prev => ({ ...prev, scale: opt.value }))}
                           >{opt.label}</button>
                         ))}
                       </div>
@@ -780,10 +853,10 @@ export default function NewRolePage() {
                           <button key={opt.value} type="button"
                             className="px-2.5 py-1 text-xs rounded-full border-none cursor-pointer"
                             style={{
-                              background: scoringRubric.trajectory === opt.value ? 'var(--teal)' : '#F3F4F6',
-                              color: scoringRubric.trajectory === opt.value ? 'white' : '#6B7280',
+                              background: matchingRequirements.trajectory === opt.value ? 'var(--teal)' : '#F3F4F6',
+                              color: matchingRequirements.trajectory === opt.value ? 'white' : '#6B7280',
                             }}
-                            onClick={() => setScoringRubric(prev => ({ ...prev, trajectory: opt.value }))}
+                            onClick={() => setMatchingRequirements(prev => ({ ...prev, trajectory: opt.value }))}
                           >{opt.label}</button>
                         ))}
                       </div>
@@ -807,10 +880,10 @@ export default function NewRolePage() {
                 <button key={opt.value} type="button"
                   className="px-2.5 py-1 text-xs rounded-full border-none cursor-pointer"
                   style={{
-                    background: scoringRubric.leadership === opt.value ? 'var(--teal)' : '#F3F4F6',
-                    color: scoringRubric.leadership === opt.value ? 'white' : '#6B7280',
+                    background: matchingRequirements.leadership === opt.value ? 'var(--teal)' : '#F3F4F6',
+                    color: matchingRequirements.leadership === opt.value ? 'white' : '#6B7280',
                   }}
-                  onClick={() => setScoringRubric(prev => ({ ...prev, leadership: opt.value }))}
+                  onClick={() => setMatchingRequirements(prev => ({ ...prev, leadership: opt.value }))}
                 >{opt.label}</button>
               ))}
             </div>

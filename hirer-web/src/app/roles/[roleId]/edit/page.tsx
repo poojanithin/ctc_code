@@ -20,6 +20,42 @@ const WHO_CAN_APPLY_OPTIONS = [
   { value: 'same_region', label: 'Same region', desc: 'MENA, South Asia, Europe etc' },
   { value: 'anyone', label: 'Anyone globally', desc: '' },
 ];
+const MAX_DOMAIN_REQUIREMENTS = 5;
+const DOMAIN_OPTIONS = [
+  { value: 'fintech', label: 'Fintech' },
+  { value: 'payments', label: 'Payments' },
+  { value: 'banking', label: 'Banking' },
+  { value: 'lending', label: 'Lending' },
+  { value: 'insurance', label: 'Insurance' },
+  { value: 'healthtech', label: 'Healthtech' },
+  { value: 'ecommerce', label: 'Ecommerce' },
+  { value: 'logistics', label: 'Logistics' },
+  { value: 'saas', label: 'SaaS' },
+  { value: 'cybersecurity', label: 'Cybersecurity' },
+  { value: 'ai_infrastructure', label: 'AI infrastructure' },
+  { value: 'developer_tools', label: 'Developer tools' },
+  { value: 'telecom', label: 'Telecom' },
+  { value: 'government', label: 'Government' },
+  { value: 'other', label: 'Other' },
+];
+const SCALE_OPTIONS = [
+  { value: 'early', label: 'Early stage' },
+  { value: 'growth', label: 'Growth / Series A' },
+  { value: 'series_b', label: 'Series B/C' },
+  { value: 'enterprise', label: 'Enterprise' },
+];
+const LEADERSHIP_LEVEL_OPTIONS = [
+  { value: 'individual', label: 'Individual contributor' },
+  { value: 'tech_lead', label: 'Tech lead / mentoring' },
+  { value: 'manager', label: 'Manager' },
+  { value: 'senior_leader', label: 'Senior leader' },
+];
+const TRAJECTORY_LEVEL_OPTIONS = [
+  { value: 'ic_only', label: 'IC only' },
+  { value: 'ic_lead', label: 'IC to lead' },
+  { value: 'ic_lead_head', label: 'IC to lead/head' },
+  { value: 'founder_operator', label: 'Founder/operator' },
+];
 
 interface Props {
   params: { roleId: string };
@@ -56,6 +92,10 @@ export default function EditRolePage({ params }: Props) {
     team_size: '',
     required_skills: [] as string[],
     nice_to_have_skills: [] as string[],
+    domain_requirements: [] as Array<{ domain: string; priority: 'primary' | 'secondary'; required: boolean }>,
+    scale_requirement: 'growth',
+    leadership_requirement: 'individual',
+    trajectory_requirement: 'ic_lead',
     private_job_context: '',
   });
 
@@ -69,7 +109,7 @@ export default function EditRolePage({ params }: Props) {
 
       const { data: role, error: roleErr } = await supabase
         .from('roles')
-        .select('title,category,week_one,experience_needed,work_preference,city,country,currency,who_can_apply,visa_sponsorship_available,relocation_support_available,salary_min,salary_max,team_size,required_skills,nice_to_have_skills,private_job_context')
+        .select('title,category,week_one,experience_needed,work_preference,city,country,currency,who_can_apply,visa_sponsorship_available,relocation_support_available,salary_min,salary_max,team_size,required_skills,nice_to_have_skills,domain_requirements,scale_requirement,leadership_requirement,trajectory_requirement,private_job_context')
         .eq('id', roleId)
         .single();
 
@@ -95,6 +135,10 @@ export default function EditRolePage({ params }: Props) {
         team_size: role.team_size ?? '',
         required_skills: (role.required_skills ?? []) as string[],
         nice_to_have_skills: (role.nice_to_have_skills ?? []) as string[],
+        domain_requirements: (role.domain_requirements ?? []) as Array<{ domain: string; priority: 'primary' | 'secondary'; required: boolean }>,
+        scale_requirement: role.scale_requirement ?? 'growth',
+        leadership_requirement: role.leadership_requirement ?? 'individual',
+        trajectory_requirement: role.trajectory_requirement ?? 'ic_lead',
         private_job_context: role.private_job_context ?? '',
       });
     } catch {
@@ -108,6 +152,17 @@ export default function EditRolePage({ params }: Props) {
 
   const updateField = (field: string, value: unknown) => {
     setForm(prev => ({ ...prev, [field]: value }));
+  };
+
+  const updateDomainRequirement = (
+    index: number,
+    patch: Partial<{ domain: string; priority: 'primary' | 'secondary'; required: boolean }>
+  ) => {
+    setForm(prev => {
+      const domainRequirements = [...prev.domain_requirements];
+      domainRequirements[index] = { ...domainRequirements[index], ...patch };
+      return { ...prev, domain_requirements: domainRequirements };
+    });
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -137,6 +192,10 @@ export default function EditRolePage({ params }: Props) {
         team_size: form.team_size,
         required_skills: form.required_skills,
         nice_to_have_skills: form.nice_to_have_skills,
+        domain_requirements: form.domain_requirements,
+        scale_requirement: form.scale_requirement,
+        leadership_requirement: form.leadership_requirement,
+        trajectory_requirement: form.trajectory_requirement,
         private_job_context: form.private_job_context.trim(),
       };
 
@@ -427,6 +486,62 @@ export default function EditRolePage({ params }: Props) {
           }}
           max={8}
         />
+
+        {/* Structured matching requirements */}
+        <div className="bg-white border border-gray-200 rounded-xl p-5">
+          <label className="block text-lg font-semibold text-gray-900 mb-1">Structured matching requirements</label>
+          <p className="text-xs text-gray-500 mb-3">These fields map directly to candidate profile fields and refresh unmatched review-queue ranking after save.</p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Scale requirement</label>
+              <select value={form.scale_requirement} onChange={(e) => updateField('scale_requirement', e.target.value)} className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900">
+                {SCALE_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Leadership requirement</label>
+              <select value={form.leadership_requirement} onChange={(e) => updateField('leadership_requirement', e.target.value)} className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900">
+                {LEADERSHIP_LEVEL_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Trajectory requirement</label>
+              <select value={form.trajectory_requirement} onChange={(e) => updateField('trajectory_requirement', e.target.value)} className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900">
+                {TRAJECTORY_LEVEL_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {form.domain_requirements.map((entry, index) => (
+              <div key={index} className="grid grid-cols-1 md:grid-cols-[1fr_160px_120px_auto] gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">Domain</label>
+                  <select value={entry.domain} onChange={(e) => updateDomainRequirement(index, { domain: e.target.value })} className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900">
+                    {DOMAIN_OPTIONS.map(domain => <option key={domain.value} value={domain.value}>{domain.label}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">Priority</label>
+                  <select value={entry.priority} onChange={(e) => updateDomainRequirement(index, { priority: e.target.value as 'primary' | 'secondary' })} className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900">
+                    <option value="primary">Primary</option>
+                    <option value="secondary">Secondary</option>
+                  </select>
+                </div>
+                <label className="flex items-center gap-2 pb-2">
+                  <input type="checkbox" checked={entry.required} onChange={(e) => updateDomainRequirement(index, { required: e.target.checked })} />
+                  <span className="text-sm text-gray-700">Required</span>
+                </label>
+                <button type="button" className="bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 rounded-lg px-4 py-2.5 text-sm font-medium" onClick={() => setForm(prev => ({ ...prev, domain_requirements: prev.domain_requirements.filter((_, entryIndex) => entryIndex !== index) }))}>Remove</button>
+              </div>
+            ))}
+          </div>
+          {form.domain_requirements.length < MAX_DOMAIN_REQUIREMENTS && (
+            <button type="button" className="mt-3 bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 rounded-lg px-4 py-2.5 text-sm font-medium" onClick={() => setForm(prev => ({ ...prev, domain_requirements: [...prev.domain_requirements, { domain: 'saas', priority: prev.domain_requirements.length === 0 ? 'primary' : 'secondary', required: prev.domain_requirements.length === 0 }] }))}>
+              Add domain
+            </button>
+          )}
+        </div>
 
         {/* Actions */}
         <div className="flex gap-3 pt-2">

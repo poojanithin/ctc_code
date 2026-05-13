@@ -33,7 +33,7 @@ import {
   type EligibilityResult,
 } from "./eligibility.ts";
 import { computeRankScore, computeSelectivityScore, type RankingInputs, type RankingResult } from "./ranking.ts";
-import { scoreCandidate, computeMatchPct, DEFAULT_WEIGHTS, type WeightConfig, type DimensionScores, type DimensionWeights, type CandidateData, type RoleData, type ScoringRubric } from "./cv-relevance-scorer.ts";
+import { scoreCandidate, computeMatchPct, DEFAULT_WEIGHTS, type WeightConfig, type DimensionScores, type DimensionWeights, type CandidateData, type RoleData } from "./structured-fit-scorer.ts";
 import { captureException } from "../_shared/sentry.ts";
 import { securityHeaders } from "../_shared/security-headers.ts";
 
@@ -129,6 +129,44 @@ function cosineSimilarity(a: number[], b: number[]): number | null {
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
+const EVIDENCE_STOPWORDS = new Set([
+  "the", "and", "for", "with", "from", "that", "this", "into", "your", "you", "are",
+  "will", "have", "has", "had", "role", "work", "team", "build", "built", "using",
+  "candidate", "company", "product", "system", "systems", "engineer", "engineering",
+]);
+
+function tokenizeEvidence(value: string): Set<string> {
+  return new Set(
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9+#.]+/g, " ")
+      .split(/\s+/)
+      .map((token) => token.trim())
+      .filter((token) => token.length >= 3 && !EVIDENCE_STOPWORDS.has(token))
+  );
+}
+
+function computeEvidenceSimilarity(role: RoleEligibilityData, candidate: CandidateEligibilityData): number {
+  const roleText = [
+    role.week_one,
+    (role as RoleEligibilityData & { private_job_context?: string | null }).private_job_context,
+  ].filter(Boolean).join(" ");
+  const candidateProjects = ((candidate as CandidateEligibilityData & { extracted_projects?: unknown }).extracted_projects as Array<{ description?: string; scale?: string | null }>) ?? [];
+  const candidateText = candidateProjects
+    .map((project) => [project.description, project.scale].filter(Boolean).join(" "))
+    .join(" ");
+
+  const roleTokens = tokenizeEvidence(roleText);
+  const candidateTokens = tokenizeEvidence(candidateText);
+  if (!roleTokens.size || !candidateTokens.size) return 0;
+
+  let overlap = 0;
+  for (const token of roleTokens) {
+    if (candidateTokens.has(token)) overlap += 1;
+  }
+  return Math.min(overlap / Math.min(roleTokens.size, candidateTokens.size), 1);
+}
+
 // ---------------------------------------------------------------------------
 // Audit logging
 // ---------------------------------------------------------------------------
@@ -174,7 +212,7 @@ async function fetchRole(
 ): Promise<RoleEligibilityData | null> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, pending_required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, jd_embedding_status, similarity_threshold, scoring_rubric")
+    .select("id, category, required_skills, pending_required_skills, nice_to_have_skills, pending_nice_to_have_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, jd_embedding_status, similarity_threshold, domain_requirements, scale_requirement, leadership_requirement, trajectory_requirement")
     .eq("id", roleId)
     .eq("is_active", true)
     .single();
@@ -189,7 +227,7 @@ async function fetchActiveRoles(
 ): Promise<RoleEligibilityData[]> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, pending_required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, jd_embedding_status, similarity_threshold, scoring_rubric")
+    .select("id, category, required_skills, pending_required_skills, nice_to_have_skills, pending_nice_to_have_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, jd_embedding_status, similarity_threshold, domain_requirements, scale_requirement, leadership_requirement, trajectory_requirement")
     .eq("is_active", true);
 
   if (error || !data) return [];
@@ -204,7 +242,7 @@ async function fetchCandidate(
   const { data, error } = await serviceClient
     .from("candidates")
     .select(
-      "id, role_category, skills, pending_skills, work_preference, city, country, region, location_flexibility, requires_visa_sponsorship, years_experience, profile_complete, last_active_at, selectivity_score, cv_cooldown_until, extracted_projects, extracted_scale, extracted_experience_timeline, embedding, embedding_status, leadership_signals"
+      "id, role_category, skills, pending_skills, secondary_skills, pending_secondary_skills, work_preference, city, country, region, location_flexibility, requires_visa_sponsorship, years_experience, profile_complete, last_active_at, selectivity_score, cv_cooldown_until, extracted_projects, extracted_experience_timeline, embedding, embedding_status, domain_experience, scale_experience, leadership_level, trajectory_level"
     )
     .eq("id", candidateId)
     .eq("is_active", true)
@@ -282,9 +320,7 @@ function applyCandidateSnapshot(
       ? snapshot.embedding_status
       : candidate.embedding_status,
     extracted_projects: snapshot.extracted_projects,
-    extracted_scale: snapshot.extracted_scale,
     extracted_experience_timeline: snapshot.extracted_experience_timeline,
-    leadership_signals: snapshot.leadership_signals,
   } as CandidateEligibilityData;
 }
 
@@ -351,7 +387,7 @@ async function upsertReviewQueueEntry(
       voice_score: rankingInputs.voice_score,
       selectivity_score: ranking.components.selectivity_score,
       profile_completeness: ranking.components.profile_completeness,
-      cv_relevance_score: ranking.components.cv_relevance_score,
+      structured_fit_score: ranking.components.structured_fit_score,
       last_active_at: lastActiveAt,
       updated_at: new Date().toISOString(),
     },
@@ -385,7 +421,7 @@ async function reRankQueue(
   const { data: entries, error: fetchError } = await serviceClient
     .from("review_queue")
     .select(
-      "id, candidate_id, skills_overlap_count, mcq_score, voice_score, selectivity_score, profile_completeness, cv_relevance_score, last_active_at"
+      "id, candidate_id, skills_overlap_count, mcq_score, voice_score, selectivity_score, profile_completeness, structured_fit_score, last_active_at"
     )
     .eq("role_id", roleId);
 
@@ -427,7 +463,7 @@ async function reRankQueue(
     voice_score: number | null;
     selectivity_score: number | null;
     profile_completeness: number | null;
-    cv_relevance_score: number | null;
+    structured_fit_score: number | null;
     last_active_at: string;
   }) => {
     const inputs: RankingInputs = {
@@ -442,7 +478,7 @@ async function reRankQueue(
         ? entry.profile_completeness >= 1.0
         : false,
       last_active_at: entry.last_active_at,
-      cv_relevance_score: entry.cv_relevance_score,
+      structured_fit_score: entry.structured_fit_score,
     };
     const result = computeRankScore(inputs, now);
     return { id: entry.id, candidate_id: entry.candidate_id, rank_score: result.rank_score };
@@ -577,8 +613,7 @@ async function processPair(
   const { yesCount, totalSeen } = await fetchSelectivityData(serviceClient, candidate.id);
   const selectivityScore = computeSelectivityScore(yesCount, totalSeen);
 
-  // Compute CV relevance score via deterministic rules engine (Requirement 36.6)
-  // Uses scoring_rubric from role and structured candidate data
+  // Compute deterministic structured fit score.
   const roleWeights: DimensionWeights = {
     domain_relevance: (role as unknown as Record<string, number>).weight_domain_relevance ?? DEFAULT_WEIGHTS.weight_domain_relevance,
     skills_depth: (role as unknown as Record<string, number>).weight_skills_depth ?? DEFAULT_WEIGHTS.weight_skills_depth,
@@ -589,31 +624,42 @@ async function processPair(
 
   const candidateData: CandidateData = {
     skills: [...(candidateForMatch.skills ?? []), ...((candidateForMatch as CandidateEligibilityData & { pending_skills?: string[] }).pending_skills ?? [])],
+    secondary_skills: [
+      ...(((candidateForMatch as CandidateEligibilityData & { secondary_skills?: string[] }).secondary_skills) ?? []),
+      ...(((candidateForMatch as CandidateEligibilityData & { pending_secondary_skills?: string[] }).pending_secondary_skills) ?? []),
+    ],
     years_experience: candidateForMatch.years_experience ?? '',
-    extracted_scale: (candidateForMatch as CandidateEligibilityData & { extracted_scale?: string | null }).extracted_scale ?? null,
+    scale_experience: (candidateForMatch as CandidateEligibilityData & { scale_experience?: string | null }).scale_experience ?? null,
     extracted_experience_timeline: ((candidateForMatch as CandidateEligibilityData & { extracted_experience_timeline?: unknown }).extracted_experience_timeline as Array<{ domain: string; years: number }>) ?? [],
-    leadership_signals: (candidateForMatch as CandidateEligibilityData & { leadership_signals?: CandidateData['leadership_signals'] }).leadership_signals ?? {
-      team_size_managed: 0, hired_team: false, cross_functional: false,
-      budget_ownership: false, mentoring: false, stakeholder_management: false,
-    },
+    domain_experience: ((candidateForMatch as CandidateEligibilityData & { domain_experience?: unknown }).domain_experience as Array<{ domain: string; years: number }>) ?? [],
+    leadership_level: (candidateForMatch as CandidateEligibilityData & { leadership_level?: string }).leadership_level ?? 'individual',
+    trajectory_level: (candidateForMatch as CandidateEligibilityData & { trajectory_level?: string }).trajectory_level ?? 'ic_only',
   };
 
   const roleData: RoleData = {
     required_skills: [...(role.required_skills ?? []), ...((role as RoleEligibilityData & { pending_required_skills?: string[] }).pending_required_skills ?? [])],
-    scoring_rubric: ((role as unknown as Record<string, unknown>).scoring_rubric as ScoringRubric) ?? { seniority: 'mid', leadership: 'individual', trajectory: 'ic_lead', scale: 'growth' },
+    nice_to_have_skills: [
+      ...(((role as RoleEligibilityData & { nice_to_have_skills?: string[] }).nice_to_have_skills) ?? []),
+      ...(((role as RoleEligibilityData & { pending_nice_to_have_skills?: string[] }).pending_nice_to_have_skills) ?? []),
+    ],
+    experience_needed: role.experience_needed ?? '3-5',
+    domain_requirements: ((role as unknown as Record<string, unknown>).domain_requirements as Array<{ domain: string; priority: "primary" | "secondary"; required: boolean }>) ?? [],
+    scale_requirement: ((role as unknown as Record<string, unknown>).scale_requirement as string) ?? 'growth',
+    leadership_requirement: ((role as unknown as Record<string, unknown>).leadership_requirement as string) ?? 'individual',
+    trajectory_requirement: ((role as unknown as Record<string, unknown>).trajectory_requirement as string) ?? 'ic_lead',
   };
 
   const dimensionScores = scoreCandidate(candidateData, roleData);
   const matchPct = computeMatchPct(dimensionScores, roleWeights);
   // Normalize to 0-1 for the ranking formula
-  const cvRelevanceScore = matchPct / 100;
+  const structuredFitScore = matchPct / 100;
 
   // Compute experience match score (1.0 = exact, 0.5 = within 1 band, 0.0 = outside)
   const { experienceBandIndex } = await import("./eligibility.ts");
   const candidateBandIdx = experienceBandIndex(candidateForMatch.years_experience);
   const roleBandIdx = experienceBandIndex(role.experience_needed);
-  const bandDiff = Math.abs(candidateBandIdx - roleBandIdx);
-  const experienceMatchScore = bandDiff === 0 ? 1.0 : bandDiff === 1 ? 0.5 : 0.0;
+  const bandDiff = roleBandIdx - candidateBandIdx;
+  const experienceMatchScore = candidateBandIdx >= roleBandIdx ? 1.0 : bandDiff === 1 ? 0.5 : 0.0;
 
   // Category match score
   const categoryMatchScore = candidateForMatch.role_category.toLowerCase() === role.category.toLowerCase() ? 1.0 : 0.0;
@@ -625,6 +671,8 @@ async function processPair(
     (role as RoleEligibilityData & { relocation_support_available?: boolean }).relocation_support_available === true
       ? 0.05
       : 0.0;
+
+  const evidenceSimilarityScore = computeEvidenceSimilarity(role, candidateForMatch);
 
   // Build ranking inputs
   const rankingInputs: RankingInputs = {
@@ -640,10 +688,11 @@ async function processPair(
     selectivity_score: selectivityScore,
     profile_complete: candidateForMatch.profile_complete,
     last_active_at: candidateForMatch.last_active_at,
-    cv_relevance_score: cvRelevanceScore,
+    structured_fit_score: structuredFitScore,
     experience_match_score: experienceMatchScore,
     category_match_score: categoryMatchScore,
     relocation_boost: relocationBoost,
+    evidence_similarity_score: evidenceSimilarityScore,
   };
 
   let ranking: RankingResult | null = null;
@@ -672,6 +721,9 @@ async function processPair(
         score_skills_depth: dimensionScores.skills_depth,
         score_seniority_signals: dimensionScores.seniority_signals,
         score_trajectory: dimensionScores.trajectory,
+        score_leadership: dimensionScores.leadership,
+        score_reasoning: dimensionScores.reasoning,
+        evidence_similarity_score: evidenceSimilarityScore,
       })
       .eq("role_id", eligibility.role_id)
       .eq("candidate_id", eligibility.candidate_id);
@@ -702,17 +754,17 @@ async function processPair(
         selectivity_score: rankingInputs.selectivity_score,
         profile_complete: rankingInputs.profile_complete,
         last_active_at: rankingInputs.last_active_at,
-        cv_relevance_score: rankingInputs.cv_relevance_score ?? 0.5,
+        structured_fit_score: rankingInputs.structured_fit_score ?? 0.5,
+        evidence_similarity_score: rankingInputs.evidence_similarity_score ?? 0,
         // private_job_context_used: true/false — content never logged (Req 27.10)
         private_job_context_used: !!(role as RoleEligibilityData & { private_job_context?: string | null }).private_job_context,
       },
-      // CV relevance breakdown — Requirement 36.9
-      cv_relevance_breakdown: {
+      // Structured fit breakdown — Requirement 36.9
+      structured_fit_breakdown: {
         dimension_scores: dimensionScores,
         weights_used: roleWeights,
         match_pct: matchPct,
         claude_used: false,
-        scoring_rubric: roleData.scoring_rubric,
       },
       ranking_result: ranking
         ? {

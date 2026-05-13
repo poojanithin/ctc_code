@@ -32,7 +32,7 @@ supabase/               Backend: PostgreSQL, Auth, Storage, Edge Functions, Real
 - **Frontend (Candidates)** -- React Native with Expo, react-native-deck-swiper
 - **Frontend (Hirers)** -- Next.js 14 (App Router)
 - **Backend** -- Supabase (PostgreSQL, Auth, Storage, Realtime, Edge Functions on Deno)
-- **AI** -- Anthropic Claude (CV extraction, voice scoring, CV relevance scoring with deterministic settings)
+- **AI** -- Anthropic Claude (CV extraction, voice scoring with deterministic settings)
 - **Transcription** -- Deepgram Nova-2
 - **Notifications** -- Expo Push, SendGrid
 - **Testing** -- Jest, fast-check (PBT), Playwright, Maestro
@@ -236,9 +236,8 @@ GitHub Actions runs automatically on push to main and pull requests:
 | `mcq-tab-flag` | Record tab-switch events during MCQ |
 | `voice-upload` | Upload voice recording, enqueue scoring job |
 | `voice-scorer` | Transcribe (Deepgram) + score (Claude), update assessment |
-| `matching-engine` | Eligibility check, CV relevance scoring, weighted ranking |
+| `matching-engine` | Eligibility check, deterministic structured fit scoring, weighted ranking |
 | `notification-worker` | Push and email notifications (15 event types) |
-| `question-bank` | CRUD for MCQ and voice questions |
 | `relay-handler` | SendGrid Inbound Parse for masked email relay |
 | `assessment-report` | Candidate reports technical issues during assessment |
 | `application-withdraw` | Candidate withdraws an application |
@@ -254,17 +253,17 @@ GitHub Actions runs automatically on push to main and pull requests:
 
 ```
 rank_score = (
-  skills_overlap    * 0.35 +
-  mcq_score         * 0.25 +
-  voice_score       * 0.20 +
-  cv_relevance      * 0.10 +
-  selectivity       * 0.05 +
-  profile_complete  * 0.03 +
-  recency           * 0.02
+  skills_overlap    * 0.44 +
+  mcq_score         * 0.31 +
+  structured_fit    * 0.12 +
+  selectivity       * 0.06 +
+  profile_complete  * 0.04 +
+  recency           * 0.03 +
+  evidence_similarity_tiebreaker * 0.02
 )
 ```
 
-CV relevance uses a five-criterion rubric scored by Claude (domain relevance, scale match, skills depth, seniority signals, trajectory) with per-role configurable weights.
+Structured fit uses deterministic candidate-role dimensions: domain relevance, scale match, skills depth, seniority signals, trajectory, and leadership. Evidence similarity is a small tie-breaker between role evidence and candidate impact examples.
 
 ## Design Principles
 

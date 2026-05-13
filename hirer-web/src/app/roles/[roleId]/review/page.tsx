@@ -22,10 +22,10 @@ interface ReviewCandidate {
   voice_score: number | null;
   profile_completeness: number | null;
   extracted_projects: Array<{ description: string; scale: string | null }>;
-  extracted_scale: string | null;
+  scale_experience: string | null;
   integrity_score: string | null; // Requirement 33.13
-  // CV relevance criterion scores — Requirement 36.12
-  cv_relevance_score: number | null;
+  // Structured matching criterion scores — Requirement 36.12
+  structured_fit_score: number | null;
   score_domain_relevance: number | null;
   score_scale_match: number | null;
   score_skills_depth: number | null;
@@ -33,27 +33,24 @@ interface ReviewCandidate {
   score_trajectory: number | null;
 }
 
-/**
- * Compute an overall match score (0–100%) from the ranking components
- * stored in review_queue. Mirrors the matching engine's weighted formula.
- *
- * weights: skills 35%, mcq 25%, voice 20%, profile 10%, (selectivity+recency 10% — not available here, default 0.5)
- */
-function computeMatchScore(candidate: ReviewCandidate, maxSkillsOverlap = 8): number {
-  const skillsNorm = Math.min(candidate.skills_overlap_count / maxSkillsOverlap, 1);
-  const mcqNorm = candidate.mcq_score != null ? candidate.mcq_score / 100 : 0;
-  const voiceNorm = candidate.voice_score != null ? candidate.voice_score / 10 : 0;
-  const profileNorm = candidate.profile_completeness ?? 0;
-  const defaultNorm = 0.5; // selectivity + recency default
+function computeMatchScore(candidate: ReviewCandidate): number {
+  if (candidate.structured_fit_score != null && candidate.structured_fit_score > 0) {
+    return Math.round(candidate.structured_fit_score * 100);
+  }
 
-  const score =
-    skillsNorm * 0.35 +
-    mcqNorm * 0.25 +
-    voiceNorm * 0.20 +
-    profileNorm * 0.10 +
-    defaultNorm * 0.10;
+  const dims = [
+    candidate.score_domain_relevance,
+    candidate.score_scale_match,
+    candidate.score_skills_depth,
+    candidate.score_seniority_signals,
+    candidate.score_trajectory,
+  ].filter((d): d is number => d != null);
 
-  return Math.round(score * 100);
+  if (dims.length > 0) {
+    return Math.round(dims.reduce((sum, score) => sum + score, 0) / dims.length);
+  }
+
+  return 0;
 }
 
 function matchScoreColor(score: number): string {
@@ -63,8 +60,8 @@ function matchScoreColor(score: number): string {
 }
 
 // Background match label — Requirement 36.12
-function getBackgroundMatchLabel(cvRelevanceScore: number | null): { label: string; colorClass: string; bgClass: string } {
-  const score = cvRelevanceScore ?? 0.5;
+function getBackgroundMatchLabel(structuredFitScore: number | null): { label: string; colorClass: string; bgClass: string } {
+  const score = structuredFitScore ?? 0.5;
   if (score >= 0.7) return { label: 'Strong background match', colorClass: 'text-green-600', bgClass: 'bg-green-100' };
   if (score >= 0.4) return { label: 'Relevant background', colorClass: 'text-amber-800', bgClass: 'bg-amber-50' };
   return { label: 'Limited background match', colorClass: 'text-red-600', bgClass: 'bg-red-50' };
@@ -141,7 +138,7 @@ export default function CandidateReviewPage({ params }: Props) {
       // Fetch review queue for this role (unreviewed candidates)
       const { data: queueData, error: qErr } = await supabase
         .from('review_queue')
-        .select('id,candidate_id,skills_overlap_count,mcq_score,voice_score,profile_completeness,cv_relevance_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory')
+        .select('id,candidate_id,skills_overlap_count,mcq_score,voice_score,profile_completeness,structured_fit_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory')
         .eq('role_id', roleId)
         .eq('hirer_reviewed', false)
         .order('rank', { ascending: true })
@@ -152,7 +149,7 @@ export default function CandidateReviewPage({ params }: Props) {
       // Enrich with candidate profile data (no identity fields — Req 12.2)
       const enriched = await Promise.all((queueData ?? []).map(async (entry) => {
         const [{ data: candidate }, { data: assessment }, { data: application }] = await Promise.all([
-          supabase.from('candidates').select('skills,years_experience,city,work_preference,extracted_projects,extracted_scale').eq('id', entry.candidate_id).single(),
+          supabase.from('candidates').select('skills,years_experience,city,work_preference,extracted_projects,scale_experience').eq('id', entry.candidate_id).single(),
           supabase.from('assessments').select('voice_summary,integrity_score').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
           supabase.from('applications').select('id').eq('candidate_id', entry.candidate_id).eq('role_id', roleId).single(),
         ]);
@@ -170,9 +167,9 @@ export default function CandidateReviewPage({ params }: Props) {
           voice_score: entry.voice_score,
           profile_completeness: entry.profile_completeness,
           extracted_projects: (candidate?.extracted_projects ?? []) as Array<{ description: string; scale: string | null }>,
-          extracted_scale: candidate?.extracted_scale ?? null,
+          scale_experience: candidate?.scale_experience ?? null,
           integrity_score: (assessment as { integrity_score?: string | null } | null)?.integrity_score ?? null,
-          cv_relevance_score: (entry as { cv_relevance_score?: number | null }).cv_relevance_score ?? null,
+          structured_fit_score: (entry as { structured_fit_score?: number | null }).structured_fit_score ?? null,
           score_domain_relevance: (entry as { score_domain_relevance?: number | null }).score_domain_relevance ?? null,
           score_scale_match: (entry as { score_scale_match?: number | null }).score_scale_match ?? null,
           score_skills_depth: (entry as { score_skills_depth?: number | null }).score_skills_depth ?? null,
@@ -272,8 +269,8 @@ export default function CandidateReviewPage({ params }: Props) {
             <div className="flex justify-between items-center mb-5 pb-4 border-b border-gray-100">
               <span className="text-[13px] font-semibold text-gray-500 uppercase tracking-wide">Match score</span>
               <div className="flex flex-col items-end gap-1">
-                <span className={`text-white font-bold text-xl rounded-lg px-3 py-0.5 ${matchScoreColor(computeMatchScore(candidate, roleSkills.required.length || 8))}`}>
-                  {computeMatchScore(candidate, roleSkills.required.length || 8)}%
+                <span className={`text-white font-bold text-xl rounded-lg px-3 py-0.5 ${matchScoreColor(computeMatchScore(candidate))}`}>
+                  {computeMatchScore(candidate)}%
                 </span>
                 <span className="text-xs text-gray-400">
                   {(() => {
@@ -299,10 +296,10 @@ export default function CandidateReviewPage({ params }: Props) {
             </div>
 
             {/* Background match label and top criteria — Requirement 36.12 */}
-            {candidate.cv_relevance_score !== null && (
+            {candidate.structured_fit_score !== null && (
               <div className="mb-4">
-                <span className={`inline-block rounded-full px-3 py-1 text-[13px] font-semibold ${getBackgroundMatchLabel(candidate.cv_relevance_score).bgClass} ${getBackgroundMatchLabel(candidate.cv_relevance_score).colorClass}`}>
-                  {getBackgroundMatchLabel(candidate.cv_relevance_score).label}
+                <span className={`inline-block rounded-full px-3 py-1 text-[13px] font-semibold ${getBackgroundMatchLabel(candidate.structured_fit_score).bgClass} ${getBackgroundMatchLabel(candidate.structured_fit_score).colorClass}`}>
+                  {getBackgroundMatchLabel(candidate.structured_fit_score).label}
                 </span>
                 {getTopTwoCriteria(candidate).length > 0 && (
                   <p className="text-xs text-gray-500 mt-1.5">
@@ -330,10 +327,10 @@ export default function CandidateReviewPage({ params }: Props) {
             )}
 
             {/* Project highlights — Requirement 23.10, no company names */}
-            {candidate.extracted_scale && (
+            {candidate.scale_experience && (
               <div className="mb-5">
                 <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide m-0 mb-2">Largest system built</p>
-                <p className="text-sm text-gray-700 leading-relaxed m-0">{candidate.extracted_scale}</p>
+                <p className="text-sm text-gray-700 leading-relaxed m-0">{candidate.scale_experience}</p>
               </div>
             )}
 

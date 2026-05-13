@@ -74,7 +74,7 @@ interface CVExtractOutput {
   experience_timeline: Array<{ domain: string; years: number }>;
   tech_stack: string[];
   largest_scale: string | null;
-  leadership_signals: LeadershipSignals;
+  leadership_evidence: LeadershipSignals;
 }
 
 /** Returned for mode=onboarding (Requirement 24) — full profile fields */
@@ -192,7 +192,7 @@ function validateCVExtractOutput(raw: unknown): CVExtractOutput | null {
     experience_timeline: obj.experience_timeline as Array<{ domain: string; years: number }>,
     tech_stack: obj.tech_stack as string[],
     largest_scale: obj.largest_scale as string | null,
-    leadership_signals: validateLeadershipSignals(obj.leadership_signals),
+    leadership_evidence: validateLeadershipSignals(obj.leadership_evidence),
   };
 }
 
@@ -229,6 +229,23 @@ function validateCVOnboardingOutput(raw: unknown): CVOnboardingOutput | null {
   };
 }
 
+function normaliseScaleExperience(value: string | null): string | null {
+  const text = (value ?? "").toLowerCase();
+  if (!text) return null;
+  if (text.includes("enterprise") || /[1-9]\d{3,}/.test(text)) return "enterprise";
+  if (text.includes("series b") || text.includes("series c") || /[1-9]\d{2}/.test(text)) return "series_b";
+  if (text.includes("series a") || text.includes("growth") || text.includes("startup") || /\d{2}/.test(text)) return "growth";
+  return "early";
+}
+
+function inferLeadershipLevel(signals: LeadershipSignals): string {
+  const teamSize = Math.max(signals.team_size_managed || 0, 0);
+  if (teamSize >= 8 && (signals.hired_team || signals.budget_ownership || signals.stakeholder_management)) return "senior_leader";
+  if (teamSize >= 4 && (signals.hired_team || signals.stakeholder_management || signals.mentoring)) return "manager";
+  if (teamSize >= 1 || signals.cross_functional || signals.mentoring) return "tech_lead";
+  return "individual";
+}
+
 // ---------------------------------------------------------------------------
 // Claude extraction prompts
 // ---------------------------------------------------------------------------
@@ -241,7 +258,7 @@ const UPDATE_PROMPT = `You are a CV data extractor. Extract only the following f
 - largest_scale: the biggest system built in one line, or null if not mentioned
 
 Also extract leadership signals as a JSON object:
-- leadership_signals: {
+- leadership_evidence: {
     "team_size_managed": <integer — largest team directly managed or led. Count only direct reports, not org size. 0 if none.>,
     "hired_team": <boolean — did they build or grow a team through hiring?>,
     "cross_functional": <boolean — did they lead or coordinate across multiple functions (product, design, sales, marketing, ops)?>,
@@ -271,7 +288,7 @@ const ONBOARDING_PROMPT = `You are a CV data extractor for a bias-free hiring pl
 - largest_scale: the single largest system built, one line or null
 
 Also extract leadership signals as a JSON object:
-- leadership_signals: {
+- leadership_evidence: {
     "team_size_managed": <integer — largest team directly managed or led. Count only direct reports, not org size. 0 if none.>,
     "hired_team": <boolean — did they build or grow a team through hiring?>,
     "cross_functional": <boolean — did they lead or coordinate across multiple functions (product, design, sales, marketing, ops)?>,
@@ -745,9 +762,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const updatePayload: Record<string, unknown> = {
       cv_version: currentCvVersion + 1,
       extracted_projects: extracted.projects,
-      extracted_scale: extracted.largest_scale ?? null,
+      scale_experience: normaliseScaleExperience(extracted.largest_scale ?? null),
       extracted_experience_timeline: extracted.experience_timeline,
-      leadership_signals: extracted.leadership_signals,
+      leadership_level: inferLeadershipLevel(extracted.leadership_evidence),
       updated_at: now.toISOString(),
     };
     if (cooldownUntil) updatePayload.cv_cooldown_until = cooldownUntil;
@@ -776,4 +793,3 @@ Deno.serve(async (req: Request): Promise<Response> => {
     200
   );
 });
-
