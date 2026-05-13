@@ -38,6 +38,7 @@ export async function middleware(request: NextRequest) {
   const path = request.nextUrl.pathname
   const isAuthPath = path === '/auth' || path.startsWith('/auth/')
   const isCandidatePath = path === '/candidate' || path.startsWith('/candidate/')
+  const isAdminPath = path === '/admin' || path.startsWith('/admin/')
   const isPublicPath = path === '/' || path.startsWith('/_next') || path.startsWith('/api/auth') || path.startsWith('/review/') || isCandidatePath
   const isPendingPath = path === '/pending'
   const isOnboardingPath = path === '/onboarding'
@@ -52,9 +53,13 @@ export async function middleware(request: NextRequest) {
   if (user && path === '/auth') {
     const { data: profile } = await supabase
       .from('profiles')
-      .select('account_type')
+      .select('account_type,deactivated_at')
       .eq('auth_user_id', user.id)
       .single()
+
+    if (profile?.deactivated_at) {
+      return supabaseResponse
+    }
 
     if (profile?.account_type === 'candidate') {
       const url = request.nextUrl.clone()
@@ -71,13 +76,44 @@ export async function middleware(request: NextRequest) {
     }
   }
 
+  if (user && isAdminPath) {
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('account_type,deactivated_at')
+      .eq('auth_user_id', user.id)
+      .single()
+
+    if (profile?.deactivated_at) {
+      const url = request.nextUrl.clone()
+      url.pathname = '/auth'
+      url.search = '?deactivated=true'
+      return NextResponse.redirect(url)
+    }
+
+    if (profile?.account_type !== 'admin') {
+      const url = request.nextUrl.clone()
+      url.pathname = profile?.account_type === 'candidate' ? '/candidate' : '/dashboard'
+      url.search = ''
+      return NextResponse.redirect(url)
+    }
+
+    return supabaseResponse
+  }
+
   // Account-type gate: protected hirer routes require a hirer/admin profile.
   if (user && !isAuthPath && !isPublicPath && !isPendingPath && !path.startsWith('/auth/')) {
     const { data: profile } = await supabase
       .from('profiles')
-      .select('account_type')
+      .select('account_type,deactivated_at')
       .eq('auth_user_id', user.id)
       .single()
+
+    if (profile?.deactivated_at) {
+      const url = request.nextUrl.clone()
+      url.pathname = '/auth'
+      url.search = '?deactivated=true'
+      return NextResponse.redirect(url)
+    }
 
     if (!profile || !['hirer', 'admin'].includes(profile.account_type)) {
       const url = request.nextUrl.clone()

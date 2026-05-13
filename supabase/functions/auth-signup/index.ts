@@ -77,6 +77,40 @@ function corsHeaders(): Record<string, string> {
   };
 }
 
+async function notifyHirerSignupPending(input: {
+  hirer_email: string;
+  company_name: string;
+  company_size: string;
+  industry: string;
+}): Promise<void> {
+  const notificationWorkerUrl = `${SUPABASE_URL}/functions/v1/notification-worker`;
+
+  try {
+    const response = await fetch(notificationWorkerUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+      body: JSON.stringify({
+        event: "hirer_signup_pending",
+        ...input,
+      }),
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      console.error(
+        `notification-worker hirer_signup_pending failed (status ${response.status}):`,
+        text
+      );
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("notification-worker hirer_signup_pending error:", message);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
@@ -208,6 +242,13 @@ async function handleOAuthComplete(body: OAuthCompleteBody): Promise<Response> {
     captureException(insertError, { functionName: 'auth-signup' });
     return jsonResponse({ error: "Failed to save company details." }, 500);
   }
+
+  await notifyHirerSignupPending({
+    hirer_email: contactEmail,
+    company_name,
+    company_size,
+    industry,
+  });
 
   return jsonResponse({ message: "Company details saved." }, 200);
 }

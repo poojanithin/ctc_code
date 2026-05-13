@@ -79,6 +79,14 @@ export default function AuthPage() {
         window.history.replaceState({}, '', window.location.pathname);
       }
 
+      if (params.get('deactivated') === 'true') {
+        setTab('login');
+        setError('This account is deactivated. Contact CutTheCrapp support if you think this is a mistake.');
+        void supabase.auth.signOut();
+        window.history.replaceState({}, '', window.location.pathname);
+        return;
+      }
+
       // Read error from URL hash (Supabase puts auth errors there)
       const hash = window.location.hash.substring(1);
       if (hash) {
@@ -108,9 +116,15 @@ export default function AuthPage() {
 
         const { data: profile } = await supabase
           .from('profiles')
-          .select('account_type')
+          .select('account_type,deactivated_at')
           .eq('auth_user_id', session.user.id)
           .maybeSingle();
+
+        if (profile?.deactivated_at) {
+          await supabase.auth.signOut();
+          setError('This account is deactivated. Contact CutTheCrapp support if you think this is a mistake.');
+          return;
+        }
 
         const existingType = profile?.account_type as AccountType | 'admin' | undefined;
         if (existingType === 'candidate') {
