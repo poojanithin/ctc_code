@@ -126,7 +126,8 @@ async function regenerateRoleEmbedding(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
     },
     body: JSON.stringify({
       text: embeddingText,
@@ -139,8 +140,17 @@ async function regenerateRoleEmbedding(
   });
 
   if (!res.ok) {
-    const body = await res.json().catch(() => ({})) as { error?: string };
-    return { ok: false, error: body.error ?? "Failed to generate role embedding." };
+    const text = await res.text().catch(() => "");
+    let body: { error?: string } = {};
+    try {
+      body = text ? JSON.parse(text) as { error?: string } : {};
+    } catch {
+      body = {};
+    }
+    return {
+      ok: false,
+      error: body.error ?? `embed-text failed with status ${res.status}${text ? `: ${text.slice(0, 240)}` : ""}`,
+    };
   }
 
   return { ok: true, sourceHash };

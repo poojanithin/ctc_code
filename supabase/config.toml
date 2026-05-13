@@ -94,6 +94,12 @@ enabled = true
 policy = "oneshot"
 inspector_port = 8083
 
+[functions.embed-text]
+verify_jwt = false
+
+[functions.matching-engine]
+verify_jwt = false
+
 [analytics]
 enabled = true
 port = 54327

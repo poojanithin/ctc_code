@@ -902,10 +902,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // Prevents external abuse (e.g., passing arbitrary candidate_id).
   // -------------------------------------------------------------------------
   const authHeader = req.headers.get("Authorization");
+  const apiKeyHeader = req.headers.get("apikey");
   const expectedKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
   
   let authorized = false;
-  if (authHeader && expectedKey && authHeader.includes(expectedKey)) {
+  if (expectedKey && (apiKeyHeader === expectedKey || (authHeader && authHeader.includes(expectedKey)))) {
     authorized = true;
   }
   // Fallback: check if the JWT in the header has role=service_role

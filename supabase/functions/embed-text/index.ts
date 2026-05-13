@@ -74,10 +74,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   // Validate service-role authorization — only internal calls allowed
   const authHeader = req.headers.get("Authorization");
+  const apiKeyHeader = req.headers.get("apikey");
   const expectedKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
   
   let authorized = false;
-  if (authHeader && expectedKey && authHeader.includes(expectedKey)) {
+  if (expectedKey && (apiKeyHeader === expectedKey || (authHeader && authHeader.includes(expectedKey)))) {
     authorized = true;
   }
   if (!authorized && authHeader) {
