@@ -12,6 +12,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { securityHeaders } from "../_shared/security-headers.ts";
+import { EMBEDDING_DOCUMENT_VERSION, EMBEDDING_MODEL_VERSION } from "../_shared/embedding-documents.ts";
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -96,14 +97,21 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: "OPENAI_API_KEY not configured." }, 500);
   }
 
-  let body: { text: string; target_table: string; target_id: string; column: string };
+  let body: {
+    text: string;
+    target_table: string;
+    target_id: string;
+    column: string;
+    source_hash?: string;
+    document_version?: number;
+  };
   try {
     body = await req.json();
   } catch {
     return jsonResponse({ error: "Invalid JSON body." }, 400);
   }
 
-  const { text, target_table, target_id, column } = body;
+  const { text, target_table, target_id, column, source_hash } = body;
 
   if (!text || typeof text !== "string" || text.trim().length === 0) {
     return jsonResponse({ error: "text must be a non-empty string." }, 400);
@@ -117,6 +125,25 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const allowedColumns = ALLOWED_TARGETS[target_table];
   if (!allowedColumns || !allowedColumns.includes(column)) {
     return jsonResponse({ error: `Invalid target: ${target_table}.${column}` }, 400);
+  }
+
+  const serviceClient = getServiceClient();
+  const documentVersion = Number.isFinite(body.document_version)
+    ? Number(body.document_version)
+    : EMBEDDING_DOCUMENT_VERSION;
+
+  async function markFailed(message: string): Promise<void> {
+    const failurePayload: Record<string, unknown> = {};
+    if (target_table === "candidates") {
+      failurePayload.embedding_status = "failed";
+      failurePayload.embedding_error = message;
+    } else if (target_table === "roles") {
+      failurePayload.jd_embedding_status = "failed";
+      failurePayload.jd_embedding_error = message;
+    }
+    if (Object.keys(failurePayload).length > 0) {
+      await serviceClient.from(target_table).update(failurePayload).eq("id", target_id);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -139,6 +166,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (!openaiRes.ok) {
       const errText = await openaiRes.text();
       console.error("OpenAI embedding API error:", openaiRes.status, errText);
+      await markFailed(`OpenAI embedding API error: ${openaiRes.status}`);
       return jsonResponse({ error: "Failed to generate embedding." }, 502);
     }
 
@@ -148,18 +176,31 @@ Deno.serve(async (req: Request): Promise<Response> => {
     embedding = openaiData.data[0].embedding;
   } catch (err) {
     console.error("OpenAI embedding request failed:", err instanceof Error ? err.message : String(err));
+    await markFailed(err instanceof Error ? err.message : "Embedding request failed.");
     return jsonResponse({ error: "Failed to generate embedding." }, 502);
   }
 
   // ---------------------------------------------------------------------------
   // Store embedding in the target table
   // ---------------------------------------------------------------------------
-  const serviceClient = getServiceClient();
-
   const updatePayload: Record<string, unknown> = {
     [column]: JSON.stringify(embedding),
-    embedding_model_version: "text-embedding-3-small",
+    embedding_model_version: EMBEDDING_MODEL_VERSION,
   };
+
+  if (target_table === "candidates") {
+    updatePayload.embedding_status = "ready";
+    updatePayload.embedding_source_hash = source_hash ?? null;
+    updatePayload.embedding_generated_at = new Date().toISOString();
+    updatePayload.embedding_error = null;
+    updatePayload.embedding_document_version = documentVersion;
+  } else if (target_table === "roles") {
+    updatePayload.jd_embedding_status = "ready";
+    updatePayload.jd_embedding_source_hash = source_hash ?? null;
+    updatePayload.jd_embedding_generated_at = new Date().toISOString();
+    updatePayload.jd_embedding_error = null;
+    updatePayload.jd_embedding_document_version = documentVersion;
+  }
 
   const { error: updateError } = await serviceClient
     .from(target_table)
@@ -171,5 +212,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: "Failed to store embedding." }, 500);
   }
 
-  return jsonResponse({ embedding, model: "text-embedding-3-small" }, 200);
+  return jsonResponse({
+    embedding,
+    model: EMBEDDING_MODEL_VERSION,
+    source_hash: source_hash ?? null,
+    document_version: documentVersion,
+  }, 200);
 });

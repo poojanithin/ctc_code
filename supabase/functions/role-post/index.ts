@@ -30,6 +30,11 @@ import {
   normalizeSkillList,
   recordSuggestedSkills,
 } from "../_shared/skill-normalizer.ts";
+import {
+  buildRoleEmbeddingDocument,
+  EMBEDDING_DOCUMENT_VERSION,
+  sha256Hex,
+} from "../_shared/embedding-documents.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -88,6 +93,57 @@ function corsHeaders(): Record<string, string> {
     "Access-Control-Allow-Headers":
       "authorization, x-client-info, apikey, content-type",
   };
+}
+
+async function regenerateRoleEmbedding(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  roleId: string
+): Promise<{ ok: true; sourceHash: string } | { ok: false; error: string }> {
+  const { data: role, error: fetchError } = await serviceClient
+    .from("roles")
+    .select("title,category,week_one,required_skills,pending_required_skills,nice_to_have_skills,pending_nice_to_have_skills,experience_needed,work_preference,who_can_apply,visa_sponsorship_available,relocation_support_available,team_size,private_job_context,voice_question,scoring_rubric")
+    .eq("id", roleId)
+    .single();
+
+  if (fetchError || !role) {
+    return { ok: false, error: "Failed to read role for embedding." };
+  }
+
+  const embeddingText = buildRoleEmbeddingDocument(role as Record<string, unknown>);
+  const sourceHash = await sha256Hex(embeddingText);
+
+  await serviceClient
+    .from("roles")
+    .update({
+      jd_embedding_status: "pending",
+      jd_embedding_source_hash: sourceHash,
+      jd_embedding_error: null,
+      jd_embedding_document_version: EMBEDDING_DOCUMENT_VERSION,
+    })
+    .eq("id", roleId);
+
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/embed-text`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    },
+    body: JSON.stringify({
+      text: embeddingText,
+      target_table: "roles",
+      target_id: roleId,
+      column: "jd_embedding",
+      source_hash: sourceHash,
+      document_version: EMBEDDING_DOCUMENT_VERSION,
+    }),
+  });
+
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({})) as { error?: string };
+    return { ok: false, error: body.error ?? "Failed to generate role embedding." };
+  }
+
+  return { ok: true, sourceHash };
 }
 
 /**
@@ -334,29 +390,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
   });
 
   // -------------------------------------------------------------------------
-  // 5b. Fire-and-forget: embed private_job_context into roles.jd_embedding
-  //     Only embed if private_job_context is non-empty.
-  // -------------------------------------------------------------------------
-  if (body.private_job_context && body.private_job_context.trim().length > 0) {
-    const EMBED_URL = `${SUPABASE_URL}/functions/v1/embed-text`;
-    fetch(EMBED_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-      },
-      body: JSON.stringify({
-        text: body.private_job_context.trim(),
-        target_table: "roles",
-        target_id: roleId,
-        column: "jd_embedding",
-      }),
-    }).catch((err: Error) =>
-      console.error(`role-post: embed-text fire-and-forget failed:`, err.message)
-    );
-  }
-
-  // -------------------------------------------------------------------------
   // 6. Insert into role_questions — one row per mcq_question_id
   //    Using service role because RLS on role_questions requires the role to
   //    already exist and the hirer_id to match; service role is simpler and
@@ -377,6 +410,23 @@ Deno.serve(async (req: Request): Promise<Response> => {
     // Role was already inserted — attempt cleanup to avoid orphaned role
     await serviceClient.from("roles").delete().eq("id", roleId);
     return jsonResponse({ error: "Failed to attach MCQ questions to role." }, 500);
+  }
+
+  // -------------------------------------------------------------------------
+  // 6b. Generate role embedding before returning success. Matching only includes
+  //     roles with jd_embedding_status='ready'.
+  // -------------------------------------------------------------------------
+  const embeddingResult = await regenerateRoleEmbedding(serviceClient, roleId);
+  if (!embeddingResult.ok) {
+    return jsonResponse(
+      {
+        error: "Role saved, but embedding generation failed. Please try again.",
+        details: embeddingResult.error,
+        role_id: roleId,
+        embedding_status: "failed",
+      },
+      502
+    );
   }
 
   // -------------------------------------------------------------------------
@@ -498,6 +548,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       role_id: roleId,
       message: "Role posted.",
       expires_at: expiresAt,
+      embedding_status: "ready",
     },
     201
   );

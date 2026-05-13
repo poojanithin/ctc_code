@@ -30,6 +30,23 @@ interface AccountRow {
   } | null;
 }
 
+type AdminTab = 'accounts' | 'skills';
+
+interface SuggestedSkillRow {
+  id: string;
+  raw_skill: string;
+  frequency: number;
+  status: 'pending' | 'approved' | 'rejected';
+  source: string | null;
+  suggested_by: string | null;
+  suggested_by_role: string | null;
+  canonical_skill: string | null;
+  reviewed_at: string | null;
+  reviewed_by: string | null;
+  rejection_reason: string | null;
+  created_at: string;
+}
+
 const supabase = createClient();
 
 function statusLabel(account: AccountRow): string {
@@ -54,11 +71,27 @@ function accountSubtitle(account: AccountRow): string {
   return account.email ?? 'No email found';
 }
 
+function defaultCanonicalSkill(rawSkill: string): string {
+  const normalized = rawSkill.trim().replace(/\s+/g, ' ');
+  const lower = normalized.toLowerCase();
+  if (lower === 'lang graph' || lower === 'langgraph') return 'LangGraph';
+  if (lower === 'c#') return 'C#';
+  return normalized
+    .split(' ')
+    .map((part) => part ? part[0].toUpperCase() + part.slice(1) : part)
+    .join(' ');
+}
+
 export default function AdminAccountsPage() {
+  const [activeTab, setActiveTab] = useState<AdminTab>('accounts');
   const [accounts, setAccounts] = useState<AccountRow[]>([]);
+  const [suggestedSkills, setSuggestedSkills] = useState<SuggestedSkillRow[]>([]);
   const [filter, setFilter] = useState('');
+  const [skillFilter, setSkillFilter] = useState('');
   const [loading, setLoading] = useState(true);
+  const [skillsLoading, setSkillsLoading] = useState(true);
   const [actionUserId, setActionUserId] = useState<string | null>(null);
+  const [actionSkillId, setActionSkillId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const actionInFlightRef = useRef(false);
 
@@ -91,9 +124,39 @@ export default function AdminAccountsPage() {
     }
   }, []);
 
+  const fetchSuggestedSkills = useCallback(async () => {
+    setSkillsLoading(true);
+    setError(null);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        window.location.href = '/auth?type=hirer&tab=login';
+        return;
+      }
+
+      const response = await fetch(edgeFunctionUrl('account-admin'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ action: 'list_suggested_skills' }),
+      });
+
+      const body = await response.json().catch(() => ({})) as { skills?: SuggestedSkillRow[]; error?: string };
+      if (!response.ok) throw new Error(body.error ?? 'Could not load suggested skills.');
+      setSuggestedSkills(body.skills ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load suggested skills.');
+    } finally {
+      setSkillsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void fetchAccounts();
-  }, [fetchAccounts]);
+    void fetchSuggestedSkills();
+  }, [fetchAccounts, fetchSuggestedSkills]);
 
   const filteredAccounts = useMemo(() => {
     const needle = filter.trim().toLowerCase();
@@ -112,6 +175,22 @@ export default function AdminAccountsPage() {
       return haystack.includes(needle);
     });
   }, [accounts, filter]);
+
+  const filteredSuggestedSkills = useMemo(() => {
+    const needle = skillFilter.trim().toLowerCase();
+    if (!needle) return suggestedSkills;
+    return suggestedSkills.filter((skill) => {
+      const haystack = [
+        skill.raw_skill,
+        skill.canonical_skill,
+        skill.status,
+        skill.source,
+        skill.suggested_by,
+        skill.suggested_by_role,
+      ].filter(Boolean).join(' ').toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [skillFilter, suggestedSkills]);
 
   const runAccountAction = useCallback(async (account: AccountRow, action: 'activate' | 'deactivate') => {
     if (actionInFlightRef.current) return;
@@ -155,6 +234,62 @@ export default function AdminAccountsPage() {
     }
   }, [fetchAccounts]);
 
+  const runSkillAction = useCallback(async (skill: SuggestedSkillRow, action: 'approve_skill' | 'reject_skill') => {
+    if (actionInFlightRef.current) return;
+
+    const canonical = action === 'approve_skill'
+      ? window.prompt('Canonical skill name to add to the skill table:', skill.canonical_skill ?? defaultCanonicalSkill(skill.raw_skill))
+      : null;
+    if (action === 'approve_skill' && !canonical?.trim()) return;
+
+    const category = action === 'approve_skill'
+      ? window.prompt('Skill category:', 'Engineering')
+      : null;
+    if (action === 'approve_skill' && !category?.trim()) return;
+
+    const reason = action === 'reject_skill'
+      ? window.prompt('Reason for rejection?', skill.rejection_reason ?? 'Not a supported skill')
+      : null;
+    if (action === 'reject_skill' && reason === null) return;
+
+    actionInFlightRef.current = true;
+    setActionSkillId(skill.id);
+    setError(null);
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('You need to log in again.');
+
+      const response = await fetch(edgeFunctionUrl('account-admin'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          action,
+          suggested_skill_id: skill.id,
+          canonical_skill: canonical?.trim(),
+          category: category?.trim(),
+          reason,
+          actor: session.user.email ?? 'admin',
+        }),
+      });
+
+      const body = await response.json().catch(() => ({})) as { error?: string; embedding_failures?: number };
+      if (!response.ok) throw new Error(body.error ?? 'Could not review suggested skill.');
+      if (body.embedding_failures) {
+        setError(`${body.embedding_failures} embedding refresh attempt(s) failed. The skill was reviewed, but affected profiles or roles may need saving again.`);
+      }
+      await fetchSuggestedSkills();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not review suggested skill.');
+    } finally {
+      actionInFlightRef.current = false;
+      setActionSkillId(null);
+    }
+  }, [fetchSuggestedSkills]);
+
   const handleSignOut = useCallback(async () => {
     const { data: { session } } = await supabase.auth.getSession();
     if (session?.access_token) {
@@ -179,15 +314,18 @@ export default function AdminAccountsPage() {
             <p className="mb-2 text-sm font-semibold" style={{ color: 'var(--teal)' }}>Admin</p>
             <h1 className="m-0 font-syne text-3xl font-extrabold">Account controls</h1>
             <p className="mt-2 max-w-2xl text-sm text-gray-600">
-              Activate or deactivate hirer, candidate, and admin accounts. Deactivation also blocks login.
+              Activate accounts, deactivate accounts, and approve new skills before they enter matching.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => void fetchAccounts()}
+              onClick={() => {
+                if (activeTab === 'accounts') void fetchAccounts();
+                else void fetchSuggestedSkills();
+              }}
               className="rounded-[var(--radius-md)] border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-gray-800"
-              disabled={loading}
+              disabled={loading || skillsLoading}
             >
               Refresh
             </button>
@@ -201,16 +339,46 @@ export default function AdminAccountsPage() {
           </div>
         </div>
 
+        <div className="mb-4 grid grid-cols-2 gap-2 rounded-[var(--radius-lg)] bg-gray-100 p-1">
+          {([
+            ['accounts', 'Accounts'],
+            ['skills', 'Suggested skills'],
+          ] as Array<[AdminTab, string]>).map(([tab, label]) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setActiveTab(tab)}
+              className={`rounded-[var(--radius-md)] px-4 py-2 text-sm font-semibold ${
+                activeTab === tab ? 'bg-white text-gray-950 shadow-sm' : 'text-gray-600'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
         <div className="mb-4 rounded-[var(--radius-lg)] border border-gray-200 bg-white p-4">
-          <label className="block text-sm font-semibold text-gray-800">
-            Search accounts
-            <input
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-              className="mt-2 w-full rounded-[var(--radius-md)] border border-gray-200 px-3 py-2 text-sm outline-none focus:border-gray-400"
-              placeholder="Email, company, candidate name, type, or status"
-            />
-          </label>
+          {activeTab === 'accounts' ? (
+            <label className="block text-sm font-semibold text-gray-800">
+              Search accounts
+              <input
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                className="mt-2 w-full rounded-[var(--radius-md)] border border-gray-200 px-3 py-2 text-sm outline-none focus:border-gray-400"
+                placeholder="Email, company, candidate name, type, or status"
+              />
+            </label>
+          ) : (
+            <label className="block text-sm font-semibold text-gray-800">
+              Search suggested skills
+              <input
+                value={skillFilter}
+                onChange={(event) => setSkillFilter(event.target.value)}
+                className="mt-2 w-full rounded-[var(--radius-md)] border border-gray-200 px-3 py-2 text-sm outline-none focus:border-gray-400"
+                placeholder="Skill, source, status, candidate, or role"
+              />
+            </label>
+          )}
         </div>
 
         {error && (
@@ -219,67 +387,67 @@ export default function AdminAccountsPage() {
           </div>
         )}
 
-        <div className="overflow-hidden rounded-[var(--radius-lg)] border border-gray-200 bg-white">
-          {loading ? (
-            <div className="p-6 text-sm text-gray-600">Loading accounts...</div>
-          ) : filteredAccounts.length === 0 ? (
-            <div className="p-6 text-sm text-gray-600">No accounts found.</div>
-          ) : (
-            <div className="divide-y divide-gray-100">
-              {filteredAccounts.map((account) => {
-                const busy = actionUserId === account.auth_user_id;
-                const isDeactivated = account.status === 'deactivated';
-                const isPending = account.status === 'pending';
+        {activeTab === 'accounts' ? (
+          <div className="overflow-hidden rounded-[var(--radius-lg)] border border-gray-200 bg-white">
+            {loading ? (
+              <div className="p-6 text-sm text-gray-600">Loading accounts...</div>
+            ) : filteredAccounts.length === 0 ? (
+              <div className="p-6 text-sm text-gray-600">No accounts found.</div>
+            ) : (
+              <div className="divide-y divide-gray-100">
+                {filteredAccounts.map((account) => {
+                  const busy = actionUserId === account.auth_user_id;
+                  const isDeactivated = account.status === 'deactivated';
+                  const isPending = account.status === 'pending';
 
-                return (
-                  <div key={account.auth_user_id} className="grid gap-4 p-4 md:grid-cols-[1fr_auto] md:items-center">
-                    <div>
-                      <div className="mb-2 flex flex-wrap items-center gap-2">
-                        <h2 className="m-0 text-base font-bold text-gray-950">{accountTitle(account)}</h2>
-                        <span className="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold capitalize text-gray-700">
-                          {account.account_type}
-                        </span>
-                        <span
-                          className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                            isDeactivated
-                              ? 'bg-red-50 text-red-700'
-                              : account.status === 'pending'
-                                ? 'bg-amber-50 text-amber-700'
-                                : 'bg-emerald-50 text-emerald-700'
-                          }`}
-                        >
-                          {statusLabel(account)}
-                        </span>
+                  return (
+                    <div key={account.auth_user_id} className="grid gap-4 p-4 md:grid-cols-[1fr_auto] md:items-center">
+                      <div>
+                        <div className="mb-2 flex flex-wrap items-center gap-2">
+                          <h2 className="m-0 text-base font-bold text-gray-950">{accountTitle(account)}</h2>
+                          <span className="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold capitalize text-gray-700">
+                            {account.account_type}
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                              isDeactivated
+                                ? 'bg-red-50 text-red-700'
+                                : account.status === 'pending'
+                                  ? 'bg-amber-50 text-amber-700'
+                                  : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {statusLabel(account)}
+                          </span>
+                        </div>
+                        <p className="m-0 text-sm text-gray-600">{accountSubtitle(account)}</p>
+                        {account.deactivation_reason && (
+                          <p className="m-0 mt-2 text-xs text-red-700">Reason: {account.deactivation_reason}</p>
+                        )}
                       </div>
-                      <p className="m-0 text-sm text-gray-600">{accountSubtitle(account)}</p>
-                      {account.deactivation_reason && (
-                        <p className="m-0 mt-2 text-xs text-red-700">Reason: {account.deactivation_reason}</p>
-                      )}
-                    </div>
 
-                    <div className="flex flex-wrap gap-2">
-                      {isPending ? (
-                        <button
-                          type="button"
-                          onClick={() => void runAccountAction(account, 'activate')}
-                          disabled={Boolean(actionUserId)}
-                          className="rounded-[var(--radius-md)] border-0 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
-                          style={{ background: 'var(--teal)' }}
-                        >
-                          {busy ? 'Approving...' : 'Approve'}
-                        </button>
-                      ) : isDeactivated ? (
-                        <button
-                          type="button"
-                          onClick={() => void runAccountAction(account, 'activate')}
-                          disabled={Boolean(actionUserId)}
-                          className="rounded-[var(--radius-md)] border-0 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
-                          style={{ background: 'var(--teal)' }}
-                        >
-                          {busy ? 'Activating...' : 'Activate'}
-                        </button>
-                      ) : (
-                        <>
+                      <div className="flex flex-wrap gap-2">
+                        {isPending ? (
+                          <button
+                            type="button"
+                            onClick={() => void runAccountAction(account, 'activate')}
+                            disabled={Boolean(actionUserId)}
+                            className="rounded-[var(--radius-md)] border-0 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                            style={{ background: 'var(--teal)' }}
+                          >
+                            {busy ? 'Approving...' : 'Approve'}
+                          </button>
+                        ) : isDeactivated ? (
+                          <button
+                            type="button"
+                            onClick={() => void runAccountAction(account, 'activate')}
+                            disabled={Boolean(actionUserId)}
+                            className="rounded-[var(--radius-md)] border-0 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                            style={{ background: 'var(--teal)' }}
+                          >
+                            {busy ? 'Activating...' : 'Activate'}
+                          </button>
+                        ) : (
                           <button
                             type="button"
                             onClick={() => void runAccountAction(account, 'deactivate')}
@@ -288,15 +456,91 @@ export default function AdminAccountsPage() {
                           >
                             {busy ? 'Deactivating...' : 'Deactivate'}
                           </button>
-                        </>
-                      )}
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-hidden rounded-[var(--radius-lg)] border border-gray-200 bg-white">
+            {skillsLoading ? (
+              <div className="p-6 text-sm text-gray-600">Loading suggested skills...</div>
+            ) : filteredSuggestedSkills.length === 0 ? (
+              <div className="p-6 text-sm text-gray-600">No suggested skills found.</div>
+            ) : (
+              <div className="divide-y divide-gray-100">
+                {filteredSuggestedSkills.map((skill) => {
+                  const busy = actionSkillId === skill.id;
+                  const isPending = skill.status === 'pending';
+
+                  return (
+                    <div key={skill.id} className="grid gap-4 p-4 md:grid-cols-[1fr_auto] md:items-center">
+                      <div>
+                        <div className="mb-2 flex flex-wrap items-center gap-2">
+                          <h2 className="m-0 text-base font-bold text-gray-950">{skill.raw_skill}</h2>
+                          <span
+                            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                              skill.status === 'approved'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : skill.status === 'rejected'
+                                  ? 'bg-red-50 text-red-700'
+                                  : 'bg-amber-50 text-amber-700'
+                            }`}
+                          >
+                            {skill.status}
+                          </span>
+                          <span className="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">
+                            {skill.frequency} use{skill.frequency === 1 ? '' : 's'}
+                          </span>
+                        </div>
+                        <p className="m-0 text-sm text-gray-600">
+                          {[skill.source, skill.suggested_by, skill.suggested_by_role].filter(Boolean).join(' · ') || 'No source metadata'}
+                        </p>
+                        {skill.canonical_skill && (
+                          <p className="m-0 mt-2 text-xs text-emerald-700">Canonical: {skill.canonical_skill}</p>
+                        )}
+                        {skill.rejection_reason && (
+                          <p className="m-0 mt-2 text-xs text-red-700">Reason: {skill.rejection_reason}</p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        {isPending ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void runSkillAction(skill, 'approve_skill')}
+                              disabled={Boolean(actionSkillId)}
+                              className="rounded-[var(--radius-md)] border-0 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                              style={{ background: 'var(--teal)' }}
+                            >
+                              {busy ? 'Approving...' : 'Approve'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void runSkillAction(skill, 'reject_skill')}
+                              disabled={Boolean(actionSkillId)}
+                              className="rounded-[var(--radius-md)] border border-red-200 bg-white px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-60"
+                            >
+                              {busy ? 'Rejecting...' : 'Reject'}
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-sm text-gray-500">
+                            Reviewed{skill.reviewed_by ? ` by ${skill.reviewed_by}` : ''}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </main>
   );

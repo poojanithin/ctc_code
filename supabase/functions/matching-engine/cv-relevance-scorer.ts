@@ -142,28 +142,46 @@ function scoreLeadership(
   signals: CandidateData['leadership_signals'],
   tier: string
 ): number {
-  let composite = 0;
-  composite += Math.min(signals.team_size_managed * 3, 40);
-  if (signals.hired_team)              composite += 15;
-  if (signals.cross_functional)        composite += 15;
-  if (signals.budget_ownership)        composite += 10;
-  if (signals.mentoring)               composite += 10;
-  if (signals.stakeholder_management)  composite += 10;
-  composite = Math.min(composite, 100);
+  type LeadershipSignalKey =
+    | 'hired_team'
+    | 'cross_functional'
+    | 'budget_ownership'
+    | 'mentoring'
+    | 'stakeholder_management';
 
-  const tierThresholds: Record<string, { ideal: [number, number]; over_penalty: number }> = {
-    individual:    { ideal: [0, 20],   over_penalty: 0.8 },
-    tech_lead:     { ideal: [21, 50],  over_penalty: 0.9 },
-    manager:       { ideal: [51, 80],  over_penalty: 0.95 },
-    senior_leader: { ideal: [81, 100], over_penalty: 1.0 },
+  const requirements: Record<string, { minTeamSize: number; signals: LeadershipSignalKey[] }> = {
+    individual: {
+      minTeamSize: 0,
+      signals: [],
+    },
+    tech_lead: {
+      minTeamSize: 1,
+      signals: ['cross_functional', 'mentoring'],
+    },
+    manager: {
+      minTeamSize: 4,
+      signals: ['hired_team', 'cross_functional', 'mentoring', 'stakeholder_management'],
+    },
+    senior_leader: {
+      minTeamSize: 8,
+      signals: ['hired_team', 'cross_functional', 'budget_ownership', 'stakeholder_management'],
+    },
   };
 
-  const threshold = tierThresholds[tier] ?? tierThresholds.individual;
-  const [min, max] = threshold.ideal;
+  const requirement = requirements[tier] ?? requirements.individual;
+  const checks: number[] = [];
 
-  if (composite >= min && composite <= max) return composite;
-  if (composite < min) return Math.round(composite * 0.7);
-  return Math.round(composite * threshold.over_penalty);
+  if (requirement.minTeamSize > 0) {
+    const managed = Math.max(Number(signals.team_size_managed) || 0, 0);
+    checks.push(Math.min(managed / requirement.minTeamSize, 1));
+  }
+
+  for (const key of requirement.signals) {
+    checks.push(signals[key] ? 1 : 0);
+  }
+
+  if (checks.length === 0) return 100;
+  return Math.round((checks.reduce((sum, value) => sum + value, 0) / checks.length) * 100);
 }
 
 // ---------------------------------------------------------------------------
@@ -172,6 +190,20 @@ function scoreLeadership(
 
 export function scoreCandidate(candidate: CandidateData, role: RoleData): DimensionScores {
   const rubric = role.scoring_rubric || { seniority: 'mid', leadership: 'individual', trajectory: 'ic_lead', scale: 'growth' };
+  const seniorityFit = scoreFromRubric(
+    candidate.years_experience,
+    SENIORITY_RUBRIC[rubric.seniority] || SENIORITY_RUBRIC.mid
+  );
+  const leadershipFit = scoreLeadership(
+    candidate.leadership_signals || {
+      team_size_managed: 0, hired_team: false, cross_functional: false,
+      budget_ownership: false, mentoring: false, stakeholder_management: false,
+    },
+    rubric.leadership || 'individual'
+  );
+  const senioritySignals = rubric.leadership && rubric.leadership !== 'individual'
+    ? Math.round((seniorityFit * 0.6) + (leadershipFit * 0.4))
+    : seniorityFit;
 
   return {
     domain_relevance: scoreDomainFit(candidate.skills || [], role.required_skills || []),
@@ -180,10 +212,7 @@ export function scoreCandidate(candidate: CandidateData, role: RoleData): Dimens
       role.required_skills || [],
       candidate.extracted_experience_timeline || []
     ),
-    seniority_signals: scoreFromRubric(
-      candidate.years_experience,
-      SENIORITY_RUBRIC[rubric.seniority] || SENIORITY_RUBRIC.mid
-    ),
+    seniority_signals: senioritySignals,
     scale_match: scoreFromRubric(
       normaliseScale(candidate.extracted_scale || ''),
       SCALE_RUBRIC[rubric.scale] || SCALE_RUBRIC.growth
@@ -192,13 +221,7 @@ export function scoreCandidate(candidate: CandidateData, role: RoleData): Dimens
       candidate.extracted_experience_timeline || [],
       rubric.trajectory || 'ic_lead'
     ),
-    leadership: scoreLeadership(
-      candidate.leadership_signals || {
-        team_size_managed: 0, hired_team: false, cross_functional: false,
-        budget_ownership: false, mentoring: false, stakeholder_management: false,
-      },
-      rubric.leadership || 'individual'
-    ),
+    leadership: leadershipFit,
   };
 }
 

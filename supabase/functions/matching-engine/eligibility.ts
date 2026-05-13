@@ -42,6 +42,7 @@ export interface CandidateEligibilityData {
   profile_complete: boolean;
   last_active_at: string;
   selectivity_score: number | null;
+  embedding_status?: string;
 }
 
 export interface RoleEligibilityData {
@@ -59,6 +60,7 @@ export interface RoleEligibilityData {
   experience_needed: string;
   private_job_context?: string | null;
   week_one?: string;
+  jd_embedding_status?: string;
 }
 
 export interface AssessmentEligibilityData {

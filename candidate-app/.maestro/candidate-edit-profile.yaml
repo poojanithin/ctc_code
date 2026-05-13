@@ -23,10 +23,13 @@ name: Candidate Edit Profile Smoke
     timeout: 60000
 
 - tapOn:
-    id: "tab-settings"
-- assertVisible: "Settings"
-- assertVisible:
-    id: "settings-hirer-preview"
+    point: "88%,92%"
+- tapOn:
+    point: "88%,92%"
+- extendedWaitUntil:
+    visible:
+      id: "settings-edit-profile-button"
+    timeout: 10000
 
 - tapOn:
     id: "settings-edit-profile-button"
@@ -43,12 +46,27 @@ name: Candidate Edit Profile Smoke
 - tapOn:
     id: "profile-secondary-skills-search-input"
 - inputText: ${EDIT_PROFILE_SECONDARY_SKILL}
+- extendedWaitUntil:
+    visible: ${EDIT_PROFILE_SECONDARY_SKILL}
+    timeout: 5000
 - tapOn: ${EDIT_PROFILE_SECONDARY_SKILL}
+
+- hideKeyboard
+
+- scrollUntilVisible:
+    element:
+      id: "profile-impact-remove-3"
+    direction: DOWN
+    timeout: 30000
+
+- tapOn:
+    id: "profile-impact-remove-3"
 
 - scrollUntilVisible:
     element:
       id: "profile-impact-add-button"
     direction: DOWN
+    timeout: 30000
 
 - tapOn:
     id: "profile-impact-add-button"
@@ -68,9 +86,13 @@ name: Candidate Edit Profile Smoke
     id: "profile-save-button"
 
 - extendedWaitUntil:
-    visible:
-      id: "settings-hirer-preview"
+    visible: "Settings"
     timeout: 60000
+
+- scrollUntilVisible:
+    element:
+      id: "settings-hirer-preview"
+    direction: DOWN
 
 - assertVisible: "Additional skills"
 - assertVisible: ${EDIT_PROFILE_SECONDARY_SKILL}

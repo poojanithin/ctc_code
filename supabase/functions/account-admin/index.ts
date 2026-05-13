@@ -1,15 +1,16 @@
 /**
  * account-admin Edge Function
  *
- * Service-role only. Activates/deactivates candidate, hirer, or admin accounts
- * from one backend endpoint.
+ * Admin-only endpoint. Activates/deactivates accounts and reviews suggested
+ * skills from one backend endpoint.
  *
  * POST /account-admin
- * Authorization: Bearer <service-role-key>
+ * Authorization: Bearer <admin JWT or service-role-key>
  *
  * Body:
  * {
- *   action: "list" | "activate" | "deactivate",
+ *   action: "list" | "activate" | "deactivate" |
+ *           "list_suggested_skills" | "approve_skill" | "reject_skill",
  *   email?: string,
  *   auth_user_id?: string,
  *   reason?: string,
@@ -19,12 +20,19 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { securityHeaders } from "../_shared/security-headers.ts";
+import {
+  buildCandidateEmbeddingDocument,
+  buildRoleEmbeddingDocument,
+  defaultCanonicalSkillName,
+  EMBEDDING_DOCUMENT_VERSION,
+  sha256Hex,
+} from "../_shared/embedding-documents.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
-type AccountAction = "list" | "activate" | "deactivate";
+type AccountAction = "list" | "activate" | "deactivate" | "list_suggested_skills" | "approve_skill" | "reject_skill";
 
 interface AccountAdminRequest {
   action?: AccountAction;
@@ -32,6 +40,9 @@ interface AccountAdminRequest {
   auth_user_id?: string;
   reason?: string;
   actor?: string;
+  suggested_skill_id?: string;
+  canonical_skill?: string;
+  category?: string;
 }
 
 function corsHeaders(): Record<string, string> {
@@ -74,6 +85,112 @@ function normalizeEmail(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const normalized = value.trim().toLowerCase();
   return normalized.length > 0 ? normalized : null;
+}
+
+function cleanSkill(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const cleaned = value.trim().replace(/\s+/g, " ");
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function skillMatches(value: string, rawSkill: string): boolean {
+  return value.trim().toLowerCase() === rawSkill.trim().toLowerCase();
+}
+
+function removeSkill(values: string[] | null | undefined, rawSkill: string): string[] {
+  if (!Array.isArray(values)) return [];
+  return values.filter((value) => !skillMatches(value, rawSkill));
+}
+
+function addSkill(values: string[] | null | undefined, canonicalSkill: string, max: number): string[] {
+  const current = Array.isArray(values) ? [...values] : [];
+  if (current.some((value) => skillMatches(value, canonicalSkill))) return current;
+  if (current.length >= max) return current;
+  return [...current, canonicalSkill];
+}
+
+function hasPendingSkill(row: Record<string, unknown>, rawSkill: string): boolean {
+  return [
+    ...(Array.isArray(row.pending_skills) ? row.pending_skills : []),
+    ...(Array.isArray(row.pending_secondary_skills) ? row.pending_secondary_skills : []),
+    ...(Array.isArray(row.pending_required_skills) ? row.pending_required_skills : []),
+    ...(Array.isArray(row.pending_nice_to_have_skills) ? row.pending_nice_to_have_skills : []),
+  ].some((value) => typeof value === "string" && skillMatches(value, rawSkill));
+}
+
+async function callEmbedding(
+  targetTable: "candidates" | "roles",
+  targetId: string,
+  column: "embedding" | "jd_embedding",
+  text: string,
+  sourceHash: string
+): Promise<boolean> {
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/embed-text`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    },
+    body: JSON.stringify({
+      text,
+      target_table: targetTable,
+      target_id: targetId,
+      column,
+      source_hash: sourceHash,
+      document_version: EMBEDDING_DOCUMENT_VERSION,
+    }),
+  });
+  return res.ok;
+}
+
+async function regenerateCandidateEmbedding(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  candidateId: string
+): Promise<boolean> {
+  const { data: candidate } = await serviceClient
+    .from("candidates")
+    .select("role_category,skills,pending_skills,secondary_skills,pending_secondary_skills,years_experience,work_preference,location_flexibility,requires_visa_sponsorship,what_you_want_next,extracted_projects,extracted_scale,extracted_experience_timeline,leadership_signals,category_fields")
+    .eq("id", candidateId)
+    .single();
+
+  if (!candidate) return false;
+  const text = buildCandidateEmbeddingDocument(candidate as Record<string, unknown>);
+  const sourceHash = await sha256Hex(text);
+  await serviceClient
+    .from("candidates")
+    .update({
+      embedding_status: "pending",
+      embedding_source_hash: sourceHash,
+      embedding_error: null,
+      embedding_document_version: EMBEDDING_DOCUMENT_VERSION,
+    })
+    .eq("id", candidateId);
+  return callEmbedding("candidates", candidateId, "embedding", text, sourceHash);
+}
+
+async function regenerateRoleEmbedding(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  roleId: string
+): Promise<boolean> {
+  const { data: role } = await serviceClient
+    .from("roles")
+    .select("title,category,week_one,required_skills,pending_required_skills,nice_to_have_skills,pending_nice_to_have_skills,experience_needed,work_preference,who_can_apply,visa_sponsorship_available,relocation_support_available,team_size,private_job_context,voice_question,scoring_rubric")
+    .eq("id", roleId)
+    .single();
+
+  if (!role) return false;
+  const text = buildRoleEmbeddingDocument(role as Record<string, unknown>);
+  const sourceHash = await sha256Hex(text);
+  await serviceClient
+    .from("roles")
+    .update({
+      jd_embedding_status: "pending",
+      jd_embedding_source_hash: sourceHash,
+      jd_embedding_error: null,
+      jd_embedding_document_version: EMBEDDING_DOCUMENT_VERSION,
+    })
+    .eq("id", roleId);
+  return callEmbedding("roles", roleId, "jd_embedding", text, sourceHash);
 }
 
 async function resolveUserId(
@@ -210,6 +327,175 @@ async function listAccounts(serviceClient: ReturnType<typeof getServiceClient>) 
   });
 }
 
+async function listSuggestedSkills(serviceClient: ReturnType<typeof getServiceClient>) {
+  const { data, error } = await serviceClient
+    .from("suggested_skills")
+    .select("id,raw_skill,frequency,status,source,suggested_by,suggested_by_role,canonical_skill,reviewed_at,reviewed_by,rejection_reason,created_at")
+    .order("status", { ascending: false })
+    .order("frequency", { ascending: false })
+    .order("created_at", { ascending: false })
+    .limit(200);
+
+  if (error) throw error;
+  return data ?? [];
+}
+
+async function approveSuggestedSkill(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  body: AccountAdminRequest,
+  actor: string
+) {
+  if (!body.suggested_skill_id?.trim()) {
+    return { error: "suggested_skill_id is required.", status: 400 } as const;
+  }
+
+  const { data: suggestion, error: suggestionError } = await serviceClient
+    .from("suggested_skills")
+    .select("id,raw_skill")
+    .eq("id", body.suggested_skill_id.trim())
+    .single();
+
+  if (suggestionError || !suggestion) {
+    return { error: "Suggested skill not found.", status: 404 } as const;
+  }
+
+  const rawSkill = cleanSkill(suggestion.raw_skill);
+  if (!rawSkill) return { error: "Suggested skill is empty.", status: 400 } as const;
+
+  const canonicalSkill = cleanSkill(body.canonical_skill) ?? defaultCanonicalSkillName(rawSkill);
+  const category = cleanSkill(body.category) ?? "Engineering";
+  const now = new Date().toISOString();
+
+  const { error: skillError } = await serviceClient
+    .from("skills")
+    .upsert({ name: canonicalSkill, category }, { onConflict: "name" });
+
+  if (skillError) return { error: `Failed to approve skill: ${skillError.message}`, status: 500 } as const;
+
+  let candidatesUpdated = 0;
+  let rolesUpdated = 0;
+  let embeddingFailures = 0;
+
+  const { data: candidates } = await serviceClient
+    .from("candidates")
+    .select("id,skills,pending_skills,secondary_skills,pending_secondary_skills");
+
+  for (const candidate of candidates ?? []) {
+    const row = candidate as Record<string, unknown>;
+    if (!hasPendingSkill(row, rawSkill)) continue;
+
+    const pendingPrimary = Array.isArray(row.pending_skills) ? row.pending_skills as string[] : [];
+    const pendingSecondary = Array.isArray(row.pending_secondary_skills) ? row.pending_secondary_skills as string[] : [];
+    const hasPrimary = pendingPrimary.some((value) => skillMatches(value, rawSkill));
+    const hasSecondary = pendingSecondary.some((value) => skillMatches(value, rawSkill));
+
+    const skills = hasPrimary ? addSkill(row.skills as string[] | null, canonicalSkill, 5) : ((row.skills as string[] | null) ?? []);
+    const secondarySkills = hasSecondary ? addSkill(row.secondary_skills as string[] | null, canonicalSkill, 10) : ((row.secondary_skills as string[] | null) ?? []);
+
+    const { error: updateError } = await serviceClient
+      .from("candidates")
+      .update({
+        skills,
+        secondary_skills: secondarySkills,
+        pending_skills: hasPrimary && skills.some((value) => skillMatches(value, canonicalSkill))
+          ? removeSkill(pendingPrimary, rawSkill)
+          : pendingPrimary,
+        pending_secondary_skills: hasSecondary && secondarySkills.some((value) => skillMatches(value, canonicalSkill))
+          ? removeSkill(pendingSecondary, rawSkill)
+          : pendingSecondary,
+        updated_at: now,
+      })
+      .eq("id", candidate.id);
+
+    if (!updateError) {
+      candidatesUpdated += 1;
+      const ok = await regenerateCandidateEmbedding(serviceClient, candidate.id as string);
+      if (!ok) embeddingFailures += 1;
+    }
+  }
+
+  const { data: roles } = await serviceClient
+    .from("roles")
+    .select("id,required_skills,pending_required_skills,nice_to_have_skills,pending_nice_to_have_skills");
+
+  for (const role of roles ?? []) {
+    const row = role as Record<string, unknown>;
+    if (!hasPendingSkill(row, rawSkill)) continue;
+
+    const pendingRequired = Array.isArray(row.pending_required_skills) ? row.pending_required_skills as string[] : [];
+    const pendingNice = Array.isArray(row.pending_nice_to_have_skills) ? row.pending_nice_to_have_skills as string[] : [];
+    const hasRequired = pendingRequired.some((value) => skillMatches(value, rawSkill));
+    const hasNice = pendingNice.some((value) => skillMatches(value, rawSkill));
+
+    const requiredSkills = hasRequired ? addSkill(row.required_skills as string[] | null, canonicalSkill, 8) : ((row.required_skills as string[] | null) ?? []);
+    const niceSkills = hasNice ? addSkill(row.nice_to_have_skills as string[] | null, canonicalSkill, 4) : ((row.nice_to_have_skills as string[] | null) ?? []);
+
+    const { error: updateError } = await serviceClient
+      .from("roles")
+      .update({
+        required_skills: requiredSkills,
+        nice_to_have_skills: niceSkills,
+        pending_required_skills: hasRequired && requiredSkills.some((value) => skillMatches(value, canonicalSkill))
+          ? removeSkill(pendingRequired, rawSkill)
+          : pendingRequired,
+        pending_nice_to_have_skills: hasNice && niceSkills.some((value) => skillMatches(value, canonicalSkill))
+          ? removeSkill(pendingNice, rawSkill)
+          : pendingNice,
+        updated_at: now,
+      })
+      .eq("id", role.id);
+
+    if (!updateError) {
+      rolesUpdated += 1;
+      const ok = await regenerateRoleEmbedding(serviceClient, role.id as string);
+      if (!ok) embeddingFailures += 1;
+    }
+  }
+
+  await serviceClient
+    .from("suggested_skills")
+    .update({
+      status: "approved",
+      canonical_skill: canonicalSkill,
+      reviewed_at: now,
+      reviewed_by: actor,
+      rejection_reason: null,
+    })
+    .eq("id", body.suggested_skill_id.trim());
+
+  return {
+    status: "ok",
+    raw_skill: rawSkill,
+    canonical_skill: canonicalSkill,
+    candidates_updated: candidatesUpdated,
+    roles_updated: rolesUpdated,
+    embedding_failures: embeddingFailures,
+  } as const;
+}
+
+async function rejectSuggestedSkill(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  body: AccountAdminRequest,
+  actor: string
+) {
+  if (!body.suggested_skill_id?.trim()) {
+    return { error: "suggested_skill_id is required.", status: 400 } as const;
+  }
+
+  const { error } = await serviceClient
+    .from("suggested_skills")
+    .update({
+      status: "rejected",
+      reviewed_at: new Date().toISOString(),
+      reviewed_by: actor,
+      rejection_reason: cleanSkill(body.reason) ?? "Rejected by admin",
+    })
+    .eq("id", body.suggested_skill_id.trim());
+
+  if (error) return { error: `Failed to reject skill: ${error.message}`, status: 500 } as const;
+  return { status: "ok" } as const;
+}
+
 async function deactivateAuthUser(
   serviceClient: ReturnType<typeof getServiceClient>,
   userId: string
@@ -253,8 +539,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: "Invalid JSON body." }, 400);
   }
 
-  if (body.action !== "list" && body.action !== "activate" && body.action !== "deactivate") {
-    return jsonResponse({ error: "action must be list, activate, or deactivate." }, 400);
+  const validActions: AccountAction[] = [
+    "list",
+    "activate",
+    "deactivate",
+    "list_suggested_skills",
+    "approve_skill",
+    "reject_skill",
+  ];
+  if (!body.action || !validActions.includes(body.action)) {
+    return jsonResponse({ error: `action must be one of: ${validActions.join(", ")}.` }, 400);
   }
 
   if (body.action === "list") {
@@ -268,12 +562,48 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
   }
 
+  const actor = typeof body.actor === "string" && body.actor.trim() ? body.actor.trim() : "admin";
+
+  if (body.action === "list_suggested_skills") {
+    try {
+      const skills = await listSuggestedSkills(serviceClient);
+      return jsonResponse({ skills }, 200);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("account-admin list_suggested_skills failed:", message);
+      return jsonResponse({ error: "Failed to list suggested skills." }, 500);
+    }
+  }
+
+  if (body.action === "approve_skill") {
+    try {
+      const result = await approveSuggestedSkill(serviceClient, body, actor);
+      if ("error" in result) return jsonResponse({ error: result.error }, result.status);
+      return jsonResponse(result, 200);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("account-admin approve_skill failed:", message);
+      return jsonResponse({ error: "Failed to approve suggested skill." }, 500);
+    }
+  }
+
+  if (body.action === "reject_skill") {
+    try {
+      const result = await rejectSuggestedSkill(serviceClient, body, actor);
+      if ("error" in result) return jsonResponse({ error: result.error }, result.status);
+      return jsonResponse(result, 200);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("account-admin reject_skill failed:", message);
+      return jsonResponse({ error: "Failed to reject suggested skill." }, 500);
+    }
+  }
+
   const resolved = await resolveUserId(serviceClient, body);
   if ("error" in resolved) return jsonResponse({ error: resolved.error }, resolved.status);
 
   const { userId, email } = resolved;
   const now = new Date().toISOString();
-  const actor = typeof body.actor === "string" && body.actor.trim() ? body.actor.trim() : "service-role";
   const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim() : null;
 
   const { data: profile, error: profileError } = await serviceClient

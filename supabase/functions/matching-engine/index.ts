@@ -3,12 +3,15 @@
  *
  * POST /matching-engine
  * Body: {
- *   trigger: 'candidate_swipe',
- *   candidate_id: string,
+ *   trigger: 'candidate_swipe' | 'role_update',
+ *   candidate_id?: string,
+ *   role_id?: string,
  * }
  *
  * Trigger semantics:
- *   'candidate_swipe' — check this candidate against all active roles
+ *   'candidate_swipe' — check this candidate against active roles where they applied
+ *   'role_update' — re-score unreviewed review_queue rows for one role using
+ *                   frozen candidate application snapshots
  *
  * For each eligible candidate-role pair:
  *   1. Run eligibility check (all 6 criteria must pass)
@@ -93,6 +96,39 @@ function corsHeaders(): Record<string, string> {
   };
 }
 
+function parseVector(value: unknown): number[] | null {
+  if (Array.isArray(value)) {
+    const numbers = value.map((item) => Number(item));
+    return numbers.every(Number.isFinite) ? numbers : null;
+  }
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      if (Array.isArray(parsed)) {
+        const numbers = parsed.map((item) => Number(item));
+        return numbers.every(Number.isFinite) ? numbers : null;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function cosineSimilarity(a: number[], b: number[]): number | null {
+  if (a.length === 0 || a.length !== b.length) return null;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  if (normA === 0 || normB === 0) return null;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
 // ---------------------------------------------------------------------------
 // Audit logging
 // ---------------------------------------------------------------------------
@@ -138,7 +174,7 @@ async function fetchRole(
 ): Promise<RoleEligibilityData | null> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, pending_required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, similarity_threshold, scoring_rubric")
+    .select("id, category, required_skills, pending_required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, jd_embedding_status, similarity_threshold, scoring_rubric")
     .eq("id", roleId)
     .eq("is_active", true)
     .single();
@@ -153,7 +189,7 @@ async function fetchActiveRoles(
 ): Promise<RoleEligibilityData[]> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, pending_required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, similarity_threshold, scoring_rubric")
+    .select("id, category, required_skills, pending_required_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, jd_embedding_status, similarity_threshold, scoring_rubric")
     .eq("is_active", true);
 
   if (error || !data) return [];
@@ -168,7 +204,7 @@ async function fetchCandidate(
   const { data, error } = await serviceClient
     .from("candidates")
     .select(
-      "id, role_category, skills, pending_skills, work_preference, city, country, region, location_flexibility, requires_visa_sponsorship, years_experience, profile_complete, last_active_at, selectivity_score, cv_cooldown_until, extracted_projects, extracted_scale, extracted_experience_timeline, embedding, leadership_signals"
+      "id, role_category, skills, pending_skills, work_preference, city, country, region, location_flexibility, requires_visa_sponsorship, years_experience, profile_complete, last_active_at, selectivity_score, cv_cooldown_until, extracted_projects, extracted_scale, extracted_experience_timeline, embedding, embedding_status, leadership_signals"
     )
     .eq("id", candidateId)
     .eq("is_active", true)
@@ -201,6 +237,55 @@ async function fetchAssessment(
 
   if (error || !data) return null;
   return data as AssessmentEligibilityData;
+}
+
+async function fetchApplicationSnapshotContext(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  candidateId: string,
+  roleId: string
+): Promise<ApplicationSnapshotContext | null> {
+  const { data, error } = await serviceClient
+    .from("applications")
+    .select("id,candidate_yes,status,candidate_snapshot,candidate_embedding_snapshot,candidate_embedding_source_hash,candidate_embedding_model_version")
+    .eq("candidate_id", candidateId)
+    .eq("role_id", roleId)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  return data as ApplicationSnapshotContext;
+}
+
+function applyCandidateSnapshot(
+  candidate: CandidateEligibilityData,
+  application: ApplicationSnapshotContext | null
+): CandidateEligibilityData {
+  if (!application?.candidate_snapshot) return candidate;
+  const snapshot = application.candidate_snapshot;
+  return {
+    ...candidate,
+    role_category: String(snapshot.role_category ?? candidate.role_category),
+    skills: Array.isArray(snapshot.skills) ? snapshot.skills as string[] : candidate.skills,
+    pending_skills: Array.isArray(snapshot.pending_skills) ? snapshot.pending_skills as string[] : candidate.pending_skills,
+    work_preference: String(snapshot.work_preference ?? candidate.work_preference),
+    city: String(snapshot.city ?? candidate.city),
+    country: String(snapshot.country ?? candidate.country),
+    region: String(snapshot.region ?? candidate.region),
+    location_flexibility: String(snapshot.location_flexibility ?? candidate.location_flexibility),
+    requires_visa_sponsorship: Boolean(snapshot.requires_visa_sponsorship),
+    years_experience: String(snapshot.years_experience ?? candidate.years_experience),
+    profile_complete: Boolean(snapshot.profile_complete),
+    last_active_at: String(snapshot.last_active_at ?? candidate.last_active_at),
+    selectivity_score: typeof snapshot.selectivity_score === "number"
+      ? snapshot.selectivity_score
+      : candidate.selectivity_score,
+    embedding_status: typeof snapshot.embedding_status === "string"
+      ? snapshot.embedding_status
+      : candidate.embedding_status,
+    extracted_projects: snapshot.extracted_projects,
+    extracted_scale: snapshot.extracted_scale,
+    extracted_experience_timeline: snapshot.extracted_experience_timeline,
+    leadership_signals: snapshot.leadership_signals,
+  } as CandidateEligibilityData;
 }
 
 /**
@@ -300,7 +385,7 @@ async function reRankQueue(
   const { data: entries, error: fetchError } = await serviceClient
     .from("review_queue")
     .select(
-      "id, candidate_id, skills_overlap_count, mcq_score, voice_score, selectivity_score, profile_completeness, last_active_at"
+      "id, candidate_id, skills_overlap_count, mcq_score, voice_score, selectivity_score, profile_completeness, cv_relevance_score, last_active_at"
     )
     .eq("role_id", roleId);
 
@@ -342,6 +427,7 @@ async function reRankQueue(
     voice_score: number | null;
     selectivity_score: number | null;
     profile_completeness: number | null;
+    cv_relevance_score: number | null;
     last_active_at: string;
   }) => {
     const inputs: RankingInputs = {
@@ -356,6 +442,7 @@ async function reRankQueue(
         ? entry.profile_completeness >= 1.0
         : false,
       last_active_at: entry.last_active_at,
+      cv_relevance_score: entry.cv_relevance_score,
     };
     const result = computeRankScore(inputs, now);
     return { id: entry.id, candidate_id: entry.candidate_id, rank_score: result.rank_score };
@@ -413,6 +500,12 @@ async function processPair(
   candidate: CandidateEligibilityData,
   role: RoleEligibilityData
 ): Promise<{ eligible: boolean }> {
+  const application = await fetchApplicationSnapshotContext(serviceClient, candidate.id, role.id);
+  if (!application || application.candidate_yes !== true || application.status !== "pending") {
+    return { eligible: false };
+  }
+  const candidateForMatch = applyCandidateSnapshot(candidate, application);
+
   // Fetch assessment for this pair
   const assessment = await fetchAssessment(serviceClient, candidate.id, role.id);
 
@@ -420,62 +513,65 @@ async function processPair(
   // Vector similarity pre-filter
   // If both embeddings exist, compute cosine similarity and reject if below threshold
   // ---------------------------------------------------------------------------
-  const roleWithEmbedding = role as RoleEligibilityData & { jd_embedding?: unknown; similarity_threshold?: number };
-  const candidateWithEmbedding = candidate as CandidateEligibilityData & { embedding?: unknown };
+  const roleWithEmbedding = role as RoleEligibilityData & { jd_embedding?: unknown; jd_embedding_status?: string; similarity_threshold?: number };
+  const candidateWithEmbedding = candidateForMatch as CandidateEligibilityData & { embedding?: unknown; embedding_status?: string };
+  const candidateEmbedding = application.candidate_embedding_snapshot ?? candidateWithEmbedding.embedding;
+  const candidateEmbeddingStatus = application.candidate_snapshot
+    ? application.candidate_snapshot.embedding_status
+    : candidateWithEmbedding.embedding_status;
 
-  if (roleWithEmbedding.jd_embedding && candidateWithEmbedding.embedding) {
-    // Use pgvector's cosine distance operator via RPC or raw query
-    const { data: simResult, error: simError } = await serviceClient
-      .rpc("compute_cosine_similarity", {
-        candidate_id_input: candidate.id,
-        role_id_input: role.id,
-      });
+  if (
+    !roleWithEmbedding.jd_embedding ||
+    !candidateEmbedding ||
+    roleWithEmbedding.jd_embedding_status !== "ready" ||
+    candidateEmbeddingStatus !== "ready"
+  ) {
+    return { eligible: false };
+  }
 
-    if (!simError && simResult !== null && simResult !== undefined) {
-      const similarityScore = typeof simResult === "number" ? simResult : (simResult as Array<{ similarity: number }>)?.[0]?.similarity;
-      const threshold = roleWithEmbedding.similarity_threshold ?? 0.60;
+  {
+    const candidateVector = parseVector(candidateEmbedding);
+    const roleVector = parseVector(roleWithEmbedding.jd_embedding);
+    const similarityScore = candidateVector && roleVector ? cosineSimilarity(candidateVector, roleVector) : null;
+    const threshold = roleWithEmbedding.similarity_threshold ?? 0.60;
 
-      if (typeof similarityScore === "number") {
-        // Store similarity_score on the application record
+    if (typeof similarityScore === "number") {
+      await serviceClient
+        .from("applications")
+        .update({ similarity_score: similarityScore })
+        .eq("candidate_id", candidate.id)
+        .eq("role_id", role.id);
+
+      if (similarityScore < threshold) {
+        const decisionId = `ctc_ev_${crypto.randomUUID()}`;
         await serviceClient
           .from("applications")
-          .update({ similarity_score: similarityScore })
+          .update({ decision_id: decisionId })
           .eq("candidate_id", candidate.id)
           .eq("role_id", role.id);
 
-        if (similarityScore < threshold) {
-          // Generate decision_id and store on application
-          const decisionId = `ctc_ev_${crypto.randomUUID()}`;
-          await serviceClient
-            .from("applications")
-            .update({ decision_id: decisionId })
-            .eq("candidate_id", candidate.id)
-            .eq("role_id", role.id);
+        await appendAuditLog(
+          serviceClient,
+          MATCHING_ENGINE_ACTOR_ID,
+          "vector_prefilter_rejection",
+          role.id,
+          {
+            candidate_id: candidate.id,
+            role_id: role.id,
+            similarity_score: similarityScore,
+            threshold,
+            decision_id: decisionId,
+            candidate_snapshot_used: Boolean(application.candidate_snapshot),
+          }
+        );
 
-          // Log rejection via vector pre-filter
-          await appendAuditLog(
-            serviceClient,
-            MATCHING_ENGINE_ACTOR_ID,
-            "vector_prefilter_rejection",
-            role.id,
-            {
-              candidate_id: candidate.id,
-              role_id: role.id,
-              similarity_score: similarityScore,
-              threshold,
-              decision_id: decisionId,
-            }
-          );
-
-          return { eligible: false };
-        }
+        return { eligible: false };
       }
     }
-    // If similarity computation fails, fall through to rules (non-fatal)
   }
 
   // Run eligibility check
-  const eligibility = checkEligibility(candidate, role, assessment);
+  const eligibility = checkEligibility(candidateForMatch, role, assessment);
 
   // Compute selectivity score from the applications table (Requirement 13.2)
   const { yesCount, totalSeen } = await fetchSelectivityData(serviceClient, candidate.id);
@@ -492,11 +588,11 @@ async function processPair(
   };
 
   const candidateData: CandidateData = {
-    skills: [...(candidate.skills ?? []), ...((candidate as CandidateEligibilityData & { pending_skills?: string[] }).pending_skills ?? [])],
-    years_experience: candidate.years_experience ?? '',
-    extracted_scale: (candidate as CandidateEligibilityData & { extracted_scale?: string | null }).extracted_scale ?? null,
-    extracted_experience_timeline: ((candidate as CandidateEligibilityData & { extracted_experience_timeline?: unknown }).extracted_experience_timeline as Array<{ domain: string; years: number }>) ?? [],
-    leadership_signals: (candidate as CandidateEligibilityData & { leadership_signals?: CandidateData['leadership_signals'] }).leadership_signals ?? {
+    skills: [...(candidateForMatch.skills ?? []), ...((candidateForMatch as CandidateEligibilityData & { pending_skills?: string[] }).pending_skills ?? [])],
+    years_experience: candidateForMatch.years_experience ?? '',
+    extracted_scale: (candidateForMatch as CandidateEligibilityData & { extracted_scale?: string | null }).extracted_scale ?? null,
+    extracted_experience_timeline: ((candidateForMatch as CandidateEligibilityData & { extracted_experience_timeline?: unknown }).extracted_experience_timeline as Array<{ domain: string; years: number }>) ?? [],
+    leadership_signals: (candidateForMatch as CandidateEligibilityData & { leadership_signals?: CandidateData['leadership_signals'] }).leadership_signals ?? {
       team_size_managed: 0, hired_team: false, cross_functional: false,
       budget_ownership: false, mentoring: false, stakeholder_management: false,
     },
@@ -514,18 +610,18 @@ async function processPair(
 
   // Compute experience match score (1.0 = exact, 0.5 = within 1 band, 0.0 = outside)
   const { experienceBandIndex } = await import("./eligibility.ts");
-  const candidateBandIdx = experienceBandIndex(candidate.years_experience);
+  const candidateBandIdx = experienceBandIndex(candidateForMatch.years_experience);
   const roleBandIdx = experienceBandIndex(role.experience_needed);
   const bandDiff = Math.abs(candidateBandIdx - roleBandIdx);
   const experienceMatchScore = bandDiff === 0 ? 1.0 : bandDiff === 1 ? 0.5 : 0.0;
 
   // Category match score
-  const categoryMatchScore = candidate.role_category.toLowerCase() === role.category.toLowerCase() ? 1.0 : 0.0;
+  const categoryMatchScore = candidateForMatch.role_category.toLowerCase() === role.category.toLowerCase() ? 1.0 : 0.0;
 
   // Relocation boost — Requirement 32.5
   // +0.05 when candidate is open to relocation AND role offers relocation support
   const relocationBoost =
-    (candidate.location_flexibility === "anywhere" || candidate.location_flexibility === "same_region" || candidate.location_flexibility === "same_country") &&
+    (candidateForMatch.location_flexibility === "anywhere" || candidateForMatch.location_flexibility === "same_region" || candidateForMatch.location_flexibility === "same_country") &&
     (role as RoleEligibilityData & { relocation_support_available?: boolean }).relocation_support_available === true
       ? 0.05
       : 0.0;
@@ -542,8 +638,8 @@ async function processPair(
     mcq_score: assessment?.mcq_score ?? null,
     voice_score: assessment?.voice_score ?? null,
     selectivity_score: selectivityScore,
-    profile_complete: candidate.profile_complete,
-    last_active_at: candidate.last_active_at,
+    profile_complete: candidateForMatch.profile_complete,
+    last_active_at: candidateForMatch.last_active_at,
     cv_relevance_score: cvRelevanceScore,
     experience_match_score: experienceMatchScore,
     category_match_score: categoryMatchScore,
@@ -557,7 +653,7 @@ async function processPair(
     ranking = computeRankScore(rankingInputs);
 
     // Upsert into review_queue (selectivity_score stored via ranking.components)
-    await upsertReviewQueueEntry(serviceClient, eligibility, ranking, rankingInputs, candidate.last_active_at);
+    await upsertReviewQueueEntry(serviceClient, eligibility, ranking, rankingInputs, candidateForMatch.last_active_at);
 
     // Generate decision_id and store on application record
     const decisionId = `ctc_ev_${crypto.randomUUID()}`;
@@ -669,16 +765,77 @@ async function handleCandidateSwipe(
   return { processed: roles.length, eligible: eligibleCount };
 }
 
+/**
+ * 'role_update' trigger:
+ * Re-score only unreviewed candidates already in this role's review queue.
+ * Candidate-side inputs come from the frozen application snapshot when present.
+ */
+async function handleRoleUpdate(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  roleId: string
+): Promise<{ processed: number; eligible: number }> {
+  const role = await fetchRole(serviceClient, roleId);
+  if (!role) {
+    console.warn(`handleRoleUpdate: role ${roleId} not found or inactive.`);
+    return { processed: 0, eligible: 0 };
+  }
+
+  const { data: queueRows, error } = await serviceClient
+    .from("review_queue")
+    .select("candidate_id")
+    .eq("role_id", roleId)
+    .eq("hirer_reviewed", false);
+
+  if (error || !queueRows?.length) {
+    if (error) console.error(`handleRoleUpdate: failed to fetch queue for role ${roleId}:`, error.message);
+    return { processed: 0, eligible: 0 };
+  }
+
+  let processed = 0;
+  let eligibleCount = 0;
+
+  for (const row of queueRows as Array<{ candidate_id: string }>) {
+    const candidate = await fetchCandidate(serviceClient, row.candidate_id);
+    if (!candidate) continue;
+    processed += 1;
+
+    const { eligible } = await processPair(serviceClient, candidate, role);
+    if (eligible) {
+      eligibleCount += 1;
+    } else {
+      await serviceClient
+        .from("review_queue")
+        .delete()
+        .eq("role_id", roleId)
+        .eq("candidate_id", row.candidate_id)
+        .eq("hirer_reviewed", false);
+    }
+  }
+
+  await reRankQueue(serviceClient, roleId);
+  return { processed, eligible: eligibleCount };
+}
+
 // ---------------------------------------------------------------------------
 // Request body validation
 // ---------------------------------------------------------------------------
 
-type TriggerType = "candidate_swipe";
+type TriggerType = "candidate_swipe" | "role_update";
 
 interface MatchingEngineRequest {
   trigger: TriggerType;
   candidate_id?: string;
   role_id?: string;
+}
+
+interface ApplicationSnapshotContext {
+  id: string;
+  candidate_yes: boolean | null;
+  status: string;
+  candidate_snapshot: Record<string, unknown> | null;
+  candidate_embedding_snapshot?: unknown;
+  candidate_embedding_source_hash?: string | null;
+  candidate_embedding_model_version?: string | null;
 }
 
 function validateRequestBody(
@@ -692,15 +849,15 @@ function validateRequestBody(
 
   const body = raw as Record<string, unknown>;
 
-  if (body.trigger !== "candidate_swipe") {
+  if (body.trigger !== "candidate_swipe" && body.trigger !== "role_update") {
     return {
       valid: false,
-      error: `trigger must be "candidate_swipe".`,
+      error: `trigger must be "candidate_swipe" or "role_update".`,
       status: 400,
     };
   }
 
-  if (typeof body.candidate_id !== "string" || body.candidate_id.trim().length === 0) {
+  if (body.trigger === "candidate_swipe" && (typeof body.candidate_id !== "string" || body.candidate_id.trim().length === 0)) {
     return {
       valid: false,
       error: "candidate_id is required for trigger 'candidate_swipe'.",
@@ -708,11 +865,19 @@ function validateRequestBody(
     };
   }
 
+  if (body.trigger === "role_update" && (typeof body.role_id !== "string" || body.role_id.trim().length === 0)) {
+    return {
+      valid: false,
+      error: "role_id is required for trigger 'role_update'.",
+      status: 400,
+    };
+  }
+
   return {
     valid: true,
     body: {
-      trigger: "candidate_swipe",
-      candidate_id: body.candidate_id.trim(),
+      trigger: body.trigger,
+      candidate_id: typeof body.candidate_id === "string" ? body.candidate_id.trim() : undefined,
       role_id: typeof body.role_id === "string" ? body.role_id.trim() : undefined,
     },
   };
@@ -786,6 +951,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     switch (trigger) {
       case "candidate_swipe":
         result = await handleCandidateSwipe(serviceClient, candidate_id!);
+        break;
+
+      case "role_update":
+        result = await handleRoleUpdate(serviceClient, role_id!);
         break;
 
       default:

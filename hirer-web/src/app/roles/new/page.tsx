@@ -923,14 +923,14 @@ export default function NewRolePage() {
             })}
           </div>
 
-          {/* Leadership rubric selector (separate — not in weight system yet) */}
+          {/* Leadership requirement selector (separate — not in weight system yet) */}
           <div className="mb-4 bg-gray-50 rounded-lg px-3 py-3">
-            <span className="text-[10px] uppercase tracking-wider text-gray-400 block mb-1">Leadership ideal:</span>
+            <span className="text-[10px] uppercase tracking-wider text-gray-400 block mb-1">Leadership needed:</span>
             <div className="flex gap-1 flex-wrap">
               {[
-                { value: 'individual', label: 'Individual' },
-                { value: 'tech_lead', label: 'Tech lead 1-3' },
-                { value: 'manager', label: 'Manager 4-8' },
+                { value: 'individual', label: 'No people leadership' },
+                { value: 'tech_lead', label: 'Tech lead / mentoring' },
+                { value: 'manager', label: 'Manager 4+' },
                 { value: 'senior_leader', label: 'Senior leader 8+' },
               ].map(opt => (
                 <button key={opt.value} type="button"

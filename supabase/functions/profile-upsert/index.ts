@@ -21,6 +21,11 @@ import {
   normalizeSkillList,
   recordSuggestedSkills,
 } from "../_shared/skill-normalizer.ts";
+import {
+  buildCandidateEmbeddingDocument,
+  EMBEDDING_DOCUMENT_VERSION,
+  sha256Hex,
+} from "../_shared/embedding-documents.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -78,6 +83,57 @@ function corsHeaders(): Record<string, string> {
     "Access-Control-Allow-Headers":
       "authorization, x-client-info, apikey, content-type",
   };
+}
+
+async function regenerateCandidateEmbedding(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  candidateId: string
+): Promise<{ ok: true; sourceHash: string } | { ok: false; error: string }> {
+  const { data: candidate, error: fetchError } = await serviceClient
+    .from("candidates")
+    .select("role_category,skills,pending_skills,secondary_skills,pending_secondary_skills,years_experience,work_preference,location_flexibility,requires_visa_sponsorship,what_you_want_next,extracted_projects,extracted_scale,extracted_experience_timeline,leadership_signals,category_fields")
+    .eq("id", candidateId)
+    .single();
+
+  if (fetchError || !candidate) {
+    return { ok: false, error: "Failed to read candidate for embedding." };
+  }
+
+  const embeddingText = buildCandidateEmbeddingDocument(candidate as Record<string, unknown>);
+  const sourceHash = await sha256Hex(embeddingText);
+
+  await serviceClient
+    .from("candidates")
+    .update({
+      embedding_status: "pending",
+      embedding_source_hash: sourceHash,
+      embedding_error: null,
+      embedding_document_version: EMBEDDING_DOCUMENT_VERSION,
+    })
+    .eq("id", candidateId);
+
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/embed-text`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    },
+    body: JSON.stringify({
+      text: embeddingText,
+      target_table: "candidates",
+      target_id: candidateId,
+      column: "embedding",
+      source_hash: sourceHash,
+      document_version: EMBEDDING_DOCUMENT_VERSION,
+    }),
+  });
+
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({})) as { error?: string };
+    return { ok: false, error: body.error ?? "Failed to generate candidate embedding." };
+  }
+
+  return { ok: true, sourceHash };
 }
 
 // ---------------------------------------------------------------------------
@@ -269,37 +325,35 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   // -------------------------------------------------------------------------
-  // 5. Generate candidate embedding for vector matching (fire-and-forget)
-  //    Combines skills, experience, projects into a text representation
-  //    and calls embed-text to store the embedding on the candidates row.
+  // 5. Generate a fresh candidate embedding before returning success.
+  //    Matching only uses rows with embedding_status='ready', so profile edits
+  //    cannot leave stale vectors active.
   // -------------------------------------------------------------------------
+  let embeddingStatus: "not_required" | "ready" | "failed" = "not_required";
   if (profileComplete) {
-    const embeddingText = [
-      `Role: ${body.role_category}`,
-      `Skills: ${[...normalizedPrimary.canonical, ...normalizedPrimary.pending].join(', ')}`,
-      ...(body.secondary_skills ? [`Secondary: ${[...normalizedSecondary.canonical, ...normalizedSecondary.pending].join(', ')}`] : []),
-      `Experience: ${body.years_experience} years`,
-      `Work preference: ${body.work_preference}`,
-      ...(body.what_you_want_next ? [`Goals: ${body.what_you_want_next}`] : []),
-      ...(body.extracted_projects ? body.extracted_projects.map((p: { description: string }) => p.description) : []),
-    ].join('. ');
-
-    const EMBED_URL = `${SUPABASE_URL}/functions/v1/embed-text`;
-    fetch(EMBED_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-      },
-      body: JSON.stringify({
-        text: embeddingText,
-        target_table: "candidates",
-        target_id: candidateId,
-        column: "embedding",
-      }),
-    }).catch((err: Error) =>
-      console.error("profile-upsert: embed-text fire-and-forget failed:", err.message)
-    );
+    const embeddingResult = await regenerateCandidateEmbedding(serviceClient, candidateId);
+    if (!embeddingResult.ok) {
+      embeddingStatus = "failed";
+      return jsonResponse(
+        {
+          error: "Profile saved, but embedding generation failed. Please try saving again.",
+          details: embeddingResult.error,
+          profile_complete: profileComplete,
+          embedding_status: embeddingStatus,
+        },
+        502
+      );
+    }
+    embeddingStatus = "ready";
+  } else {
+    await serviceClient
+      .from("candidates")
+      .update({
+        embedding_status: "pending",
+        embedding_error: null,
+        embedding_document_version: EMBEDDING_DOCUMENT_VERSION,
+      })
+      .eq("id", candidateId);
   }
 
   // -------------------------------------------------------------------------
@@ -313,6 +367,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       pending_skills: normalizedPrimary.pending,
       secondary_skills: normalizedSecondary.canonical,
       pending_secondary_skills: normalizedSecondary.pending,
+      embedding_status: embeddingStatus,
     },
     200
   );

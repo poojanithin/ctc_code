@@ -21,6 +21,11 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { checkRateLimit, RATE_LIMITS, rateLimitResponse } from "../_shared/rate-limiter.ts";
 import { captureException } from "../_shared/sentry.ts";
 import { securityHeaders } from "../_shared/security-headers.ts";
+import {
+  buildCandidateApplicationSnapshot,
+  CANDIDATE_APPLICATION_SNAPSHOT_SELECT,
+  CANDIDATE_APPLICATION_SNAPSHOT_VERSION,
+} from "../_shared/candidate-snapshot.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -111,6 +116,34 @@ function computeApplicationExpiresAt(): string {
   const expiresAt = new Date();
   expiresAt.setHours(expiresAt.getHours() + APPLICATION_EXPIRY_HOURS);
   return expiresAt.toISOString();
+}
+
+async function fetchCandidateSnapshotPayload(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  candidateId: string
+): Promise<Record<string, unknown>> {
+  const { data, error } = await serviceClient
+    .from("candidates")
+    .select(CANDIDATE_APPLICATION_SNAPSHOT_SELECT)
+    .eq("id", candidateId)
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message ?? "Candidate snapshot source not found.");
+  }
+
+  const row = data as Record<string, unknown>;
+  const snapshot = buildCandidateApplicationSnapshot(row);
+  const now = new Date().toISOString();
+
+  return {
+    candidate_snapshot: snapshot,
+    candidate_snapshot_created_at: now,
+    candidate_snapshot_version: CANDIDATE_APPLICATION_SNAPSHOT_VERSION,
+    candidate_embedding_snapshot: row.embedding ?? null,
+    candidate_embedding_source_hash: row.embedding_source_hash ?? null,
+    candidate_embedding_model_version: row.embedding_model_version ?? null,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -326,6 +359,17 @@ Deno.serve(async (req: Request): Promise<Response> => {
   //    - UNIQUE(candidate_id, role_id) — handle duplicate gracefully via upsert
   //    Requirements: 6.3, 6.4
   // -------------------------------------------------------------------------
+  let snapshotPayload: Record<string, unknown> = {};
+  if (direction === "yes") {
+    try {
+      snapshotPayload = await fetchCandidateSnapshotPayload(serviceClient, candidateId);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("candidate snapshot capture failed:", message);
+      return jsonResponse({ error: "Failed to capture application snapshot." }, 500);
+    }
+  }
+
   const applicationPayload =
     direction === "yes"
       ? {
@@ -334,6 +378,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           candidate_yes: true,
           status: "pending",
           expires_at: computeApplicationExpiresAt(),
+          ...snapshotPayload,
         }
       : {
           candidate_id: candidateId,

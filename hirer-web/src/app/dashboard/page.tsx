@@ -870,7 +870,7 @@ export default function DashboardPage() {
                   {roleDetail.scoring_rubric.seniority && <p className="m-0">Seniority ideal: <strong>{roleDetail.scoring_rubric.seniority}</strong></p>}
                   {roleDetail.scoring_rubric.scale && <p className="m-0">Scale ideal: <strong>{roleDetail.scoring_rubric.scale}</strong></p>}
                   {roleDetail.scoring_rubric.trajectory && <p className="m-0">Trajectory ideal: <strong>{roleDetail.scoring_rubric.trajectory}</strong></p>}
-                  {roleDetail.scoring_rubric.leadership && <p className="m-0">Leadership ideal: <strong>{roleDetail.scoring_rubric.leadership}</strong></p>}
+                  {roleDetail.scoring_rubric.leadership && <p className="m-0">Leadership needed: <strong>{roleDetail.scoring_rubric.leadership}</strong></p>}
                   <p className="m-0">Required skills: <strong>{roleSkills.required.join(', ')}</strong></p>
                   {roleSkills.niceToHave.length > 0 && <p className="m-0">Nice to have: <strong>{roleSkills.niceToHave.join(', ')}</strong></p>}
                   {roleDetail.private_job_context && (
