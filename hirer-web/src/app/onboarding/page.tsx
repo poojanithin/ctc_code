@@ -8,6 +8,8 @@
  */
 import { useState, FormEvent } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+import { analytics } from '@/lib/analytics/client';
+import { ANALYTICS_EVENTS } from '@/lib/analytics/events';
 
 const supabase = createClient();
 
@@ -35,6 +37,7 @@ export default function OnboardingPage() {
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { window.location.href = '/auth'; return; }
+      analytics.identifyUser(session.user.id, { user_type: 'hirer', app_area: 'hirer' });
 
       const { data: profile } = await supabase
         .from('profiles')
@@ -69,6 +72,11 @@ export default function OnboardingPage() {
           return;
         }
       }
+      analytics.capture(ANALYTICS_EVENTS.hirerSignupCompleted, {
+        user_id: session.user.id,
+        app_area: 'hirer',
+        source_page: 'onboarding',
+      });
 
       window.location.href = '/dashboard';
     } catch {

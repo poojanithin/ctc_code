@@ -15,6 +15,7 @@
     "@supabase/ssr": "^0.5.2",
     "@supabase/supabase-js": "^2.43.4",
     "next": "14.2.3",
+    "posthog-js": "^1.373.4",
     "react": "^18",
     "react-dom": "^18",
     "recharts": "^3.8.1"

@@ -3,8 +3,10 @@
  * Role Posting page — structured form with platform-generated MCQ assessment.
  * Requirements: 10.1–10.5
  */
-import { useState, useCallback, FormEvent } from 'react';
+import { useEffect, useState, useCallback, FormEvent } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+import { analytics } from '@/lib/analytics/client';
+import { ANALYTICS_EVENTS } from '@/lib/analytics/events';
 import SkillTagSelect from '@/components/SkillTagSelect';
 import FilterSensitivity from '@/components/FilterSensitivity';
 
@@ -99,6 +101,13 @@ export default function NewRolePage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
 
+  useEffect(() => {
+    analytics.capture(ANALYTICS_EVENTS.hirerRoleCreateStarted, {
+      app_area: 'hirer',
+      source_page: 'role_create',
+    });
+  }, []);
+
   // -------------------------------------------------------------------------
   // JD extraction handler
   // -------------------------------------------------------------------------
@@ -182,6 +191,7 @@ export default function NewRolePage() {
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { setError('Not authenticated.'); return; }
+      analytics.identifyUser(session.user.id, { user_type: 'hirer', app_area: 'hirer' });
 
       // Get hirer ID for question ownership
       const { data: hirerData } = await supabase
@@ -191,9 +201,22 @@ export default function NewRolePage() {
         .single();
 
       if (!hirerData) { setError('Hirer account not found.'); return; }
+      const hirerId = (hirerData as { id: string }).id;
 
       // Build matching weights from rank order
       const weights = rankToWeights(weightOrder);
+      const sharedStepProps = {
+        hirer_id: hirerId,
+        role_level: form.experience_needed,
+        app_area: 'hirer',
+        source_page: 'role_create',
+      };
+      analytics.capture(ANALYTICS_EVENTS.roleBasicsCompleted, { ...sharedStepProps, step_name: 'role_basics' });
+      analytics.capture(ANALYTICS_EVENTS.roleWeekOneWorkCompleted, { ...sharedStepProps, step_name: 'week_one_work' });
+      analytics.capture(ANALYTICS_EVENTS.rolePrivateContextCompleted, { ...sharedStepProps, step_name: 'private_context' });
+      analytics.capture(ANALYTICS_EVENTS.roleQuestionSetupCompleted, { ...sharedStepProps, step_name: 'question_setup', question_count: 1 });
+      analytics.capture(ANALYTICS_EVENTS.roleMatchingWeightsCompleted, { ...sharedStepProps, step_name: 'matching_weights' });
+      analytics.capture(ANALYTICS_EVENTS.hirerRoleCreateStepCompleted, { ...sharedStepProps, step_name: 'submit' });
 
       const payload = {
         title: form.title,
@@ -238,6 +261,17 @@ export default function NewRolePage() {
         setError(data.error || 'Failed to post role.');
         return;
       }
+      const data = await res.json().catch(() => ({})) as { role_id?: string };
+      analytics.capture(ANALYTICS_EVENTS.rolePublished, {
+        ...sharedStepProps,
+        role_id: data.role_id,
+        step_name: 'published',
+      });
+      analytics.capture(ANALYTICS_EVENTS.hirerRoleCreated, {
+        ...sharedStepProps,
+        role_id: data.role_id,
+        step_name: 'created',
+      });
 
       setSuccess(true);
     } catch {

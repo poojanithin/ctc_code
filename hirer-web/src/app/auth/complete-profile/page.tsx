@@ -3,7 +3,9 @@
  * Complete hirer profile — shown after signup when hirer row doesn't exist yet.
  */
 import { useState, FormEvent } from 'react';
-import { createClient } from '@/lib/supabase';
+import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+import { analytics } from '@/lib/analytics/client';
+import { ANALYTICS_EVENTS } from '@/lib/analytics/events';
 
 const supabase = createClient();
 
@@ -28,6 +30,7 @@ export default function CompleteProfilePage() {
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { window.location.href = '/auth'; return; }
+      analytics.identifyUser(session.user.id, { user_type: 'hirer', app_area: 'hirer' });
 
       const { data: profile } = await supabase
         .from('profiles')
@@ -40,35 +43,33 @@ export default function CompleteProfilePage() {
         return;
       }
 
-      const { error: insertErr } = await supabase.from('hirers').insert({
-        auth_user_id: session.user.id,
-        company_name,
-        company_size,
-        industry,
-        contact_email: session.user.email,
-        // Auto-approve if user signed up with a valid invite token
-        ...(session.user.user_metadata?.auto_approved ? { approved_at: new Date().toISOString() } : {}),
+      const response = await fetch(edgeFunctionUrl('auth-signup'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          type: 'oauth_complete',
+          user_id: session.user.id,
+          company_name,
+          company_size,
+          industry,
+        }),
       });
 
-      if (insertErr) {
-        setError(insertErr.message);
-        return;
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({})) as { error?: string };
+        if (!body.error?.toLowerCase().includes('already exists')) {
+          setError(body.error ?? 'Failed to save company details.');
+          return;
+        }
       }
-
-      // Notify admin about new signup (fire-and-forget) — only if not auto-approved
-      if (!session.user.user_metadata?.auto_approved) {
-        fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/notification-worker`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-          body: JSON.stringify({
-            event: 'hirer_signup_pending',
-            hirer_email: session.user.email,
-            company_name,
-            company_size,
-            industry,
-          }),
-        }).catch(() => {});
-      }
+      analytics.capture(ANALYTICS_EVENTS.hirerSignupCompleted, {
+        user_id: session.user.id,
+        app_area: 'hirer',
+        source_page: 'complete_profile',
+      });
 
       window.location.href = '/dashboard';
     } catch {

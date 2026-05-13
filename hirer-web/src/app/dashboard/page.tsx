@@ -11,6 +11,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+import { analytics } from '@/lib/analytics/client';
+import { ANALYTICS_EVENTS } from '@/lib/analytics/events';
 import { computeGhostNudge } from '@/hooks/useGhostNudge';
 import { useQueueRealtime } from '@/hooks/useQueueRealtime';
 import { MatchMoment } from '@/components/animations/MatchMoment';
@@ -313,7 +315,7 @@ export default function DashboardPage() {
     return enriched as Role[];
   }, []);
 
-  const fetchQueue = useCallback(async (roleId: string) => {
+  const fetchQueue = useCallback(async (roleId: string, currentHirerId?: string | null) => {
     const { data: roleData } = await supabase
       .from('roles')
       .select('required_skills,nice_to_have_skills,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory,scoring_rubric,private_job_context')
@@ -392,7 +394,13 @@ export default function DashboardPage() {
     enriched.sort((a, b) => computeMatchScore(b) - computeMatchScore(a));
     setQueue(enriched);
     setReviewedCount(0);
-  }, []);
+    analytics.capture(ANALYTICS_EVENTS.hirerCandidateListViewed, {
+      hirer_id: currentHirerId ?? hirerId,
+      role_id: roleId,
+      app_area: 'hirer',
+      source_page: 'dashboard',
+    });
+  }, [hirerId]);
 
   const fetchMatches = useCallback(async (hId: string) => {
     const { data: matchData } = await supabase
@@ -466,6 +474,12 @@ export default function DashboardPage() {
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { window.location.href = '/auth'; return; }
+      analytics.identifyUser(session.user.id, { user_type: 'hirer', app_area: 'hirer' });
+      analytics.capture(ANALYTICS_EVENTS.hirerWebOpened, {
+        user_id: session.user.id,
+        app_area: 'hirer',
+        source_page: 'dashboard',
+      });
 
       const { data: hirerData } = await supabase
         .from('hirers')
@@ -496,7 +510,7 @@ export default function DashboardPage() {
       if (fetchedRoles.length > 0) {
         const sorted = [...fetchedRoles].sort((a, b) => b._waiting_count - a._waiting_count);
         setSelectedRoleId(sorted[0].id);
-        await fetchQueue(sorted[0].id);
+        await fetchQueue(sorted[0].id, hirerData.id);
       }
     } catch {
       setError('Something went wrong. Please try again.');
@@ -576,6 +590,24 @@ export default function DashboardPage() {
             body: JSON.stringify({ application_id: candidate.application_id, decision }),
           });
         }
+        if (action === 'shortlist') {
+          analytics.capture(ANALYTICS_EVENTS.hirerCandidateMarkedInterested, {
+            hirer_id: hirerId,
+            candidate_id: candidate.candidate_id,
+            role_id: selectedRoleId,
+            app_area: 'hirer',
+            source_page: 'dashboard',
+          });
+          if (candidate.candidate_yes) {
+            analytics.capture(ANALYTICS_EVENTS.hirerMutualMatchCreated, {
+              hirer_id: hirerId,
+              candidate_id: candidate.candidate_id,
+              role_id: selectedRoleId,
+              app_area: 'hirer',
+              source_page: 'dashboard',
+            });
+          }
+        }
 
         // Update status — candidate leaves the focus deck, stays for scan mode
         setQueue(prev => prev.map(c => c.queue_id === candidate.queue_id ? { ...c, status: action === 'shortlist' ? 'shortlisted' : 'passed' } : c));
@@ -588,7 +620,18 @@ export default function DashboardPage() {
       setDeciding(false);
       setDetailCandidate(null);
     }
-  }, [queue, deciding, selectedRoleId, viewMode, reviewedCount, triggerFly, triggerPass, triggerSlideUp]);
+  }, [queue, deciding, selectedRoleId, viewMode, reviewedCount, triggerFly, triggerPass, triggerSlideUp, hirerId]);
+
+  const openCandidateDetail = useCallback((candidate: ReviewCandidate) => {
+    analytics.capture(ANALYTICS_EVENTS.hirerCandidateProfileViewed, {
+      hirer_id: hirerId,
+      candidate_id: candidate.candidate_id,
+      role_id: selectedRoleId,
+      app_area: 'hirer',
+      source_page: 'dashboard',
+    });
+    setDetailCandidate(candidate);
+  }, [hirerId, selectedRoleId]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -1381,7 +1424,7 @@ export default function DashboardPage() {
                         <button
                           className="text-[11px] bg-transparent border-none cursor-pointer p-0"
                           style={{ color: 'var(--teal)' }}
-                          onClick={() => setDetailCandidate(focusCandidate)}
+                          onClick={() => openCandidateDetail(focusCandidate)}
                         >
                           View full details →
                         </button>
@@ -1430,7 +1473,7 @@ export default function DashboardPage() {
                         border: isShortlisted ? '0.5px solid var(--teal)' : isSkipped ? '0.5px dashed var(--border)' : '0.5px solid var(--border)',
                         opacity: isSkipped ? 0.7 : 1,
                       }}
-                      onClick={() => setDetailCandidate(c)}
+                      onClick={() => openCandidateDetail(c)}
                     >
                       <div className="flex justify-between items-center mb-2">
                         <span className="text-[11px] text-gray-400">Candidate #{i + 1}</span>
@@ -1573,6 +1616,12 @@ export default function DashboardPage() {
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
+                          analytics.capture(ANALYTICS_EVENTS.hirerContactRevealed, {
+                            hirer_id: hirerId,
+                            role_id: m.role_id ?? null,
+                            app_area: 'hirer',
+                            source_page: 'dashboard_matches',
+                          });
                           setOutreachMatch(m);
                         }}
                         className="block mt-2 w-full text-center rounded-[var(--radius-md)] py-1.5 text-[11px] font-medium cursor-pointer bg-white"

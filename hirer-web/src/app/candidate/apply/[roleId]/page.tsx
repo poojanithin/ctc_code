@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+import { analytics } from '@/lib/analytics/client';
+import { ANALYTICS_EVENTS } from '@/lib/analytics/events';
 import styles from '../../candidate.module.css';
 
 const supabase = createClient();
@@ -262,6 +264,7 @@ export default function CandidateApplyPage() {
   const [profile, setProfile] = useState<CandidateProfileForm>(initialProfile);
   const [skills, setSkills] = useState<string[]>([]);
   const [role, setRole] = useState<RolePreview | null>(null);
+  const [candidateId, setCandidateId] = useState<string | null>(null);
   const [questions, setQuestions] = useState<McqQuestion[]>([]);
   const [assessmentId, setAssessmentId] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, 'A' | 'B' | 'C' | 'D'>>({});
@@ -312,6 +315,11 @@ export default function CandidateApplyPage() {
 
   useEffect(() => {
     let mounted = true;
+    analytics.capture(ANALYTICS_EVENTS.candidateWebOpened, {
+      role_id: roleId,
+      app_area: 'candidate',
+      source_page: 'candidate_apply',
+    });
     (async () => {
       try {
         const { data: sessionData } = await supabase.auth.getSession();
@@ -323,6 +331,9 @@ export default function CandidateApplyPage() {
         setSessionToken(token);
         setAuthEmail(currentAuthEmail);
         setSkills(FALLBACK_SKILLS);
+        if (currentUserId) {
+          analytics.identifyUser(currentUserId, { user_type: 'candidate', app_area: 'candidate' });
+        }
         if (token) {
           if (currentUserId) await ensureCandidateProfile(currentUserId);
           setProfile((prev) => ({ ...prev, contact_email: currentAuthEmail || prev.contact_email }));
@@ -422,6 +433,7 @@ export default function CandidateApplyPage() {
       .maybeSingle();
 
     const candidateRow = candidate as CandidateRow | null;
+    setCandidateId(candidateRow?.id ?? null);
     let identity: CandidateIdentityRow | null = null;
     if (candidateRow?.id) {
       const { data: identityData } = await supabase
@@ -472,6 +484,13 @@ export default function CandidateApplyPage() {
     setError(null);
     setBusy(true);
     try {
+      if (authMode === 'signup') {
+        analytics.capture(ANALYTICS_EVENTS.candidateSignupStarted, {
+          role_id: roleId,
+          app_area: 'candidate',
+          source_page: 'candidate_apply_auth',
+        });
+      }
       const result = authMode === 'signup'
         ? await supabase.auth.signUp({ email: email.trim(), password })
         : await supabase.auth.signInWithPassword({ email: email.trim(), password });
@@ -490,6 +509,13 @@ export default function CandidateApplyPage() {
       const signedInEmail = result.data.user?.email ?? email.trim();
       const signedInUserId = result.data.user?.id;
       if (signedInUserId) await ensureCandidateProfile(signedInUserId);
+      if (signedInUserId) {
+        analytics.identifyUser(signedInUserId, { user_type: 'candidate', app_area: 'candidate' });
+        analytics.capture(
+          authMode === 'signup' ? ANALYTICS_EVENTS.candidateSignupCompleted : ANALYTICS_EVENTS.candidateLoginCompleted,
+          { user_id: signedInUserId, role_id: roleId, app_area: 'candidate', source_page: 'candidate_apply_auth' }
+        );
+      }
       setSessionToken(token);
       setAuthEmail(signedInEmail);
       setProfile((prev) => ({ ...prev, contact_email: signedInEmail }));
@@ -540,6 +566,18 @@ export default function CandidateApplyPage() {
     setError(null);
     setCvExtractedMessage(null);
     setCvUploading(true);
+    analytics.capture(ANALYTICS_EVENTS.candidateCvUploadStarted, {
+      candidate_id: candidateId,
+      role_id: roleId,
+      app_area: 'candidate',
+      source_page: 'candidate_apply_profile',
+    });
+    analytics.capture(ANALYTICS_EVENTS.candidateProfileExtractionStarted, {
+      candidate_id: candidateId,
+      role_id: roleId,
+      app_area: 'candidate',
+      source_page: 'candidate_apply_profile',
+    });
     try {
       const token = await requireToken();
       const formData = new FormData();
@@ -577,6 +615,20 @@ export default function CandidateApplyPage() {
         linkedin_url: extracted.linkedin_url ?? prev.linkedin_url,
       }));
       setCvExtractedMessage('CV extracted. Review and adjust the fields before saving.');
+      analytics.capture(ANALYTICS_EVENTS.candidateCvUploadCompleted, {
+        candidate_id: candidateId,
+        role_id: roleId,
+        app_area: 'candidate',
+        source_page: 'candidate_apply_profile',
+        completion_status: 'completed',
+      });
+      analytics.capture(ANALYTICS_EVENTS.candidateProfileExtractionCompleted, {
+        candidate_id: candidateId,
+        role_id: roleId,
+        app_area: 'candidate',
+        source_page: 'candidate_apply_profile',
+        completion_status: 'completed',
+      });
     } catch (err) {
       setError(getErrorMessage(err, 'Could not extract this CV.'));
     } finally {
@@ -670,6 +722,12 @@ export default function CandidateApplyPage() {
       });
       const body = await parseJson(res);
       if (!res.ok) throw new Error(getErrorMessage(body, 'Could not apply to this role.'));
+      analytics.capture(ANALYTICS_EVENTS.candidateRoleSwipedYes, {
+        candidate_id: candidateId,
+        role_id: roleId,
+        app_area: 'candidate',
+        source_page: 'candidate_apply',
+      });
       const nextStage = await loadMcq();
       setStage(nextStage);
     } catch (err) {
@@ -717,6 +775,20 @@ export default function CandidateApplyPage() {
     setAnswers({});
     setTabSwitchCount(0);
     setMcqStartedAt(Date.now());
+    analytics.capture(ANALYTICS_EVENTS.candidateAssessmentStarted, {
+      candidate_id: candidateId,
+      role_id: roleId,
+      question_count: body.questions.length,
+      app_area: 'candidate',
+      source_page: 'candidate_apply',
+    });
+    analytics.capture(ANALYTICS_EVENTS.assessmentStarted, {
+      candidate_id: candidateId,
+      role_id: roleId,
+      question_count: body.questions.length,
+      app_area: 'candidate',
+      source_page: 'candidate_apply',
+    });
     return 'mcq';
   };
 
@@ -745,6 +817,15 @@ export default function CandidateApplyPage() {
       });
       const body = await parseJson(res);
       if (!res.ok) throw new Error(getErrorMessage(body, 'Could not submit answers.'));
+      analytics.capture(ANALYTICS_EVENTS.assessmentAnswerSubmitted, {
+        candidate_id: candidateId,
+        role_id: roleId,
+        question_count: questions.length,
+        assessment_duration_seconds: completionSeconds,
+        completion_status: 'mcq_completed',
+        app_area: 'candidate',
+        source_page: 'candidate_apply',
+      });
       setStage('voice');
     } catch (err) {
       setError(getErrorMessage(err, 'Could not submit answers.'));
@@ -807,6 +888,22 @@ export default function CandidateApplyPage() {
       });
       const body = await parseJson(res);
       if (!res.ok) throw new Error(getErrorMessage(body, 'Could not upload voice response.'));
+      analytics.capture(ANALYTICS_EVENTS.candidateAssessmentCompleted, {
+        candidate_id: candidateId,
+        role_id: roleId,
+        question_count: questions.length,
+        completion_status: 'completed',
+        app_area: 'candidate',
+        source_page: 'candidate_apply',
+      });
+      analytics.capture(ANALYTICS_EVENTS.assessmentCompleted, {
+        candidate_id: candidateId,
+        role_id: roleId,
+        question_count: questions.length,
+        completion_status: 'completed',
+        app_area: 'candidate',
+        source_page: 'candidate_apply',
+      });
       setStage('done');
     } catch (err) {
       setError(getErrorMessage(err, 'Could not upload voice response.'));
@@ -821,6 +918,7 @@ export default function CandidateApplyPage() {
     try {
       stopRecording();
       await supabase.auth.signOut();
+      analytics.reset();
       setSessionToken(null);
       setAuthEmail('');
       setEmail('');
@@ -1078,6 +1176,8 @@ export default function CandidateApplyPage() {
             answers={answers}
             setAnswers={setAnswers}
             tabSwitchCount={tabSwitchCount}
+            roleId={roleId}
+            candidateId={candidateId}
             onComplete={submitMcq}
             busy={busy}
           />
@@ -1369,6 +1469,8 @@ function McqFlow({
   answers,
   setAnswers,
   tabSwitchCount,
+  roleId,
+  candidateId,
   onComplete,
   busy,
 }: {
@@ -1376,6 +1478,8 @@ function McqFlow({
   answers: Record<string, 'A' | 'B' | 'C' | 'D'>;
   setAnswers: React.Dispatch<React.SetStateAction<Record<string, 'A' | 'B' | 'C' | 'D'>>>;
   tabSwitchCount: number;
+  roleId: string;
+  candidateId: string | null;
   onComplete: () => void;
   busy: boolean;
 }) {
@@ -1384,6 +1488,23 @@ function McqFlow({
 
   // Per-question timer
   useEffect(() => {
+    if (!questions[currentIndex]) return;
+    analytics.capture(ANALYTICS_EVENTS.candidateAssessmentQuestionViewed, {
+      candidate_id: candidateId,
+      role_id: roleId,
+      question_count: questions.length,
+      step_name: `question_${currentIndex + 1}`,
+      app_area: 'candidate',
+      source_page: 'candidate_assessment',
+    });
+    analytics.capture(ANALYTICS_EVENTS.assessmentQuestionServed, {
+      candidate_id: candidateId,
+      role_id: roleId,
+      question_count: questions.length,
+      step_name: `question_${currentIndex + 1}`,
+      app_area: 'candidate',
+      source_page: 'candidate_assessment',
+    });
     setTimeLeft(SECONDS_PER_QUESTION);
     const interval = setInterval(() => {
       setTimeLeft((prev) => {
@@ -1403,10 +1524,26 @@ function McqFlow({
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [currentIndex, questions.length]);
+  }, [candidateId, currentIndex, questions.length, roleId]);
 
   const handleAnswer = (questionId: string, letter: 'A' | 'B' | 'C' | 'D') => {
     setAnswers((prev) => ({ ...prev, [questionId]: letter }));
+    analytics.capture(ANALYTICS_EVENTS.candidateAssessmentAnswerSubmitted, {
+      candidate_id: candidateId,
+      role_id: roleId,
+      question_count: questions.length,
+      step_name: `question_${currentIndex + 1}`,
+      app_area: 'candidate',
+      source_page: 'candidate_assessment',
+    });
+    analytics.capture(ANALYTICS_EVENTS.assessmentAnswerSubmitted, {
+      candidate_id: candidateId,
+      role_id: roleId,
+      question_count: questions.length,
+      step_name: `question_${currentIndex + 1}`,
+      app_area: 'candidate',
+      source_page: 'candidate_assessment',
+    });
     // Auto-advance after selection
     setTimeout(() => {
       if (currentIndex + 1 < questions.length) {

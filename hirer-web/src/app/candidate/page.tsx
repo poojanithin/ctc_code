@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+import { analytics } from '@/lib/analytics/client';
+import { ANALYTICS_EVENTS } from '@/lib/analytics/events';
 import styles from './candidate.module.css';
 
 const supabase = createClient();
@@ -280,6 +282,10 @@ export default function CandidateEntryPage() {
 
   useEffect(() => {
     let mounted = true;
+    analytics.capture(ANALYTICS_EVENTS.candidateWebOpened, {
+      app_area: 'candidate',
+      source_page: 'candidate',
+    });
 
     (async () => {
       try {
@@ -292,6 +298,9 @@ export default function CandidateEntryPage() {
         setSessionToken(token);
         setAuthEmail(currentAuthEmail);
         setProfile((prev) => ({ ...prev, contact_email: currentAuthEmail || prev.contact_email }));
+        if (currentUserId) {
+          analytics.identifyUser(currentUserId, { user_type: 'candidate', app_area: 'candidate' });
+        }
 
         const { data: skillRows } = await supabase
           .from('skills')
@@ -404,7 +413,17 @@ export default function CandidateEntryPage() {
         p_limit: 30,
       });
       if (rpcError) throw rpcError;
-      setRoles((data ?? []) as RoleFeedItem[]);
+      const nextRoles = (data ?? []) as RoleFeedItem[];
+      setRoles(nextRoles);
+      if (nextRoles[0]) {
+        analytics.capture(ANALYTICS_EVENTS.candidateRoleCardViewed, {
+          candidate_id: id,
+          role_id: nextRoles[0].id,
+          role_level: nextRoles[0].experience_needed ?? null,
+          app_area: 'candidate',
+          source_page: 'candidate_feed',
+        });
+      }
     } catch (err) {
       setError(getErrorMessage(err, 'Could not load matching roles.'));
     } finally {
@@ -418,6 +437,7 @@ export default function CandidateEntryPage() {
     setBusy(true);
     try {
       await supabase.auth.signOut();
+      analytics.reset();
       setSessionToken(null);
       setAuthEmail('');
       setCandidateId(null);
@@ -451,6 +471,12 @@ export default function CandidateEntryPage() {
     setError(null);
     setBusy(true);
     try {
+      if (authMode === 'signup') {
+        analytics.capture(ANALYTICS_EVENTS.candidateSignupStarted, {
+          app_area: 'candidate',
+          source_page: 'candidate_auth',
+        });
+      }
       const result = authMode === 'signup'
         ? await supabase.auth.signUp({ email: email.trim(), password })
         : await supabase.auth.signInWithPassword({ email: email.trim(), password });
@@ -471,6 +497,13 @@ export default function CandidateEntryPage() {
       const signedInEmail = result.data.user?.email ?? email.trim();
       const signedInUserId = result.data.user?.id;
       if (signedInUserId) await ensureCandidateProfile(signedInUserId);
+      if (signedInUserId) {
+        analytics.identifyUser(signedInUserId, { user_type: 'candidate', app_area: 'candidate' });
+        analytics.capture(
+          authMode === 'signup' ? ANALYTICS_EVENTS.candidateSignupCompleted : ANALYTICS_EVENTS.candidateLoginCompleted,
+          { user_id: signedInUserId, app_area: 'candidate', source_page: 'candidate_auth' }
+        );
+      }
       setSessionToken(token);
       setAuthEmail(signedInEmail);
       setProfile((prev) => ({ ...prev, contact_email: signedInEmail }));
@@ -526,6 +559,16 @@ export default function CandidateEntryPage() {
     setError(null);
     setCvExtractedMessage(null);
     setCvUploading(true);
+    analytics.capture(ANALYTICS_EVENTS.candidateCvUploadStarted, {
+      candidate_id: candidateId,
+      app_area: 'candidate',
+      source_page: 'candidate_profile',
+    });
+    analytics.capture(ANALYTICS_EVENTS.candidateProfileExtractionStarted, {
+      candidate_id: candidateId,
+      app_area: 'candidate',
+      source_page: 'candidate_profile',
+    });
     try {
       const token = await requireToken();
       const formData = new FormData();
@@ -563,6 +606,18 @@ export default function CandidateEntryPage() {
         linkedin_url: extracted.linkedin_url ?? prev.linkedin_url,
       }));
       setCvExtractedMessage('CV extracted. Review and adjust the fields before saving.');
+      analytics.capture(ANALYTICS_EVENTS.candidateCvUploadCompleted, {
+        candidate_id: candidateId,
+        app_area: 'candidate',
+        source_page: 'candidate_profile',
+        completion_status: 'completed',
+      });
+      analytics.capture(ANALYTICS_EVENTS.candidateProfileExtractionCompleted, {
+        candidate_id: candidateId,
+        app_area: 'candidate',
+        source_page: 'candidate_profile',
+        completion_status: 'completed',
+      });
     } catch (err) {
       setError(getErrorMessage(err, 'Could not extract this CV.'));
     } finally {
@@ -648,6 +703,13 @@ export default function CandidateEntryPage() {
       });
       const body = await parseJson(res);
       if (!res.ok) throw new Error(getErrorMessage(body, 'Could not save that choice.'));
+      analytics.capture(ANALYTICS_EVENTS.candidateRoleSwipedNo, {
+        candidate_id: candidateId,
+        role_id: role.id,
+        role_level: role.experience_needed ?? null,
+        app_area: 'candidate',
+        source_page: 'candidate_feed',
+      });
       setRoles((prev) => prev.filter((item) => item.id !== role.id));
       setFeedNotice('Role removed from your feed.');
     } catch (err) {
@@ -683,6 +745,13 @@ export default function CandidateEntryPage() {
       });
       const body = await parseJson(res);
       if (!res.ok) throw new Error(getErrorMessage(body, 'Could not apply to this role.'));
+      analytics.capture(ANALYTICS_EVENTS.candidateRoleSwipedYes, {
+        candidate_id: candidateId,
+        role_id: role.id,
+        role_level: role.experience_needed ?? null,
+        app_area: 'candidate',
+        source_page: 'candidate_feed',
+      });
       router.push(`/candidate/apply/${role.id}`);
     } catch (err) {
       setError(getErrorMessage(err, 'Could not apply to this role.'));

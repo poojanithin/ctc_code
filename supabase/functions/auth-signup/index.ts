@@ -214,6 +214,7 @@ async function handleOAuthComplete(body: OAuthCompleteBody): Promise<Response> {
   if (!contactEmail) {
     return jsonResponse({ error: "User has no associated email." }, 400);
   }
+  const autoApproved = userData.user.user_metadata?.auto_approved === true;
 
   // Insert into hirers table using service role (bypasses RLS for this admin op)
   const { error: insertError } = await supabaseAdmin.from("hirers").insert({
@@ -223,6 +224,7 @@ async function handleOAuthComplete(body: OAuthCompleteBody): Promise<Response> {
     industry,
     contact_email: contactEmail,
     last_login_at: new Date().toISOString(),
+    ...(autoApproved ? { approved_at: new Date().toISOString() } : {}),
   });
 
   if (insertError) {
@@ -243,12 +245,14 @@ async function handleOAuthComplete(body: OAuthCompleteBody): Promise<Response> {
     return jsonResponse({ error: "Failed to save company details." }, 500);
   }
 
-  await notifyHirerSignupPending({
-    hirer_email: contactEmail,
-    company_name,
-    company_size,
-    industry,
-  });
+  if (!autoApproved) {
+    await notifyHirerSignupPending({
+      hirer_email: contactEmail,
+      company_name,
+      company_size,
+      industry,
+    });
+  }
 
   return jsonResponse({ message: "Company details saved." }, 200);
 }

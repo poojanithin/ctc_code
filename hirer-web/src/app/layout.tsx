@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Providers from './providers';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -30,7 +31,7 @@ export default function RootLayout({
         `}</style>
       </head>
       <body className="font-figtree bg-[var(--bg-tertiary)] text-gray-900 antialiased" style={{ margin: 0 }}>
-        {children}
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

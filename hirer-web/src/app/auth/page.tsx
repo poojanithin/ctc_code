@@ -18,6 +18,8 @@
  */
 import { useState, useCallback, useEffect, FormEvent } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+import { analytics } from '@/lib/analytics/client';
+import { ANALYTICS_EVENTS } from '@/lib/analytics/events';
 
 type Tab = 'signup' | 'login';
 type AccountType = 'hirer' | 'candidate';
@@ -64,6 +66,10 @@ export default function AuthPage() {
       const params = new URLSearchParams(window.location.search);
       const selectedType = readAccountType(params.get('type'));
       setAccountType(selectedType);
+      analytics.capture(
+        selectedType === 'candidate' ? ANALYTICS_EVENTS.candidateWebOpened : ANALYTICS_EVENTS.hirerWebOpened,
+        { app_area: selectedType, source_page: 'auth' }
+      );
 
       // Read invite token from URL
       const invite = params.get('invite');
@@ -212,6 +218,10 @@ export default function AuthPage() {
     setLoading(true);
     setError(null);
     setSuccess(null);
+    analytics.capture(
+      accountType === 'candidate' ? ANALYTICS_EVENTS.candidateSignupStarted : ANALYTICS_EVENTS.hirerSignupStarted,
+      { app_area: accountType, source_page: 'auth' }
+    );
 
     try {
       // Step 0: If invite token provided, validate it (auto-approve on success)
@@ -264,6 +274,13 @@ export default function AuthPage() {
       }
 
       if (!signUpData.session) {
+        if (signUpData.user?.id) {
+          analytics.identifyUser(signUpData.user.id, { user_type: accountType, app_area: accountType });
+          analytics.capture(
+            accountType === 'candidate' ? ANALYTICS_EVENTS.candidateSignupCompleted : ANALYTICS_EVENTS.hirerSignupCompleted,
+            { user_id: signUpData.user.id, app_area: accountType, source_page: 'auth' }
+          );
+        }
         // Email confirmation required for new user
         if (autoApproved) {
           setSuccess('Check your inbox for a confirmation link. Once confirmed, come back and log in.');
@@ -276,6 +293,14 @@ export default function AuthPage() {
 
       if (!signUpData.user?.id) throw new Error('Could not load your account.');
       const resolvedType = await ensureAccountProfile(signUpData.user.id);
+      analytics.identifyUser(signUpData.user.id, {
+        user_type: resolvedType === 'admin' ? 'admin' : resolvedType,
+        app_area: resolvedType,
+      });
+      analytics.capture(
+        resolvedType === 'candidate' ? ANALYTICS_EVENTS.candidateSignupCompleted : ANALYTICS_EVENTS.hirerSignupCompleted,
+        { user_id: signUpData.user.id, app_area: resolvedType, source_page: 'auth' }
+      );
 
       // Session available immediately — redirect to dashboard (onboarding will handle company details)
       window.location.href = destinationForAccount(resolvedType);
@@ -316,6 +341,14 @@ export default function AuthPage() {
 
       if (!signInData.user) throw new Error('Could not load your account.');
       const resolvedType = await ensureAccountProfile(signInData.user.id);
+      analytics.identifyUser(signInData.user.id, {
+        user_type: resolvedType === 'admin' ? 'admin' : resolvedType,
+        app_area: resolvedType,
+      });
+      analytics.capture(
+        resolvedType === 'candidate' ? ANALYTICS_EVENTS.candidateLoginCompleted : ANALYTICS_EVENTS.hirerLoginCompleted,
+        { user_id: signInData.user.id, app_area: resolvedType, source_page: 'auth' }
+      );
 
       // Full page reload so middleware picks up the new session cookies
       window.location.href = destinationForAccount(resolvedType);
@@ -328,12 +361,16 @@ export default function AuthPage() {
 
   const handleGoogleOAuth = useCallback(async () => {
     setError(null);
+    analytics.capture(
+      accountType === 'candidate' ? ANALYTICS_EVENTS.candidateSignupStarted : ANALYTICS_EVENTS.hirerSignupStarted,
+      { app_area: accountType, source_page: 'auth', tab }
+    );
     const { error: oauthErr } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo: `${window.location.origin}/auth/callback?account_type=${accountType}` },
     });
     if (oauthErr) setError(oauthErr.message);
-  }, [accountType]);
+  }, [accountType, tab]);
 
   const handleResendConfirmation = useCallback(async () => {
     if (!email.trim()) { setError('Enter your email address to resend the confirmation.'); return; }
