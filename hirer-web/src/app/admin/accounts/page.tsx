@@ -30,7 +30,7 @@ interface AccountRow {
   } | null;
 }
 
-type AdminTab = 'accounts' | 'skills';
+type AdminTab = 'accounts' | 'skills' | 'questions';
 
 interface SuggestedSkillRow {
   id: string;
@@ -45,6 +45,23 @@ interface SuggestedSkillRow {
   reviewed_by: string | null;
   rejection_reason: string | null;
   created_at: string;
+}
+
+interface AssessmentQuestionRow {
+  id: string;
+  text: string;
+  tags: string[];
+  source: 'platform' | 'hirer_custom';
+  status: 'active' | 'pending_review' | 'approved' | 'rejected';
+  usage_count: number | null;
+  level: string | null;
+  difficulty: string | null;
+  source_pack_id: string | null;
+  question_order: number | null;
+  scoring_dimensions: string[] | null;
+  risk_areas: string[] | null;
+  role_families: { name: string } | null;
+  assessment_scenarios: { title: string } | null;
 }
 
 const supabase = createClient();
@@ -86,12 +103,16 @@ export default function AdminAccountsPage() {
   const [activeTab, setActiveTab] = useState<AdminTab>('accounts');
   const [accounts, setAccounts] = useState<AccountRow[]>([]);
   const [suggestedSkills, setSuggestedSkills] = useState<SuggestedSkillRow[]>([]);
+  const [assessmentQuestions, setAssessmentQuestions] = useState<AssessmentQuestionRow[]>([]);
   const [filter, setFilter] = useState('');
   const [skillFilter, setSkillFilter] = useState('');
+  const [questionFilter, setQuestionFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [skillsLoading, setSkillsLoading] = useState(true);
+  const [questionsLoading, setQuestionsLoading] = useState(true);
   const [actionUserId, setActionUserId] = useState<string | null>(null);
   const [actionSkillId, setActionSkillId] = useState<string | null>(null);
+  const [actionQuestionId, setActionQuestionId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const actionInFlightRef = useRef(false);
 
@@ -153,10 +174,40 @@ export default function AdminAccountsPage() {
     }
   }, []);
 
+  const fetchAssessmentQuestions = useCallback(async () => {
+    setQuestionsLoading(true);
+    setError(null);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        window.location.href = '/auth?type=hirer&tab=login';
+        return;
+      }
+
+      const response = await fetch(edgeFunctionUrl('account-admin'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ action: 'list_assessment_questions' }),
+      });
+
+      const body = await response.json().catch(() => ({})) as { questions?: AssessmentQuestionRow[]; error?: string };
+      if (!response.ok) throw new Error(body.error ?? 'Could not load assessment questions.');
+      setAssessmentQuestions(body.questions ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load assessment questions.');
+    } finally {
+      setQuestionsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void fetchAccounts();
     void fetchSuggestedSkills();
-  }, [fetchAccounts, fetchSuggestedSkills]);
+    void fetchAssessmentQuestions();
+  }, [fetchAccounts, fetchSuggestedSkills, fetchAssessmentQuestions]);
 
   const filteredAccounts = useMemo(() => {
     const needle = filter.trim().toLowerCase();
@@ -191,6 +242,26 @@ export default function AdminAccountsPage() {
       return haystack.includes(needle);
     });
   }, [skillFilter, suggestedSkills]);
+
+  const filteredAssessmentQuestions = useMemo(() => {
+    const needle = questionFilter.trim().toLowerCase();
+    if (!needle) return assessmentQuestions;
+    return assessmentQuestions.filter((question) => {
+      const haystack = [
+        question.text,
+        question.status,
+        question.level,
+        question.difficulty,
+        question.source_pack_id,
+        question.role_families?.name,
+        question.assessment_scenarios?.title,
+        ...(question.tags ?? []),
+        ...(question.scoring_dimensions ?? []),
+        ...(question.risk_areas ?? []),
+      ].filter(Boolean).join(' ').toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [assessmentQuestions, questionFilter]);
 
   const runAccountAction = useCallback(async (account: AccountRow, action: 'activate' | 'deactivate') => {
     if (actionInFlightRef.current) return;
@@ -290,6 +361,47 @@ export default function AdminAccountsPage() {
     }
   }, [fetchSuggestedSkills]);
 
+  const runQuestionAction = useCallback(async (question: AssessmentQuestionRow, action: 'approve_question' | 'deactivate_question') => {
+    if (actionInFlightRef.current) return;
+
+    const reason = action === 'deactivate_question'
+      ? window.prompt('Reason for deactivation?', 'Not suitable for platform assessment')
+      : 'Admin approved platform question';
+    if (action === 'deactivate_question' && reason === null) return;
+
+    actionInFlightRef.current = true;
+    setActionQuestionId(question.id);
+    setError(null);
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('You need to log in again.');
+
+      const response = await fetch(edgeFunctionUrl('account-admin'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          action,
+          question_id: question.id,
+          reason,
+          actor: session.user.email ?? 'admin',
+        }),
+      });
+
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(body.error ?? 'Could not update assessment question.');
+      await fetchAssessmentQuestions();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update assessment question.');
+    } finally {
+      actionInFlightRef.current = false;
+      setActionQuestionId(null);
+    }
+  }, [fetchAssessmentQuestions]);
+
   const handleSignOut = useCallback(async () => {
     const { data: { session } } = await supabase.auth.getSession();
     if (session?.access_token) {
@@ -322,10 +434,11 @@ export default function AdminAccountsPage() {
               type="button"
               onClick={() => {
                 if (activeTab === 'accounts') void fetchAccounts();
-                else void fetchSuggestedSkills();
+                else if (activeTab === 'skills') void fetchSuggestedSkills();
+                else void fetchAssessmentQuestions();
               }}
               className="rounded-[var(--radius-md)] border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-gray-800"
-              disabled={loading || skillsLoading}
+              disabled={loading || skillsLoading || questionsLoading}
             >
               Refresh
             </button>
@@ -339,10 +452,11 @@ export default function AdminAccountsPage() {
           </div>
         </div>
 
-        <div className="mb-4 grid grid-cols-2 gap-2 rounded-[var(--radius-lg)] bg-gray-100 p-1">
+        <div className="mb-4 grid grid-cols-3 gap-2 rounded-[var(--radius-lg)] bg-gray-100 p-1">
           {([
             ['accounts', 'Accounts'],
             ['skills', 'Suggested skills'],
+            ['questions', 'Assessment questions'],
           ] as Array<[AdminTab, string]>).map(([tab, label]) => (
             <button
               key={tab}
@@ -368,7 +482,7 @@ export default function AdminAccountsPage() {
                 placeholder="Email, company, candidate name, type, or status"
               />
             </label>
-          ) : (
+          ) : activeTab === 'skills' ? (
             <label className="block text-sm font-semibold text-gray-800">
               Search suggested skills
               <input
@@ -376,6 +490,16 @@ export default function AdminAccountsPage() {
                 onChange={(event) => setSkillFilter(event.target.value)}
                 className="mt-2 w-full rounded-[var(--radius-md)] border border-gray-200 px-3 py-2 text-sm outline-none focus:border-gray-400"
                 placeholder="Skill, source, status, candidate, or role"
+              />
+            </label>
+          ) : (
+            <label className="block text-sm font-semibold text-gray-800">
+              Search assessment questions
+              <input
+                value={questionFilter}
+                onChange={(event) => setQuestionFilter(event.target.value)}
+                className="mt-2 w-full rounded-[var(--radius-md)] border border-gray-200 px-3 py-2 text-sm outline-none focus:border-gray-400"
+                placeholder="Question, role family, scenario, level, dimension, risk, or status"
               />
             </label>
           )}
@@ -464,7 +588,7 @@ export default function AdminAccountsPage() {
               </div>
             )}
           </div>
-        ) : (
+        ) : activeTab === 'skills' ? (
           <div className="overflow-hidden rounded-[var(--radius-lg)] border border-gray-200 bg-white">
             {skillsLoading ? (
               <div className="p-6 text-sm text-gray-600">Loading suggested skills...</div>
@@ -532,6 +656,73 @@ export default function AdminAccountsPage() {
                           <span className="text-sm text-gray-500">
                             Reviewed{skill.reviewed_by ? ` by ${skill.reviewed_by}` : ''}
                           </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-hidden rounded-[var(--radius-lg)] border border-gray-200 bg-white">
+            {questionsLoading ? (
+              <div className="p-6 text-sm text-gray-600">Loading assessment questions...</div>
+            ) : filteredAssessmentQuestions.length === 0 ? (
+              <div className="p-6 text-sm text-gray-600">No assessment questions found.</div>
+            ) : (
+              <div className="divide-y divide-gray-100">
+                {filteredAssessmentQuestions.map((question) => {
+                  const busy = actionQuestionId === question.id;
+                  const inactive = question.status === 'rejected';
+
+                  return (
+                    <div key={question.id} className="grid gap-4 p-4 md:grid-cols-[1fr_auto] md:items-center">
+                      <div>
+                        <div className="mb-2 flex flex-wrap items-center gap-2">
+                          <h2 className="m-0 text-base font-bold text-gray-950">{question.text}</h2>
+                          <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                            inactive ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'
+                          }`}>
+                            {inactive ? 'inactive' : question.status}
+                          </span>
+                          {question.level && (
+                            <span className="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">{question.level}</span>
+                          )}
+                          {question.difficulty && (
+                            <span className="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">{question.difficulty}</span>
+                          )}
+                        </div>
+                        <p className="m-0 text-sm text-gray-600">
+                          {[question.role_families?.name, question.assessment_scenarios?.title, question.source_pack_id].filter(Boolean).join(' · ') || 'No assessment metadata'}
+                        </p>
+                        {(question.scoring_dimensions?.length || question.risk_areas?.length) ? (
+                          <p className="m-0 mt-2 text-xs text-gray-500">
+                            {[...(question.scoring_dimensions ?? []), ...(question.risk_areas ?? [])].join(' · ')}
+                          </p>
+                        ) : null}
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        {inactive ? (
+                          <button
+                            type="button"
+                            onClick={() => void runQuestionAction(question, 'approve_question')}
+                            disabled={Boolean(actionQuestionId)}
+                            className="rounded-[var(--radius-md)] border-0 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                            style={{ background: 'var(--teal)' }}
+                          >
+                            {busy ? 'Approving...' : 'Approve'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void runQuestionAction(question, 'deactivate_question')}
+                            disabled={Boolean(actionQuestionId)}
+                            className="rounded-[var(--radius-md)] border border-red-200 bg-white px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-60"
+                          >
+                            {busy ? 'Deactivating...' : 'Deactivate'}
+                          </button>
                         )}
                       </div>
                     </div>

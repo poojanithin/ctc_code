@@ -6,7 +6,6 @@
 
 import {
   EXPERIENCE_RANGES,
-  MCQ_QUESTIONS_MIN,
   NICE_TO_HAVE_SKILLS_MAX,
   REQUIRED_SKILLS_MAX,
   REQUIRED_SKILLS_MIN,
@@ -37,7 +36,7 @@ export interface RolePostBody {
   salary_min: number;
   salary_max: number;
   team_size: string;
-  mcq_question_ids: string[];
+  mcq_question_ids?: string[];
   voice_question?: string;
   private_job_context?: string;
   reposted_from?: string;
@@ -293,27 +292,23 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
   }
 
   // -------------------------------------------------------------------------
-  // mcq_question_ids — array of at least 3 UUID strings — Requirements 10.4, 10.5
+  // mcq_question_ids — legacy optional field.
+  // Platform MCQs are now selected per candidate assessment attempt. Hirers
+  // provide only the mandatory role-specific voice question.
   // -------------------------------------------------------------------------
-  if (!Array.isArray(body.mcq_question_ids)) {
-    return { valid: false, status: 400, error: "mcq_question_ids must be an array." };
-  }
+  if (body.mcq_question_ids !== undefined && body.mcq_question_ids !== null) {
+    if (!Array.isArray(body.mcq_question_ids)) {
+      return { valid: false, status: 400, error: "mcq_question_ids must be an array when provided." };
+    }
 
-  if (body.mcq_question_ids.length < MCQ_QUESTIONS_MIN) {
-    return {
-      valid: false,
-      status: 400,
-      error: "A minimum of 3 MCQ questions is required to post a role.",
-    };
-  }
-
-  for (const id of body.mcq_question_ids) {
-    if (!isValidUuid(id)) {
-      return {
-        valid: false,
-        status: 400,
-        error: `mcq_question_ids contains an invalid UUID: ${id}`,
-      };
+    for (const id of body.mcq_question_ids) {
+      if (!isValidUuid(id)) {
+        return {
+          valid: false,
+          status: 400,
+          error: `mcq_question_ids contains an invalid UUID: ${id}`,
+        };
+      }
     }
   }
 

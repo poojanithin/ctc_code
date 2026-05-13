@@ -1,14 +1,12 @@
 'use client';
 /**
- * Role Posting page — structured form, MCQ attachment, no free text.
+ * Role Posting page — structured form with platform-generated MCQ assessment.
  * Requirements: 10.1–10.5
  */
-import { useState, useCallback, useEffect, FormEvent } from 'react';
+import { useState, useCallback, FormEvent } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 import SkillTagSelect from '@/components/SkillTagSelect';
 import FilterSensitivity from '@/components/FilterSensitivity';
-import QuestionPicker from '@/components/QuestionPicker';
-import { Question } from '@/components/QuestionPickerList';
 
 const supabase = createClient();
 
@@ -55,19 +53,6 @@ const PRESETS = [
   { name: 'Scale and execution', description: 'For fast scaling companies where operating at scale is critical.', order: ['scale_match', 'skills_depth', 'seniority_signals', 'domain_relevance', 'trajectory'] as WeightCriterion['key'][] },
 ];
 
-interface MCQQuestion {
-  id?: string;
-  question_text: string;
-  option_a: string;
-  option_b: string;
-  option_c: string;
-  option_d: string;
-  correct_answer: 'A' | 'B' | 'C' | 'D';
-  tag: string;
-  tags?: string[];
-  source?: 'platform' | 'hirer_custom';
-}
-
 interface VoiceQuestion {
   question_text: string;
   tag: string;
@@ -98,7 +83,6 @@ export default function NewRolePage() {
     similarity_threshold: 0.60,
   });
 
-  const [mcqQuestions, setMcqQuestions] = useState<MCQQuestion[]>([]);
   const [voiceQuestion, setVoiceQuestion] = useState<VoiceQuestion | null>(null);
   const [weightOrder, setWeightOrder] = useState<WeightCriterion['key'][]>(PRESETS[0].order);
   const [formulaConfirmed, setFormulaConfirmed] = useState(false);
@@ -109,29 +93,11 @@ export default function NewRolePage() {
     scale: 'growth',
   });
 
-  // MCQ Picker state
-  const [showQuestionPicker, setShowQuestionPicker] = useState(false);
-  const [hirerId, setHirerId] = useState<string>('');
-
   const [extracting, setExtracting] = useState(false);
   const [extractionDone, setExtractionDone] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
-
-  // Fetch hirer ID on mount for QuestionPicker
-  useEffect(() => {
-    (async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const { data: hirerData } = await supabase
-        .from('hirers')
-        .select('id')
-        .eq('auth_user_id', session.user.id)
-        .single();
-      if (hirerData) setHirerId(hirerData.id);
-    })();
-  }, []);
 
   // -------------------------------------------------------------------------
   // JD extraction handler
@@ -199,12 +165,6 @@ export default function NewRolePage() {
     e.preventDefault();
     setError(null);
 
-    // Frontend validation: minimum 3 MCQ questions
-    if (mcqQuestions.length < 3) {
-      setError('A minimum of 3 MCQ questions is required to post a role.');
-      return;
-    }
-
     // Frontend validation: matching formula must be confirmed
     if (!formulaConfirmed) {
       setError('Please confirm the matching formula before posting.');
@@ -232,39 +192,6 @@ export default function NewRolePage() {
 
       if (!hirerData) { setError('Hirer account not found.'); return; }
 
-      // Save new MCQ questions to questions table and collect IDs
-      const mcqIds: string[] = [];
-      for (const q of mcqQuestions) {
-        if (q.id) {
-          // Already saved (e.g. from question picker)
-          mcqIds.push(q.id);
-        } else {
-          // New custom question — insert into questions table
-          const { data: inserted, error: insertErr } = await supabase
-            .from('questions')
-            .insert({
-              hirer_id: hirerData.id,
-              text: q.question_text.trim(),
-              option_a: q.option_a.trim(),
-              option_b: q.option_b.trim(),
-              option_c: q.option_c.trim(),
-              option_d: q.option_d.trim(),
-              correct_answer: q.correct_answer,
-              tags: q.tags || [q.tag?.trim() || 'General'],
-              source: 'hirer_custom',
-              status: 'approved',
-            })
-            .select('id')
-            .single();
-
-          if (insertErr || !inserted) {
-            setError(`Failed to save MCQ question: ${q.question_text.slice(0, 40)}...`);
-            return;
-          }
-          mcqIds.push(inserted.id);
-        }
-      }
-
       // Build matching weights from rank order
       const weights = rankToWeights(weightOrder);
 
@@ -285,7 +212,6 @@ export default function NewRolePage() {
         team_size: form.team_size,
         required_skills: form.required_skills,
         nice_to_have_skills: form.nice_to_have_skills,
-        mcq_question_ids: mcqIds,
         voice_question: voiceQuestion?.question_text?.trim() ?? '',
         ...(form.private_job_context.trim() ? { private_job_context: form.private_job_context } : {}),
         similarity_threshold: form.similarity_threshold,
@@ -682,95 +608,6 @@ export default function NewRolePage() {
         />
 
         {/* ----------------------------------------------------------------- */}
-        {/* MCQ Questions section */}
-        {/* ----------------------------------------------------------------- */}
-        <div>
-          <label className="block text-lg font-semibold text-gray-900 mb-2">MCQ Questions * (minimum 3)</label>
-          <p className="text-xs text-gray-500 mb-3">
-            Add questions from the CutTheCrap bank or create your own.
-          </p>
-          {mcqQuestions.length > 0 && (
-            <div className="space-y-3 mb-4">
-              {/* Custom questions first */}
-              {mcqQuestions
-                .filter(q => q.source === 'hirer_custom')
-                .map((q, i) => (
-                  <div key={`custom-${i}`} className="bg-white border border-gray-200 rounded-xl p-6 shadow-sm">
-                    <div className="flex justify-between items-start">
-                      <div className="flex-1">
-                        <p className="text-sm font-medium text-gray-900 mb-1">{q.question_text}</p>
-                        <div className="flex items-center gap-2">
-                          <span className="inline-block bg-blue-50 text-blue-700 rounded-full px-2.5 py-0.5 text-xs font-semibold">{q.tags?.[0] || q.tag}</span>
-                          <span className="text-xs text-amber-600 font-medium">★ Custom</span>
-                        </div>
-                        <div className="mt-3 grid grid-cols-2 gap-2">
-                          {(['A','B','C','D'] as const).map(letter => {
-                            const optKey = `option_${letter.toLowerCase()}` as keyof typeof q;
-                            const isCorrect = q.correct_answer === letter;
-                            return (
-                              <div key={letter} className={`text-xs px-2.5 py-1.5 rounded-md ${isCorrect ? 'bg-green-50 text-green-700 font-medium' : 'bg-gray-50 text-gray-600'}`}>
-                                <span className="font-semibold mr-1">{letter}.</span>{q[optKey] as string}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setMcqQuestions(mcqQuestions.filter(mq => mq !== q))}
-                        className="bg-white text-red-600 border border-red-200 hover:bg-red-50 rounded-lg px-4 py-2 text-sm font-medium ml-3 flex-shrink-0"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              {/* Platform questions */}
-              {mcqQuestions
-                .filter(q => q.source !== 'hirer_custom')
-                .map((q, i) => (
-                  <div key={`platform-${i}`} className="bg-white border border-gray-200 rounded-xl p-6 shadow-sm">
-                    <div className="flex justify-between items-start">
-                      <div className="flex-1">
-                        <p className="text-sm font-medium text-gray-900 mb-1">{q.question_text}</p>
-                        <div className="flex items-center gap-2">
-                          <span className="inline-block bg-blue-50 text-blue-700 rounded-full px-2.5 py-0.5 text-xs font-semibold">{q.tags?.[0] || q.tag}</span>
-                          <span className="text-xs text-gray-400">CutTheCrapp bank</span>
-                        </div>
-                        <div className="mt-3 grid grid-cols-2 gap-2">
-                          {(['A','B','C','D'] as const).map(letter => {
-                            const optKey = `option_${letter.toLowerCase()}` as keyof typeof q;
-                            const isCorrect = q.correct_answer === letter;
-                            return (
-                              <div key={letter} className={`text-xs px-2.5 py-1.5 rounded-md ${isCorrect ? 'bg-green-50 text-green-700 font-medium' : 'bg-gray-50 text-gray-600'}`}>
-                                <span className="font-semibold mr-1">{letter}.</span>{q[optKey] as string}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setMcqQuestions(mcqQuestions.filter(mq => mq !== q))}
-                        className="bg-white text-red-600 border border-red-200 hover:bg-red-50 rounded-lg px-4 py-2 text-sm font-medium ml-3 flex-shrink-0"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-                ))}
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => setShowQuestionPicker(true)}
-            className="text-gray-900 font-semibold hover:underline text-sm"
-          >
-            + Add MCQ question
-          </button>
-        </div>
-
-        {/* ----------------------------------------------------------------- */}
         {/* Voice Question section — MANDATORY */}
         {/* ----------------------------------------------------------------- */}
         <div>
@@ -959,48 +796,19 @@ export default function NewRolePage() {
         {/* ----------------------------------------------------------------- */}
         {/* Submit */}
         {/* ----------------------------------------------------------------- */}
-        {mcqQuestions.length < 3 && (
-          <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5">
-            You need at least 3 MCQ questions to post a role. Currently: {mcqQuestions.length}
-          </p>
-        )}
-        {mcqQuestions.length >= 3 && !formulaConfirmed && (
+        {!formulaConfirmed && (
           <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5">
             Please confirm the matching formula above before posting.
           </p>
         )}
         <button
           type="submit"
-          disabled={submitting || mcqQuestions.length < 3 || !formulaConfirmed || !voiceQuestion?.question_text?.trim()}
+          disabled={submitting || !formulaConfirmed || !voiceQuestion?.question_text?.trim()}
           className="w-full bg-gray-900 text-white hover:bg-gray-800 rounded-lg px-5 py-2.5 text-sm font-semibold disabled:opacity-50"
         >
           {submitting ? 'Posting...' : 'Post Role'}
         </button>
       </form>
-
-      {/* Question Picker */}
-      <QuestionPicker
-        open={showQuestionPicker}
-        onClose={() => setShowQuestionPicker(false)}
-        onAdd={(questions: Question[]) => {
-          const newMcqs: MCQQuestion[] = questions.map(q => ({
-            id: q.id,
-            question_text: q.text,
-            option_a: q.option_a,
-            option_b: q.option_b,
-            option_c: q.option_c,
-            option_d: q.option_d,
-            correct_answer: q.correct_answer,
-            tag: q.tags[0] || '',
-            tags: q.tags,
-            source: q.source,
-          }));
-          setMcqQuestions([...mcqQuestions, ...newMcqs]);
-        }}
-        initialTags={form.required_skills}
-        alreadySelected={mcqQuestions.filter(q => q.id).map(q => q.id!)}
-        hirerId={hirerId}
-      />
 
     </div>
   );

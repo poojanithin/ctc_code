@@ -10,7 +10,8 @@
  * Body:
  * {
  *   action: "list" | "activate" | "deactivate" |
- *           "list_suggested_skills" | "approve_skill" | "reject_skill",
+ *           "list_suggested_skills" | "approve_skill" | "reject_skill" |
+ *           "list_assessment_questions" | "approve_question" | "deactivate_question",
  *   email?: string,
  *   auth_user_id?: string,
  *   reason?: string,
@@ -32,7 +33,16 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
-type AccountAction = "list" | "activate" | "deactivate" | "list_suggested_skills" | "approve_skill" | "reject_skill";
+type AccountAction =
+  | "list"
+  | "activate"
+  | "deactivate"
+  | "list_suggested_skills"
+  | "approve_skill"
+  | "reject_skill"
+  | "list_assessment_questions"
+  | "approve_question"
+  | "deactivate_question";
 
 interface AccountAdminRequest {
   action?: AccountAction;
@@ -43,6 +53,7 @@ interface AccountAdminRequest {
   suggested_skill_id?: string;
   canonical_skill?: string;
   category?: string;
+  question_id?: string;
 }
 
 function corsHeaders(): Record<string, string> {
@@ -341,6 +352,43 @@ async function listSuggestedSkills(serviceClient: ReturnType<typeof getServiceCl
   return data ?? [];
 }
 
+async function listAssessmentQuestions(serviceClient: ReturnType<typeof getServiceClient>) {
+  const { data, error } = await serviceClient
+    .from("questions")
+    .select("id,text,tags,source,status,usage_count,level,difficulty,source_pack_id,question_order,scoring_dimensions,risk_areas,role_families(name),assessment_scenarios(title)")
+    .eq("source", "platform")
+    .order("created_at", { ascending: false })
+    .limit(300);
+
+  if (error) throw error;
+  return data ?? [];
+}
+
+async function setAssessmentQuestionStatus(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  body: AccountAdminRequest,
+  actor: string,
+  status: "active" | "rejected"
+) {
+  if (!body.question_id?.trim()) {
+    return { error: "question_id is required.", status: 400 } as const;
+  }
+
+  const { error } = await serviceClient
+    .from("questions")
+    .update({
+      status,
+      reviewed_at: new Date().toISOString(),
+      reviewed_by: actor,
+      rejection_reason: status === "rejected" ? cleanSkill(body.reason) ?? "Deactivated by admin" : null,
+    })
+    .eq("id", body.question_id.trim())
+    .eq("source", "platform");
+
+  if (error) return { error: `Failed to update question: ${error.message}`, status: 500 } as const;
+  return { status: "ok" } as const;
+}
+
 async function approveSuggestedSkill(
   serviceClient: ReturnType<typeof getServiceClient>,
   body: AccountAdminRequest,
@@ -547,6 +595,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
     "list_suggested_skills",
     "approve_skill",
     "reject_skill",
+    "list_assessment_questions",
+    "approve_question",
+    "deactivate_question",
   ];
   if (!body.action || !validActions.includes(body.action)) {
     return jsonResponse({ error: `action must be one of: ${validActions.join(", ")}.` }, 400);
@@ -573,6 +624,34 @@ Deno.serve(async (req: Request): Promise<Response> => {
       const message = err instanceof Error ? err.message : String(err);
       console.error("account-admin list_suggested_skills failed:", message);
       return jsonResponse({ error: "Failed to list suggested skills." }, 500);
+    }
+  }
+
+  if (body.action === "list_assessment_questions") {
+    try {
+      const questions = await listAssessmentQuestions(serviceClient);
+      return jsonResponse({ questions }, 200);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("account-admin list_assessment_questions failed:", message);
+      return jsonResponse({ error: "Failed to list assessment questions." }, 500);
+    }
+  }
+
+  if (body.action === "approve_question" || body.action === "deactivate_question") {
+    try {
+      const result = await setAssessmentQuestionStatus(
+        serviceClient,
+        body,
+        actor,
+        body.action === "approve_question" ? "active" : "rejected"
+      );
+      if ("error" in result) return jsonResponse({ error: result.error }, result.status);
+      return jsonResponse(result, 200);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`account-admin ${body.action} failed:`, message);
+      return jsonResponse({ error: "Failed to update assessment question." }, 500);
     }
   }
 

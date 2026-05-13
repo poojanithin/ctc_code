@@ -3,17 +3,14 @@
  *
  * POST /roles — authenticated (requires Authorization: Bearer <hirer-jwt>)
  *
- * Validates a structured role posting, verifies MCQ question ownership,
- * inserts the role and associated question links, and returns the new
+ * Validates a structured role posting, inserts the role, and returns the new
  * role ID with its expiry timestamp.
  *
  * Client flow:
  *   1. Authenticate — verify JWT belongs to a hirer
  *   2. Validate all request fields
- *   3. Verify mcq_question_ids exist in questions table and belong to this hirer or are platform questions
- *   4. Insert into roles (hirer-scoped client — RLS enforces hirer_id ownership)
- *   5. Insert into role_questions (service role — bypasses RLS for join table)
- *   6. Return 201 { role_id, message, expires_at }
+ *   3. Insert into roles (hirer-scoped client — RLS enforces hirer_id ownership)
+ *   4. Return 201 { role_id, message, expires_at }
  *
  * Requirements: 10.1, 10.2, 10.3, 10.4, 10.5, 10.6
  */
@@ -67,8 +64,7 @@ function getHirerClient(authHeader: string) {
 /**
  * Service-role client — bypasses RLS.
  * Used for:
- *   - Verifying question ownership (questions table)
- *   - Inserting into role_questions join table
+ *   - Account/skill lookups and system-owned side effects
  */
 function getServiceClient() {
   return createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
@@ -285,36 +281,34 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
   }
 
-  // -------------------------------------------------------------------------
-  // 3. Verify all mcq_question_ids exist in questions table and belong to
-  //    this hirer OR are platform questions (hirer_id IS NULL)
-  // -------------------------------------------------------------------------
-  const { data: mcqRows, error: mcqLookupError } = await serviceClient
-    .from("questions")
-    .select("id, hirer_id")
-    .in("id", body.mcq_question_ids)
-    .or(`hirer_id.eq.${hirerId},hirer_id.is.null`);
+  const legacyMcqQuestionIds = body.mcq_question_ids ?? [];
+  if (legacyMcqQuestionIds.length > 0) {
+    const { data: mcqRows, error: mcqLookupError } = await serviceClient
+      .from("questions")
+      .select("id, hirer_id")
+      .in("id", legacyMcqQuestionIds)
+      .or(`hirer_id.eq.${hirerId},hirer_id.is.null`);
 
-  if (mcqLookupError) {
-    console.error("questions lookup error:", mcqLookupError.message);
-    captureException(mcqLookupError, { functionName: 'role-post' });
-    return jsonResponse({ error: "Failed to verify MCQ questions." }, 500);
+    if (mcqLookupError) {
+      console.error("questions lookup error:", mcqLookupError.message);
+      captureException(mcqLookupError, { functionName: 'role-post' });
+      return jsonResponse({ error: "Failed to verify legacy MCQ questions." }, 500);
+    }
+
+    const foundMcqIds = new Set((mcqRows ?? []).map((r: { id: string }) => r.id));
+    const missingMcqIds = legacyMcqQuestionIds.filter((id) => !foundMcqIds.has(id));
+    if (missingMcqIds.length > 0) {
+      return jsonResponse(
+        {
+          error: `The following legacy MCQ question IDs were not found or do not belong to your account: ${missingMcqIds.join(", ")}`,
+        },
+        400
+      );
+    }
   }
 
-  const foundMcqIds = new Set((mcqRows ?? []).map((r: { id: string }) => r.id));
-  const missingMcqIds = body.mcq_question_ids.filter((id) => !foundMcqIds.has(id));
-
-  if (missingMcqIds.length > 0) {
-    return jsonResponse(
-      {
-        error: `The following MCQ question IDs were not found or do not belong to your account: ${missingMcqIds.join(", ")}`,
-      },
-      400
-    );
-  }
-
   // -------------------------------------------------------------------------
-  // 4. Insert into roles — hirer-scoped client (RLS enforces hirer_id ownership)
+  // 3. Insert into roles — hirer-scoped client (RLS enforces hirer_id ownership)
   //    expires_at = now() + 7 days — Requirement 10.6
   // -------------------------------------------------------------------------
   const expiresAt = computeExpiresAt();
@@ -399,31 +393,25 @@ Deno.serve(async (req: Request): Promise<Response> => {
     source: "role_nice_to_have",
   });
 
-  // -------------------------------------------------------------------------
-  // 6. Insert into role_questions — one row per mcq_question_id
-  //    Using service role because RLS on role_questions requires the role to
-  //    already exist and the hirer_id to match; service role is simpler and
-  //    consistent with the design doc guidance.
-  // -------------------------------------------------------------------------
-  const roleQuestionRows = body.mcq_question_ids.map((questionId) => ({
-    role_id: roleId,
-    question_id: questionId,
-  }));
+  if (legacyMcqQuestionIds.length > 0) {
+    const { error: roleQuestionsError } = await serviceClient
+      .from("role_questions")
+      .insert(legacyMcqQuestionIds.map((questionId) => ({
+        role_id: roleId,
+        question_id: questionId,
+        legacy_attachment: true,
+      })));
 
-  const { error: roleQuestionsError } = await serviceClient
-    .from("role_questions")
-    .insert(roleQuestionRows);
-
-  if (roleQuestionsError) {
-    console.error("role_questions insert error:", roleQuestionsError.message);
-    captureException(roleQuestionsError, { functionName: 'role-post' });
-    // Role was already inserted — attempt cleanup to avoid orphaned role
-    await serviceClient.from("roles").delete().eq("id", roleId);
-    return jsonResponse({ error: "Failed to attach MCQ questions to role." }, 500);
+    if (roleQuestionsError) {
+      console.error("role_questions insert error:", roleQuestionsError.message);
+      captureException(roleQuestionsError, { functionName: 'role-post' });
+      await serviceClient.from("roles").delete().eq("id", roleId);
+      return jsonResponse({ error: "Failed to attach legacy MCQ questions to role." }, 500);
+    }
   }
 
   // -------------------------------------------------------------------------
-  // 6b. Generate role embedding before returning success. Matching only includes
+  // 4. Generate role embedding before returning success. Matching only includes
   //     roles with jd_embedding_status='ready'.
   // -------------------------------------------------------------------------
   const embeddingResult = await regenerateRoleEmbedding(serviceClient, roleId);
