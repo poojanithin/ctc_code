@@ -68,7 +68,14 @@ export async function middleware(request: NextRequest) {
       return NextResponse.redirect(url)
     }
 
-    if (profile?.account_type === 'hirer' || profile?.account_type === 'admin') {
+    if (profile?.account_type === 'admin') {
+      const url = request.nextUrl.clone()
+      url.pathname = '/admin/accounts'
+      url.search = ''
+      return NextResponse.redirect(url)
+    }
+
+    if (profile?.account_type === 'hirer') {
       const url = request.nextUrl.clone()
       url.pathname = '/dashboard'
       url.search = ''

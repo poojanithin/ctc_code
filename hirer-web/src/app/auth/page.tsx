@@ -34,6 +34,11 @@ function destinationFor(type: AccountType): string {
   return type === 'candidate' ? '/candidate' : '/dashboard';
 }
 
+function destinationForAccount(type: AccountType | 'admin'): string {
+  if (type === 'admin') return '/admin/accounts';
+  return destinationFor(type);
+}
+
 function getErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof Error) return err.message;
   if (err && typeof err === 'object' && 'message' in err && typeof err.message === 'string') {
@@ -131,7 +136,11 @@ export default function AuthPage() {
           window.location.href = '/candidate';
           return;
         }
-        if (existingType === 'hirer' || existingType === 'admin') {
+        if (existingType === 'admin') {
+          window.location.href = '/admin/accounts';
+          return;
+        }
+        if (existingType === 'hirer') {
           window.location.href = '/dashboard';
           return;
         }
@@ -266,10 +275,10 @@ export default function AuthPage() {
       }
 
       if (!signUpData.user?.id) throw new Error('Could not load your account.');
-      await ensureAccountProfile(signUpData.user.id);
+      const resolvedType = await ensureAccountProfile(signUpData.user.id);
 
       // Session available immediately — redirect to dashboard (onboarding will handle company details)
-      window.location.href = destinationFor(accountType);
+      window.location.href = destinationForAccount(resolvedType);
     } catch (err) {
       setError(getErrorMessage(err, 'Could not create this account. Please check the details and try again.'));
     } finally {
@@ -306,10 +315,10 @@ export default function AuthPage() {
       }
 
       if (!signInData.user) throw new Error('Could not load your account.');
-      await ensureAccountProfile(signInData.user.id);
+      const resolvedType = await ensureAccountProfile(signInData.user.id);
 
       // Full page reload so middleware picks up the new session cookies
-      window.location.href = destinationFor(accountType);
+      window.location.href = destinationForAccount(resolvedType);
     } catch (err) {
       setError(getErrorMessage(err, 'Could not log in. Please check your connection and try again.'));
     } finally {
