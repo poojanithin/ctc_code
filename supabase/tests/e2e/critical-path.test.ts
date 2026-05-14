@@ -88,15 +88,6 @@ describeE2E('Critical Path: Role Post → Swipe → Assessment → Match → Rel
     expect(roleData!.weight_trajectory).toBe(10);
     expect(roleData!.private_job_context).toBeTruthy();
 
-    // Verify MCQ questions are linked
-    const { data: rqData } = await serviceClient
-      .from('role_questions')
-      .select('question_id')
-      .eq('role_id', role.roleId);
-
-    expect(rqData).toBeDefined();
-    expect(rqData!.length).toBeGreaterThanOrEqual(3);
-
     // Verify voice question is set directly on the role
     const { data: roleVoiceData } = await serviceClient
       .from('roles')
@@ -167,12 +158,19 @@ describeE2E('Critical Path: Role Post → Swipe → Assessment → Match → Rel
       }
     );
 
-    expect(getResponse.status).toBe(200);
+    const getBodyText = await getResponse.text();
+    if (getResponse.status !== 200) {
+      throw new Error(
+        `mcq-assessment GET failed (${getResponse.status}): ${getBodyText}`
+      );
+    }
 
-    const getBody = (await getResponse.json()) as {
+    const getBody = JSON.parse(getBodyText) as {
       assessment_id: string;
+      attempt_id?: string;
       questions: Array<{
         id: string;
+        attempt_question_id?: string;
         question_text: string;
         option_a: string;
         option_b: string;
@@ -191,13 +189,26 @@ describeE2E('Critical Path: Role Post → Swipe → Assessment → Match → Rel
 
     assessmentId = getBody.assessment_id;
 
-    // Build answers — answer all correctly (A, B, C match our seeded questions)
+    // Build answers from the frozen attempt snapshot. The candidate endpoint
+    // still proves correct_answer is not exposed; the service role is test-only.
     const answers: Record<string, string> = {};
-    for (const q of getBody.questions) {
-      if (q.question_text.includes('Q1')) answers[q.id] = 'A';
-      else if (q.question_text.includes('Q2')) answers[q.id] = 'B';
-      else if (q.question_text.includes('Q3')) answers[q.id] = 'C';
-      else answers[q.id] = 'A'; // default for any extra questions
+    if (getBody.attempt_id) {
+      const { data: attemptQuestionData, error: attemptQuestionError } =
+        await serviceClient
+          .from('attempt_questions')
+          .select('question_id, correct_answer')
+          .eq('attempt_id', getBody.attempt_id);
+
+      expect(attemptQuestionError).toBeNull();
+      expect(attemptQuestionData).toBeDefined();
+
+      for (const q of attemptQuestionData ?? []) {
+        answers[q.question_id] = q.correct_answer;
+      }
+    } else {
+      for (const q of getBody.questions) {
+        answers[q.id] = 'A';
+      }
     }
 
     // POST the answers

@@ -195,13 +195,14 @@ export async function seedTestCandidate(
       auth_user_id: authUserId,
       first_name: 'E2E',
       role_category: 'Engineering',
-      skills: ['TypeScript', 'React', 'Node.js', 'PostgreSQL'],
+      skills: ['AI Engineering', 'RAG Systems', 'Python', 'TypeScript'],
       work_preference: 'Remote',
       city: 'London',
       country: 'United Kingdom',
       region: 'Europe',
       years_experience: '3-5',
-      what_you_want_next: 'A challenging role at a product company building at scale.',
+      what_you_want_next:
+        'A challenging AI engineering role building retrieval and evaluation systems at scale.',
       profile_complete: true,
       is_active: true,
       last_active_at: new Date().toISOString(),
@@ -255,9 +256,8 @@ export interface SeededRole {
 
 /**
  * Post a role via the role-post edge function.
- * Creates 3 MCQ questions in question_bank first, then posts the role
- * with those questions, a voice question, private_job_context, and
- * matching weights.
+ * Creates 3 legacy MCQ question records for role-post validation, then posts
+ * an AI Engineer role that can resolve to the platform assessment ontology.
  */
 export async function seedTestRole(
   serviceClient: SupabaseClient,
@@ -324,11 +324,12 @@ export async function seedTestRole(
       apikey: SUPABASE_ANON_KEY,
     },
     body: JSON.stringify({
-      title: `E2E Test Role ${Date.now()}`,
+      title: `E2E AI Engineer Role ${Date.now()}`,
       category: 'Engineering',
-      week_one: 'Ship a feature end-to-end in the first week.',
-      required_skills: ['TypeScript', 'React', 'Node.js', 'PostgreSQL'],
-      nice_to_have_skills: ['GraphQL'],
+      week_one:
+        'Improve a retrieval-augmented generation evaluation pipeline in the first week.',
+      required_skills: ['AI Engineering', 'RAG Systems', 'Python', 'TypeScript'],
+      nice_to_have_skills: ['LLM Evaluation'],
       experience_needed: '3-5',
       work_preference: 'Remote',
       city: 'London',
@@ -342,13 +343,12 @@ export async function seedTestRole(
       mcq_question_ids: mcqQuestionIds,
       voice_question: 'Describe a technical challenge you solved.',
       private_job_context:
-        'We need a senior full-stack engineer who has experience building real-time collaborative features at scale. ' +
-        'The ideal candidate has shipped production TypeScript services handling 10k+ concurrent users. ' +
-        'Experience with WebSocket-based architectures and event-driven systems is critical. ' +
-        'They should be comfortable owning the full lifecycle from design through deployment and monitoring. ' +
-        'Strong PostgreSQL skills including query optimization and schema design are essential. ' +
-        'The team values clear communication and async-first collaboration across time zones. ' +
-        'Prior startup experience is a plus but not required.',
+        'We need an AI Engineer to build retrieval augmented generation systems, evaluate LLM outputs, tune embeddings, ' +
+        'and improve production assistant workflows for customer knowledge bases at scale. The ideal candidate has ' +
+        'worked on RAG pipelines, prompt and context quality, vector search debugging, Python services, TypeScript APIs, ' +
+        'and iterative evaluation. They should be comfortable owning the full lifecycle from design through deployment, ' +
+        'monitoring, and quality reviews. The team values clear communication, async-first collaboration across time zones, ' +
+        'and practical product judgment when applying AI systems to real customer workflows.',
       weight_domain_relevance: 30,
       weight_scale_match: 20,
       weight_skills_depth: 25,
