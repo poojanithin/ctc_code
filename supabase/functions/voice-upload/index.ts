@@ -362,7 +362,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   //    the voice-scorer directly. This is non-blocking.
   // -------------------------------------------------------------------------
   const voiceScorerUrl = `${SUPABASE_URL}/functions/v1/voice-scorer`;
-  fetch(voiceScorerUrl, {
+  const scorerInvocation = fetch(voiceScorerUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -374,6 +374,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }).catch((err) => {
     console.warn(`voice-scorer invocation failed (non-fatal) for job ${jobId}:`, err instanceof Error ? err.message : String(err));
   });
+
+  const edgeRuntime = globalThis as typeof globalThis & {
+    EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void };
+  };
+  if (edgeRuntime.EdgeRuntime?.waitUntil) {
+    edgeRuntime.EdgeRuntime.waitUntil(scorerInvocation);
+  }
 
   // -------------------------------------------------------------------------
   // 10. Return 202 Accepted

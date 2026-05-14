@@ -28,6 +28,8 @@ const MAX_SECONDARY_SKILLS = 8;
 const MAX_IMPACT_EXAMPLES = 3;
 const MAX_DOMAIN_EXPERIENCE = 5;
 const MAX_EXPERIENCE_TIMELINE = 5;
+const MCQ_QUESTION_COUNT = 9;
+const VOICE_QUESTION_SECONDS = 120;
 
 const DOMAIN_OPTIONS = [
   { value: 'fintech', label: 'Fintech' },
@@ -110,6 +112,8 @@ interface McqQuestion {
 interface CandidateAssessmentStatus {
   id: string;
   voice_completed_at: string | null;
+  voice_job_id: string | null;
+  voice_failed: boolean | null;
   created_at: string;
 }
 
@@ -174,6 +178,7 @@ const initialProfile: CandidateProfileForm = {
 interface CandidateRow {
   id: string;
   first_name: string | null;
+  profile_complete: boolean | null;
   role_category: string | null;
   years_experience: string | null;
   skills: string[] | null;
@@ -333,6 +338,23 @@ export default function CandidateApplyPage() {
     if (insertError) throw insertError;
   }, []);
 
+  const loadRole = useCallback(async () => {
+    const { data, error: roleError } = await supabase
+      .from('roles')
+      .select('id,title,category,week_one,work_preference,city,country,currency,salary_min,salary_max,required_skills,pending_required_skills,voice_question')
+      .eq('id', roleId)
+      .single();
+
+    if (roleError || !data) {
+      throw new Error('Could not load this role. Confirm the link is correct and the role is still active.');
+    }
+    const roleRow = data as RolePreview;
+    setRole({
+      ...roleRow,
+      required_skills: uniqueSkills([roleRow.required_skills, roleRow.pending_required_skills]),
+    });
+  }, [roleId]);
+
   useEffect(() => {
     let mounted = true;
     analytics.capture(ANALYTICS_EVENTS.candidateWebOpened, {
@@ -357,8 +379,13 @@ export default function CandidateApplyPage() {
         if (token) {
           if (currentUserId) await ensureCandidateProfile(currentUserId);
           setProfile((prev) => ({ ...prev, contact_email: currentAuthEmail || prev.contact_email }));
-          await loadExistingProfile(currentAuthEmail);
-          setStage('profile');
+          const existingCandidate = await loadExistingProfile(currentAuthEmail);
+          if (existingCandidate?.profile_complete === true) {
+            await loadRole();
+            setStage('role');
+          } else {
+            setStage('profile');
+          }
         }
 
         const { data: skillRows } = await supabase
@@ -378,7 +405,7 @@ export default function CandidateApplyPage() {
     })();
 
     return () => { mounted = false; };
-  }, [ensureCandidateProfile]);
+  }, [ensureCandidateProfile, loadRole]);
 
   useEffect(() => {
     return () => {
@@ -429,27 +456,10 @@ export default function CandidateApplyPage() {
     };
   }, [assessmentId, refreshSessionToken, roleId, sessionToken, stage]);
 
-  const loadRole = useCallback(async () => {
-    const { data, error: roleError } = await supabase
-      .from('roles')
-      .select('id,title,category,week_one,work_preference,city,country,currency,salary_min,salary_max,required_skills,pending_required_skills,voice_question')
-      .eq('id', roleId)
-      .single();
-
-    if (roleError || !data) {
-      throw new Error('Could not load this role. Confirm the link is correct and the role is still active.');
-    }
-    const roleRow = data as RolePreview;
-    setRole({
-      ...roleRow,
-      required_skills: uniqueSkills([roleRow.required_skills, roleRow.pending_required_skills]),
-    });
-  }, [roleId]);
-
-  const loadExistingProfile = async (currentAuthEmail: string) => {
+  const loadExistingProfile = async (currentAuthEmail: string): Promise<CandidateRow | null> => {
     const { data: candidate } = await supabase
       .from('candidates')
-      .select('id,first_name,role_category,years_experience,skills,pending_skills,secondary_skills,pending_secondary_skills,what_you_want_next,work_preference,city,country,location_flexibility,requires_visa_sponsorship,category_fields,extracted_projects,domain_experience,scale_experience,leadership_level,trajectory_level,extracted_experience_timeline,portfolio_url,github_url,linkedin_url')
+      .select('id,first_name,profile_complete,role_category,years_experience,skills,pending_skills,secondary_skills,pending_secondary_skills,what_you_want_next,work_preference,city,country,location_flexibility,requires_visa_sponsorship,category_fields,extracted_projects,domain_experience,scale_experience,leadership_level,trajectory_level,extracted_experience_timeline,portfolio_url,github_url,linkedin_url')
       .maybeSingle();
 
     const candidateRow = candidate as CandidateRow | null;
@@ -501,6 +511,8 @@ export default function CandidateApplyPage() {
       github_url: candidateRow?.github_url ?? prev.github_url,
       linkedin_url: candidateRow?.linkedin_url ?? prev.linkedin_url,
     }));
+
+    return candidateRow;
   };
 
   const handleAuth = async () => {
@@ -542,8 +554,13 @@ export default function CandidateApplyPage() {
       setSessionToken(token);
       setAuthEmail(signedInEmail);
       setProfile((prev) => ({ ...prev, contact_email: signedInEmail }));
-      await loadExistingProfile(signedInEmail);
-      setStage('profile');
+      const existingCandidate = await loadExistingProfile(signedInEmail);
+      if (existingCandidate?.profile_complete === true) {
+        await loadRole();
+        setStage('role');
+      } else {
+        setStage('profile');
+      }
     } catch (err) {
       setError(getErrorMessage(err, 'Could not authenticate. Please try again.'));
     } finally {
@@ -752,6 +769,84 @@ export default function CandidateApplyPage() {
     }
   };
 
+  const loadMcq = useCallback(async (): Promise<Stage> => {
+    const token = await requireToken();
+    const res = await fetch(`${edgeFunctionUrl('mcq-assessment')}?role_id=${roleId}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const body = await parseJson(res) as {
+      assessment_id?: string;
+      questions?: McqQuestion[];
+      error?: string;
+    } | null;
+
+    if (res.status === 409) {
+      const { data: existingAssessment } = await supabase
+        .from('candidate_assessments_view')
+        .select('id,voice_completed_at,voice_job_id,voice_failed,created_at')
+        .eq('role_id', roleId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const assessment = existingAssessment as CandidateAssessmentStatus | null;
+      if (assessment?.id && !assessment.voice_completed_at && (!assessment.voice_job_id || assessment.voice_failed === true)) {
+        setAssessmentId(assessment.id);
+        return 'voice';
+      }
+
+      return 'done';
+    }
+    if (!res.ok || !body?.questions) {
+      throw new Error(body?.error ?? 'Could not load assessment questions.');
+    }
+
+    setAssessmentId(body.assessment_id ?? null);
+    setQuestions(body.questions);
+    setAnswers({});
+    setTabSwitchCount(0);
+    setMcqStartedAt(Date.now());
+    analytics.capture(ANALYTICS_EVENTS.candidateAssessmentStarted, {
+      candidate_id: candidateId,
+      role_id: roleId,
+      question_count: body.questions.length,
+      app_area: 'candidate',
+      source_page: 'candidate_apply',
+    });
+    analytics.capture(ANALYTICS_EVENTS.assessmentStarted, {
+      candidate_id: candidateId,
+      role_id: roleId,
+      question_count: body.questions.length,
+      app_area: 'candidate',
+      source_page: 'candidate_apply',
+    });
+    return 'mcq';
+  }, [candidateId, requireToken, roleId]);
+
+  useEffect(() => {
+    if (stage !== 'role' || !role || !sessionToken) return;
+
+    let cancelled = false;
+    (async () => {
+      const { data: existingApplication } = await supabase
+        .from('applications')
+        .select('id,status,candidate_yes')
+        .eq('role_id', roleId)
+        .maybeSingle();
+
+      const application = existingApplication as ExistingApplication | null;
+      if (cancelled || application?.candidate_yes !== true) return;
+
+      const nextStage = await loadMcq();
+      if (!cancelled) setStage(nextStage);
+    })().catch((err) => {
+      if (!cancelled) setError(getErrorMessage(err, 'Could not resume assessment.'));
+    });
+
+    return () => { cancelled = true; };
+  }, [loadMcq, role, roleId, sessionToken, stage]);
+
   const applyToRole = async () => {
     setError(null);
     setBusy(true);
@@ -790,61 +885,6 @@ export default function CandidateApplyPage() {
     } finally {
       setBusy(false);
     }
-  };
-
-  const loadMcq = async (): Promise<Stage> => {
-    const token = await requireToken();
-    const res = await fetch(`${edgeFunctionUrl('mcq-assessment')}?role_id=${roleId}`, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const body = await parseJson(res) as {
-      assessment_id?: string;
-      questions?: McqQuestion[];
-      error?: string;
-    } | null;
-
-    if (res.status === 409) {
-      const { data: existingAssessment } = await supabase
-        .from('candidate_assessments_view')
-        .select('id,voice_completed_at,created_at')
-        .eq('role_id', roleId)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      const assessment = existingAssessment as CandidateAssessmentStatus | null;
-      if (assessment?.id && !assessment.voice_completed_at) {
-        setAssessmentId(assessment.id);
-        return 'voice';
-      }
-
-      return 'done';
-    }
-    if (!res.ok || !body?.questions) {
-      throw new Error(body?.error ?? 'Could not load assessment questions.');
-    }
-
-    setAssessmentId(body.assessment_id ?? null);
-    setQuestions(body.questions);
-    setAnswers({});
-    setTabSwitchCount(0);
-    setMcqStartedAt(Date.now());
-    analytics.capture(ANALYTICS_EVENTS.candidateAssessmentStarted, {
-      candidate_id: candidateId,
-      role_id: roleId,
-      question_count: body.questions.length,
-      app_area: 'candidate',
-      source_page: 'candidate_apply',
-    });
-    analytics.capture(ANALYTICS_EVENTS.assessmentStarted, {
-      candidate_id: candidateId,
-      role_id: roleId,
-      question_count: body.questions.length,
-      app_area: 'candidate',
-      source_page: 'candidate_apply',
-    });
-    return 'mcq';
   };
 
   const submitMcq = async () => {
@@ -1240,8 +1280,8 @@ export default function CandidateApplyPage() {
               The assessment has two parts:
             </p>
             <ul style={{ margin: '12px 0', paddingLeft: '20px', fontSize: '14px', color: '#374151', lineHeight: '1.8' }}>
-              <li><strong>Multiple choice questions</strong> — {questions.length || '3-5'} questions, 90 seconds each. One question at a time. Auto-advances when you answer or time runs out.</li>
-              <li><strong>Voice response</strong> — One question, 60 seconds to answer. One attempt only, no re-recording.</li>
+              <li><strong>Multiple choice questions</strong> — {questions.length || MCQ_QUESTION_COUNT} sequential questions, 90 seconds each. Stay focused because later questions may build on earlier ones.</li>
+              <li><strong>Voice response</strong> — One question, 90-120 seconds to answer. Recording stops automatically at 120 seconds. One attempt only, no re-recording.</li>
             </ul>
             <p className="candidate-muted" style={{ marginTop: '12px', lineHeight: '1.6' }}>
               <strong>What we monitor:</strong> Tab switches are detected and logged. The hirer can see if you left the page during the assessment. Stay on this tab throughout.
@@ -1667,15 +1707,6 @@ function McqFlow({
       )}
 
       <div className="candidate-question-card">
-        {question.scenario_title && (
-          <p className="candidate-eyebrow">{question.scenario_title}</p>
-        )}
-        {question.scenario_context && (
-          <p className="candidate-muted">{question.scenario_context}</p>
-        )}
-        {question.transition_text && (
-          <p className="candidate-muted"><em>{question.transition_text}</em></p>
-        )}
         <p className="candidate-question-title">{question.question_text}</p>
         <div className="candidate-grid candidate-grid-2" style={{ marginTop: '16px' }}>
           {(['A', 'B', 'C', 'D'] as const).map((letter) => {
@@ -1721,6 +1752,37 @@ function VoiceFlow({
 }) {
   const [ready, setReady] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [voiceTimeLeft, setVoiceTimeLeft] = useState(VOICE_QUESTION_SECONDS);
+  const autoStoppedRef = useRef(false);
+
+  useEffect(() => {
+    if (!recording) return;
+    setVoiceTimeLeft(VOICE_QUESTION_SECONDS);
+  }, [recording]);
+
+  useEffect(() => {
+    if (!recording) return;
+
+    const interval = window.setInterval(() => {
+      setVoiceTimeLeft((previous) => Math.max(previous - 1, 0));
+    }, 1000);
+
+    return () => window.clearInterval(interval);
+  }, [recording]);
+
+  useEffect(() => {
+    if (!recording) {
+      autoStoppedRef.current = false;
+      return;
+    }
+
+    if (voiceTimeLeft === 0 && !autoStoppedRef.current) {
+      autoStoppedRef.current = true;
+      onStopRecording();
+    }
+  }, [onStopRecording, recording, voiceTimeLeft]);
+
+  const voiceTimerColor = voiceTimeLeft <= 15 ? '#dc2626' : voiceTimeLeft <= 30 ? '#f59e0b' : '#111827';
 
   if (!ready) {
     return (
@@ -1729,8 +1791,8 @@ function VoiceFlow({
         <div className="candidate-voice-card">
           <p className="candidate-question-title">Next: one voice question</p>
           <p className="candidate-muted" style={{ marginTop: '12px' }}>
-            You will be asked one question. Speak naturally for up to 60 seconds.
-            There is only one attempt — no re-recording.
+            You will be asked one question. Speak naturally for 90-120 seconds.
+            Recording stops automatically at 120 seconds. There is only one attempt — no re-recording.
           </p>
           <p className="candidate-muted" style={{ marginTop: '8px' }}>
             The hirer sees the transcript, not your audio. Take a breath, then press the button when you are ready.
@@ -1742,7 +1804,7 @@ function VoiceFlow({
           onClick={() => setReady(true)}
           style={{ marginTop: '16px' }}
         >
-          I&apos;m ready — show the question
+          I&apos;m ready
         </button>
       </div>
     );
@@ -1751,16 +1813,30 @@ function VoiceFlow({
   return (
     <div>
       <h2 className="candidate-subtitle">Voice response</h2>
-      <div className="candidate-voice-card">
-        <p className="candidate-muted" style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px' }}>Your question</p>
-        <p className="candidate-question-title">{voiceQuestion}</p>
-      </div>
+      {(recording || audioBlob) && (
+        <div className="candidate-voice-card">
+          <p className="candidate-muted" style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px' }}>Your question</p>
+          <p className="candidate-question-title">{voiceQuestion}</p>
+        </div>
+      )}
+
+      {recording && (
+        <div style={{ marginTop: '16px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+            <span className="candidate-muted">Recording</span>
+            <span style={{ fontSize: '20px', fontWeight: 700, color: voiceTimerColor }}>{voiceTimeLeft}s</span>
+          </div>
+          <div style={{ height: '4px', background: '#f3f4f6', borderRadius: '2px' }}>
+            <div style={{ height: '4px', borderRadius: '2px', backgroundColor: voiceTimerColor, width: `${(voiceTimeLeft / VOICE_QUESTION_SECONDS) * 100}%`, transition: 'width 1s linear' }} />
+          </div>
+        </div>
+      )}
 
       {!audioBlob && !submitted && (
-        <div style={{ marginTop: '16px' }}>
+        <div style={{ marginTop: recording ? '16px' : 0 }}>
           {!recording ? (
             <button type="button" className="candidate-button candidate-button-primary" onClick={onStartRecording}>
-              Start recording
+              Start recording and show question
             </button>
           ) : (
             <button type="button" className="candidate-button candidate-button-danger" onClick={onStopRecording}>
