@@ -955,17 +955,60 @@ async function handleProfileDeactivated(
 }
 
 /**
- * Handle 'voice_failed' — push to candidate: "Your voice assessment failed."
- * Requirement 31.1
+ * Handle 'voice_failed' — notify candidate that a technical voice processing
+ * failure needs a re-record. Requirement 31.1
  */
 async function handleVoiceFailed(
   serviceClient: ReturnType<typeof getServiceClient>,
   ev: VoiceFailedEvent
 ): Promise<void> {
+  const [{ data: identityData }, { data: candidateData }, { data: roleData }] = await Promise.all([
+    serviceClient
+      .from("candidate_identity")
+      .select("contact_email")
+      .eq("candidate_id", ev.candidate_id)
+      .single(),
+    serviceClient
+      .from("candidates")
+      .select("first_name")
+      .eq("id", ev.candidate_id)
+      .single(),
+    serviceClient
+      .from("roles")
+      .select("title")
+      .eq("id", ev.role_id)
+      .single(),
+  ]);
+
+  const firstName = candidateData?.first_name ?? "there";
+  const roleTitle = roleData?.title ?? "the role";
+
+  if (identityData?.contact_email) {
+    const subject = "Please re-record your voice response";
+    const htmlBody = `
+      <p>Hi ${escapeHtml(firstName)},</p>
+      <p>Your voice recording for <strong>${escapeHtml(roleTitle)}</strong> could not be processed because of a technical issue. This will not count against your assessment.</p>
+      <p>Please open CutTheCrapp and re-record your voice response.</p>
+      <p>Thanks,<br/>CutTheCrapp</p>
+    `;
+    const textBody = [
+      `Hi ${firstName},`,
+      "",
+      `Your voice recording for ${roleTitle} could not be processed because of a technical issue. This will not count against your assessment.`,
+      "",
+      "Please open CutTheCrapp and re-record your voice response.",
+      "",
+      "Thanks,",
+      "CutTheCrapp",
+    ].join("\n");
+
+    await sendEmail(identityData.contact_email, subject, htmlBody, textBody);
+  }
+
   await pushToCandidate(
     serviceClient,
     ev.candidate_id,
-    "Your voice assessment failed to process for this role. Please re-record.",
+    "Your recording could not be processed because of a technical issue. Please re-record your voice response.",
     { event: "voice_failed", role_id: ev.role_id }
   );
 }

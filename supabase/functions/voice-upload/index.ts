@@ -345,6 +345,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     .from("assessments")
     .update({
       voice_job_id: jobId,
+      voice_failed: false,
       updated_at: new Date().toISOString(),
     })
     .eq("id", assessmentId.trim());

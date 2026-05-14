@@ -36,6 +36,9 @@ const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const DEEPGRAM_API_KEY = Deno.env.get("DEEPGRAM_API_KEY") ?? "";
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
+const SENDGRID_API_KEY = Deno.env.get("SENDGRID_API_KEY") ?? "";
+const SENDGRID_FROM_EMAIL = Deno.env.get("FROM_EMAIL") ?? "noreply@cutthecrapp.me";
+const SENDGRID_FROM_NAME = Deno.env.get("FROM_NAME") ?? "CutTheCrapp";
 
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
   console.error("Missing required environment variables: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY");
@@ -61,6 +64,7 @@ const DEEPGRAM_RETRY_LIMIT = 3;
  * Requirement 4.10
  */
 const JOB_MAX_ATTEMPTS = 3;
+const SENDGRID_SEND_URL = "https://api.sendgrid.com/v3/mail/send";
 
 /**
  * Common filler words to detect in transcripts.
@@ -131,6 +135,15 @@ function calculateFillerWordRatio(transcript: string): number {
   }
 
   return Math.min(fillerCount / totalWords, 1.0);
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 // ---------------------------------------------------------------------------
@@ -251,6 +264,8 @@ async function notifyCandidateVoiceFailed(
       console.error("Failed to set voice_failed on assessment:", error.message);
     }
 
+    await sendVoiceFailureEmail(serviceClient, candidateId, roleId);
+
     // Look up the candidate's push tokens for notification
     const { data: tokens, error: tokenError } = await serviceClient
       .from("push_tokens")
@@ -259,33 +274,123 @@ async function notifyCandidateVoiceFailed(
 
     if (tokenError) {
       console.error("Failed to fetch push tokens for candidate:", tokenError.message);
-      return;
-    }
-
-    if (!tokens || tokens.length === 0) {
+    } else if (!tokens || tokens.length === 0) {
       console.info(`No push tokens found for candidate ${candidateId} — skipping push notification.`);
-      return;
-    }
+    } else {
+      // Send Expo push notification to each registered token
+      const messages = tokens.map((t: { token: string }) => ({
+        to: t.token,
+        title: "Voice response needs re-recording",
+        body: "Your recording could not be processed because of a technical issue. Please re-record your voice response.",
+        data: { type: "voice_failed", role_id: roleId },
+      }));
 
-    // Send Expo push notification to each registered token
-    const messages = tokens.map((t: { token: string }) => ({
-      to: t.token,
-      title: "Voice assessment failed",
-      body: "Your voice recording could not be processed. Please re-record your voice note.",
-      data: { type: "voice_failed", role_id: roleId },
-    }));
+      const pushResponse = await fetch("https://exp.host/--/api/v2/push/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(messages),
+      });
 
-    const pushResponse = await fetch("https://exp.host/--/api/v2/push/send", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(messages),
-    });
-
-    if (!pushResponse.ok) {
-      console.error("Expo push notification failed:", pushResponse.status);
+      if (!pushResponse.ok) {
+        console.error("Expo push notification failed:", pushResponse.status);
+      }
     }
   } catch (err) {
     console.error("notifyCandidateVoiceFailed error:", err);
+  }
+}
+
+async function sendVoiceFailureEmail(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  candidateId: string,
+  roleId: string
+): Promise<void> {
+  if (!SENDGRID_API_KEY) {
+    console.warn("SENDGRID_API_KEY is not set — skipping voice failure email.");
+    return;
+  }
+
+  try {
+    const [{ data: candidate, error: candidateError }, { data: role, error: roleError }] = await Promise.all([
+      serviceClient
+        .from("candidates")
+        .select("first_name, auth_user_id")
+        .eq("id", candidateId)
+        .single(),
+      serviceClient
+        .from("roles")
+        .select("title")
+        .eq("id", roleId)
+        .single(),
+    ]);
+
+    if (candidateError || !candidate) {
+      console.error("Voice failure email skipped: candidate lookup failed:", candidateError?.message ?? "not found");
+      return;
+    }
+
+    if (roleError || !role) {
+      console.error("Voice failure email skipped: role lookup failed:", roleError?.message ?? "not found");
+      return;
+    }
+
+    const { data: userData, error: userError } = await serviceClient.auth.admin.getUserById(candidate.auth_user_id);
+    const toEmail = userData?.user?.email;
+
+    if (userError || !toEmail) {
+      console.error("Voice failure email skipped: auth user email lookup failed:", userError?.message ?? "email not found");
+      return;
+    }
+
+    const firstName = String(candidate.first_name ?? "").trim() || "there";
+    const roleTitle = String(role.title ?? "the role");
+    const subject = "Please re-record your voice response";
+    const safeFirstName = escapeHtml(firstName);
+    const safeRoleTitle = escapeHtml(roleTitle);
+
+    const textBody = [
+      `Hi ${firstName},`,
+      "",
+      `Your voice recording for ${roleTitle} could not be processed because of a technical issue. This will not count against your assessment.`,
+      "",
+      "Please open CutTheCrapp and re-record your voice response.",
+      "",
+      "Thanks,",
+      "CutTheCrapp",
+    ].join("\n");
+
+    const htmlBody = `
+      <p>Hi ${safeFirstName},</p>
+      <p>Your voice recording for <strong>${safeRoleTitle}</strong> could not be processed because of a technical issue. This will not count against your assessment.</p>
+      <p>Please open CutTheCrapp and re-record your voice response.</p>
+      <p>Thanks,<br/>CutTheCrapp</p>
+    `;
+
+    const response = await fetch(SENDGRID_SEND_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${SENDGRID_API_KEY}`,
+      },
+      body: JSON.stringify({
+        personalizations: [{ to: [{ email: toEmail }], subject }],
+        from: { email: SENDGRID_FROM_EMAIL, name: SENDGRID_FROM_NAME },
+        content: [
+          { type: "text/plain", value: textBody },
+          { type: "text/html", value: htmlBody },
+        ],
+      }),
+    });
+
+    if (!response.ok) {
+      const body = await response.text().catch(() => "");
+      console.error(`SendGrid voice failure email error ${response.status}:`, body);
+      return;
+    }
+
+    console.info(`Voice failure email sent to ${toEmail}`);
+  } catch (err) {
+    console.error("Voice failure email failed:", err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -505,6 +610,7 @@ async function processJob(jobId: string): Promise<Response> {
     filler_word_ratio: fillerWordRatio,
     voice_completed_at: now,
     voice_job_id: jobId,
+    voice_failed: false,
     updated_at: now,
   };
 

@@ -281,7 +281,7 @@ export default function VoiceAssessmentScreen({ roleId, assessmentId, question, 
       {state === 'failed' && (
         <View style={styles.center}>
           <Text style={styles.errorText} accessibilityRole="alert">
-            Your voice assessment failed to process. You have one re-record attempt.
+            Your previous voice recording could not be processed because of a technical issue. This will not count against you. Please record your answer again.
           </Text>
           <TouchableOpacity
             style={styles.retryButton}

@@ -475,6 +475,12 @@
   padding: 12px 14px;
 }
 
+.globals :global(.candidate-alert-warning) {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+}
+
 .globals :global(.candidate-grid) {
   display: grid;
   gap: 16px;

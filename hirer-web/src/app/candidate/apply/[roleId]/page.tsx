@@ -298,6 +298,7 @@ export default function CandidateApplyPage() {
   const [tabSwitchCount, setTabSwitchCount] = useState(0);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [recording, setRecording] = useState(false);
+  const [voiceFailed, setVoiceFailed] = useState(false);
   const [cvUploading, setCvUploading] = useState(false);
   const [cvExtractedMessage, setCvExtractedMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -794,6 +795,7 @@ export default function CandidateApplyPage() {
       const assessment = existingAssessment as CandidateAssessmentStatus | null;
       if (assessment?.id && !assessment.voice_completed_at && (!assessment.voice_job_id || assessment.voice_failed === true)) {
         setAssessmentId(assessment.id);
+        setVoiceFailed(assessment.voice_failed === true);
         return 'voice';
       }
 
@@ -804,6 +806,7 @@ export default function CandidateApplyPage() {
     }
 
     setAssessmentId(body.assessment_id ?? null);
+    setVoiceFailed(false);
     setQuestions(body.questions);
     setAnswers({});
     setTabSwitchCount(0);
@@ -971,6 +974,7 @@ export default function CandidateApplyPage() {
     try {
       if (!assessmentId) throw new Error('Assessment ID is missing.');
       if (!audioBlob) throw new Error('Record your answer before submitting.');
+      setVoiceFailed(false);
       const token = await requireToken();
       const file = new File([audioBlob], 'voice.webm', { type: audioBlob.type || 'audio/webm' });
       const formData = new FormData();
@@ -1320,6 +1324,7 @@ export default function CandidateApplyPage() {
             voiceQuestion={role?.voice_question ?? 'Tell us about a relevant project you worked on and the impact it had.'}
             recording={recording}
             audioBlob={audioBlob}
+            voiceFailed={voiceFailed}
             busy={busy}
             onStartRecording={startRecording}
             onStopRecording={stopRecording}
@@ -1740,6 +1745,7 @@ function VoiceFlow({
   voiceQuestion,
   recording,
   audioBlob,
+  voiceFailed,
   busy,
   onStartRecording,
   onStopRecording,
@@ -1748,6 +1754,7 @@ function VoiceFlow({
   voiceQuestion: string;
   recording: boolean;
   audioBlob: Blob | null;
+  voiceFailed: boolean;
   busy: boolean;
   onStartRecording: () => void;
   onStopRecording: () => void;
@@ -1791,6 +1798,11 @@ function VoiceFlow({
     return (
       <div>
         <h2 className="candidate-subtitle">Voice response</h2>
+        {voiceFailed && (
+          <div className="candidate-alert candidate-alert-warning" role="alert" style={{ marginBottom: '16px' }}>
+            Your previous voice recording could not be processed because of a technical issue. This will not count against you. Please record your answer again.
+          </div>
+        )}
         <div className="candidate-voice-card">
           <p className="candidate-question-title">Next: one voice question</p>
           <p className="candidate-muted" style={{ marginTop: '12px' }}>
