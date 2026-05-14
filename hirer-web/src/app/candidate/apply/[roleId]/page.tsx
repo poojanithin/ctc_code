@@ -78,6 +78,7 @@ const FALLBACK_SKILLS = [
 ];
 
 type Stage = 'auth' | 'profile' | 'role' | 'mcq' | 'voice' | 'done';
+type McqAnswerMap = Record<string, 'A' | 'B' | 'C' | 'D'>;
 
 interface RolePreview {
   id: string;
@@ -292,7 +293,7 @@ export default function CandidateApplyPage() {
   const [candidateId, setCandidateId] = useState<string | null>(null);
   const [questions, setQuestions] = useState<McqQuestion[]>([]);
   const [assessmentId, setAssessmentId] = useState<string | null>(null);
-  const [answers, setAnswers] = useState<Record<string, 'A' | 'B' | 'C' | 'D'>>({});
+  const [answers, setAnswers] = useState<McqAnswerMap>({});
   const [mcqStartedAt, setMcqStartedAt] = useState<number | null>(null);
   const [tabSwitchCount, setTabSwitchCount] = useState(0);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
@@ -887,12 +888,13 @@ export default function CandidateApplyPage() {
     }
   };
 
-  const submitMcq = async () => {
+  const submitMcq = async (answersOverride?: McqAnswerMap) => {
     setError(null);
     setBusy(true);
     try {
+      const answersToSubmit = answersOverride ?? answers;
       if (!assessmentId) throw new Error('Assessment could not be started.');
-      if (questions.some((question) => !answers[question.id])) {
+      if (questions.some((question) => !answersToSubmit[question.id])) {
         throw new Error('Please answer every question before continuing.');
       }
 
@@ -904,7 +906,7 @@ export default function CandidateApplyPage() {
         body: JSON.stringify({
           assessment_id: assessmentId,
           role_id: roleId,
-          answers,
+          answers: answersToSubmit,
           completion_time_seconds: completionSeconds,
           question_times: {},
           screenshot_attempts: 0,
@@ -1603,12 +1605,12 @@ function McqFlow({
   busy,
 }: {
   questions: McqQuestion[];
-  answers: Record<string, 'A' | 'B' | 'C' | 'D'>;
-  setAnswers: React.Dispatch<React.SetStateAction<Record<string, 'A' | 'B' | 'C' | 'D'>>>;
+  answers: McqAnswerMap;
+  setAnswers: React.Dispatch<React.SetStateAction<McqAnswerMap>>;
   tabSwitchCount: number;
   roleId: string;
   candidateId: string | null;
-  onComplete: () => void;
+  onComplete: (answersOverride?: McqAnswerMap) => void;
   busy: boolean;
 }) {
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -1655,7 +1657,8 @@ function McqFlow({
   }, [candidateId, currentIndex, questions.length, roleId]);
 
   const handleAnswer = (questionId: string, letter: 'A' | 'B' | 'C' | 'D') => {
-    setAnswers((prev) => ({ ...prev, [questionId]: letter }));
+    const nextAnswers = { ...answers, [questionId]: letter };
+    setAnswers(nextAnswers);
     analytics.capture(ANALYTICS_EVENTS.candidateAssessmentAnswerSubmitted, {
       candidate_id: candidateId,
       role_id: roleId,
@@ -1677,7 +1680,7 @@ function McqFlow({
       if (currentIndex + 1 < questions.length) {
         setCurrentIndex((i) => i + 1);
       } else {
-        onComplete();
+        onComplete(nextAnswers);
       }
     }, 300);
   };
