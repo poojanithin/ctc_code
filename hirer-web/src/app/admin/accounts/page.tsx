@@ -30,7 +30,7 @@ interface AccountRow {
   } | null;
 }
 
-type AdminTab = 'accounts' | 'skills' | 'questions';
+type AdminTab = 'accounts' | 'candidates' | 'skills' | 'questions';
 
 interface SuggestedSkillRow {
   id: string;
@@ -88,6 +88,14 @@ function accountSubtitle(account: AccountRow): string {
   return account.email ?? 'No email found';
 }
 
+function formatDate(value: string): string {
+  return new Intl.DateTimeFormat('en', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(new Date(value));
+}
+
 function defaultCanonicalSkill(rawSkill: string): string {
   const normalized = rawSkill.trim().replace(/\s+/g, ' ');
   const lower = normalized.toLowerCase();
@@ -105,6 +113,7 @@ export default function AdminAccountsPage() {
   const [suggestedSkills, setSuggestedSkills] = useState<SuggestedSkillRow[]>([]);
   const [assessmentQuestions, setAssessmentQuestions] = useState<AssessmentQuestionRow[]>([]);
   const [filter, setFilter] = useState('');
+  const [candidateFilter, setCandidateFilter] = useState('');
   const [skillFilter, setSkillFilter] = useState('');
   const [questionFilter, setQuestionFilter] = useState('');
   const [loading, setLoading] = useState(true);
@@ -226,6 +235,24 @@ export default function AdminAccountsPage() {
       return haystack.includes(needle);
     });
   }, [accounts, filter]);
+
+  const filteredCandidates = useMemo(() => {
+    const candidates = accounts.filter((account) => account.account_type === 'candidate');
+    const needle = candidateFilter.trim().toLowerCase();
+    if (!needle) return candidates;
+    return candidates.filter((account) => {
+      const haystack = [
+        account.email,
+        account.status,
+        account.candidate?.first_name,
+        account.candidate?.role_category,
+        account.candidate?.city,
+        account.candidate?.profile_complete ? 'profile complete' : 'profile incomplete',
+        account.candidate?.is_active ? 'active' : 'inactive',
+      ].filter(Boolean).join(' ').toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [accounts, candidateFilter]);
 
   const filteredSuggestedSkills = useMemo(() => {
     const needle = skillFilter.trim().toLowerCase();
@@ -433,7 +460,7 @@ export default function AdminAccountsPage() {
             <button
               type="button"
               onClick={() => {
-                if (activeTab === 'accounts') void fetchAccounts();
+                if (activeTab === 'accounts' || activeTab === 'candidates') void fetchAccounts();
                 else if (activeTab === 'skills') void fetchSuggestedSkills();
                 else void fetchAssessmentQuestions();
               }}
@@ -452,9 +479,10 @@ export default function AdminAccountsPage() {
           </div>
         </div>
 
-        <div className="mb-4 grid grid-cols-3 gap-2 rounded-[var(--radius-lg)] bg-gray-100 p-1">
+        <div className="mb-4 grid grid-cols-2 gap-2 rounded-[var(--radius-lg)] bg-gray-100 p-1 md:grid-cols-4">
           {([
             ['accounts', 'Accounts'],
+            ['candidates', 'Candidates'],
             ['skills', 'Suggested skills'],
             ['questions', 'Assessment questions'],
           ] as Array<[AdminTab, string]>).map(([tab, label]) => (
@@ -480,6 +508,16 @@ export default function AdminAccountsPage() {
                 onChange={(event) => setFilter(event.target.value)}
                 className="mt-2 w-full rounded-[var(--radius-md)] border border-gray-200 px-3 py-2 text-sm outline-none focus:border-gray-400"
                 placeholder="Email, company, candidate name, type, or status"
+              />
+            </label>
+          ) : activeTab === 'candidates' ? (
+            <label className="block text-sm font-semibold text-gray-800">
+              Search candidates
+              <input
+                value={candidateFilter}
+                onChange={(event) => setCandidateFilter(event.target.value)}
+                className="mt-2 w-full rounded-[var(--radius-md)] border border-gray-200 px-3 py-2 text-sm outline-none focus:border-gray-400"
+                placeholder="Email, name, role category, city, profile status, or account status"
               />
             </label>
           ) : activeTab === 'skills' ? (
@@ -545,6 +583,89 @@ export default function AdminAccountsPage() {
                           </span>
                         </div>
                         <p className="m-0 text-sm text-gray-600">{accountSubtitle(account)}</p>
+                        {account.deactivation_reason && (
+                          <p className="m-0 mt-2 text-xs text-red-700">Reason: {account.deactivation_reason}</p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        {isPending ? (
+                          <button
+                            type="button"
+                            onClick={() => void runAccountAction(account, 'activate')}
+                            disabled={Boolean(actionUserId)}
+                            className="rounded-[var(--radius-md)] border-0 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                            style={{ background: 'var(--teal)' }}
+                          >
+                            {busy ? 'Approving...' : 'Approve'}
+                          </button>
+                        ) : isDeactivated ? (
+                          <button
+                            type="button"
+                            onClick={() => void runAccountAction(account, 'activate')}
+                            disabled={Boolean(actionUserId)}
+                            className="rounded-[var(--radius-md)] border-0 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                            style={{ background: 'var(--teal)' }}
+                          >
+                            {busy ? 'Activating...' : 'Activate'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void runAccountAction(account, 'deactivate')}
+                            disabled={Boolean(actionUserId)}
+                            className="rounded-[var(--radius-md)] border border-red-200 bg-white px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-60"
+                          >
+                            {busy ? 'Deactivating...' : 'Deactivate'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : activeTab === 'candidates' ? (
+          <div className="overflow-hidden rounded-[var(--radius-lg)] border border-gray-200 bg-white">
+            {loading ? (
+              <div className="p-6 text-sm text-gray-600">Loading candidates...</div>
+            ) : filteredCandidates.length === 0 ? (
+              <div className="p-6 text-sm text-gray-600">No candidates found.</div>
+            ) : (
+              <div className="divide-y divide-gray-100">
+                {filteredCandidates.map((account) => {
+                  const busy = actionUserId === account.auth_user_id;
+                  const isDeactivated = account.status === 'deactivated';
+                  const isPending = account.status === 'pending';
+                  const profileComplete = Boolean(account.candidate?.profile_complete);
+
+                  return (
+                    <div key={account.auth_user_id} className="grid gap-4 p-4 md:grid-cols-[1fr_auto] md:items-center">
+                      <div>
+                        <div className="mb-2 flex flex-wrap items-center gap-2">
+                          <h2 className="m-0 text-base font-bold text-gray-950">{accountTitle(account)}</h2>
+                          <span
+                            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                              isDeactivated
+                                ? 'bg-red-50 text-red-700'
+                                : isPending
+                                  ? 'bg-amber-50 text-amber-700'
+                                  : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {statusLabel(account)}
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                              profileComplete ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-700'
+                            }`}
+                          >
+                            {profileComplete ? 'Profile complete' : 'Profile incomplete'}
+                          </span>
+                        </div>
+                        <p className="m-0 text-sm text-gray-600">{accountSubtitle(account)}</p>
+                        <p className="m-0 mt-2 text-xs text-gray-500">Joined {formatDate(account.created_at)}</p>
                         {account.deactivation_reason && (
                           <p className="m-0 mt-2 text-xs text-red-700">Reason: {account.deactivation_reason}</p>
                         )}
