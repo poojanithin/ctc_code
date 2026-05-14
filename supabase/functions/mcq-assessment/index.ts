@@ -61,6 +61,9 @@ const MAX_QUESTIONS = 9;
  * is 162 seconds. Requirement 18.5
  */
 const SPEED_FLAG_THRESHOLD_SECONDS = 162;
+const ANSWER_LETTERS = ["A", "B", "C", "D"] as const;
+
+type AnswerLetter = typeof ANSWER_LETTERS[number];
 
 // ---------------------------------------------------------------------------
 // Client factories
@@ -346,6 +349,45 @@ function selectScenarioAwareQuestions(
   };
 }
 
+function randomInt(maxExclusive: number): number {
+  const values = new Uint32Array(1);
+  crypto.getRandomValues(values);
+  return Math.floor((values[0] / 2 ** 32) * maxExclusive);
+}
+
+function shuffleAttemptOptions(row: CandidateQuestionRow): {
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  correct_answer: AnswerLetter;
+} {
+  const options: Array<{ originalLetter: AnswerLetter; text: string }> = [
+    { originalLetter: "A", text: row.option_a },
+    { originalLetter: "B", text: row.option_b },
+    { originalLetter: "C", text: row.option_c },
+    { originalLetter: "D", text: row.option_d },
+  ];
+
+  for (let index = options.length - 1; index > 0; index -= 1) {
+    const swapIndex = randomInt(index + 1);
+    [options[index], options[swapIndex]] = [options[swapIndex], options[index]];
+  }
+
+  const correctIndex = options.findIndex((option) => option.originalLetter === row.correct_answer);
+  if (correctIndex === -1) {
+    throw new Error(`Invalid correct_answer '${row.correct_answer}' for question ${row.id}`);
+  }
+
+  return {
+    option_a: options[0].text,
+    option_b: options[1].text,
+    option_c: options[2].text,
+    option_d: options[3].text,
+    correct_answer: ANSWER_LETTERS[correctIndex],
+  };
+}
+
 async function fetchPlatformQuestions(
   serviceClient: ServiceClient,
   roleFamilyId: string | null,
@@ -623,29 +665,42 @@ async function handleGetAssessment(
     skillRowsByQuestion.set(row.question_id, current);
   }
 
-  const attemptQuestionRows = selectedRows.map((row, index) => ({
-    attempt_id: attempt.id,
-    question_id: row.id,
-    display_order: index + 1,
-    scenario_order: row.assessment_scenarios?.scenario_order ?? null,
-    source_pack_id: row.source_pack_id,
-    selection_reasoning: selectionReasoning,
-    scenario_title: row.assessment_scenarios?.title ?? null,
-    scenario_context: row.assessment_scenarios?.context ?? null,
-    transition_text: row.transition_text,
-    question_text: row.text,
-    option_a: row.option_a,
-    option_b: row.option_b,
-    option_c: row.option_c,
-    option_d: row.option_d,
-    correct_answer: row.correct_answer,
-    explanation: row.explanation,
-    difficulty: row.difficulty,
-    scoring_dimensions: row.scoring_dimensions ?? [],
-    risk_areas: row.risk_areas ?? [],
-    skill_ids: skillRowsByQuestion.get(row.id) ?? [],
-    weight: row.weight ?? 1,
-  }));
+  let attemptQuestionRows: Array<Record<string, unknown>>;
+  try {
+    attemptQuestionRows = selectedRows.map((row, index) => {
+      const shuffled = shuffleAttemptOptions(row);
+      return {
+        attempt_id: attempt.id,
+        question_id: row.id,
+        display_order: index + 1,
+        scenario_order: row.assessment_scenarios?.scenario_order ?? null,
+        source_pack_id: row.source_pack_id,
+        selection_reasoning: {
+          ...selectionReasoning,
+          answer_options_randomized: true,
+        },
+        scenario_title: row.assessment_scenarios?.title ?? null,
+        scenario_context: row.assessment_scenarios?.context ?? null,
+        transition_text: row.transition_text,
+        question_text: row.text,
+        option_a: shuffled.option_a,
+        option_b: shuffled.option_b,
+        option_c: shuffled.option_c,
+        option_d: shuffled.option_d,
+        correct_answer: shuffled.correct_answer,
+        explanation: row.explanation,
+        difficulty: row.difficulty,
+        scoring_dimensions: row.scoring_dimensions ?? [],
+        risk_areas: row.risk_areas ?? [],
+        skill_ids: skillRowsByQuestion.get(row.id) ?? [],
+        weight: row.weight ?? 1,
+      };
+    });
+  } catch (err) {
+    console.error("attempt question option shuffle error:", err instanceof Error ? err.message : err);
+    await serviceClient.from("candidate_assessment_attempts").delete().eq("id", attempt.id);
+    return jsonResponse({ error: "Failed to prepare assessment questions." }, 500);
+  }
 
   const { data: insertedAttemptQuestions, error: attemptQuestionsError } = await serviceClient
     .from("attempt_questions")
