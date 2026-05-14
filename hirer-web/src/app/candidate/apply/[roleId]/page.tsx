@@ -1174,7 +1174,7 @@ export default function CandidateApplyPage() {
             <p className="candidate-question-title">Work background</p>
             <p className="candidate-muted">Choose the closest option for each item.</p>
             <div className="candidate-grid candidate-grid-3">
-              <Select label="Largest company/product scale" value={profile.scale_experience} options={SCALE_OPTIONS.map((item) => item.value)} labels={SCALE_OPTIONS} onChange={(value) => setProfile({ ...profile, scale_experience: value })} inputClass={inputClass} labelClass={labelClass} />
+              <Select label="Scale" value={profile.scale_experience} options={SCALE_OPTIONS.map((item) => item.value)} labels={SCALE_OPTIONS} onChange={(value) => setProfile({ ...profile, scale_experience: value })} inputClass={inputClass} labelClass={labelClass} />
               <Select label="Leadership level" value={profile.leadership_level} options={LEADERSHIP_LEVEL_OPTIONS.map((item) => item.value)} labels={LEADERSHIP_LEVEL_OPTIONS} onChange={(value) => setProfile({ ...profile, leadership_level: value })} inputClass={inputClass} labelClass={labelClass} />
               <Select label="Career trajectory" value={profile.trajectory_level} options={TRAJECTORY_LEVEL_OPTIONS.map((item) => item.value)} labels={TRAJECTORY_LEVEL_OPTIONS} onChange={(value) => setProfile({ ...profile, trajectory_level: value })} inputClass={inputClass} labelClass={labelClass} />
             </div>

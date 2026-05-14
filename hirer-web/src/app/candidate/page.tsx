@@ -979,7 +979,7 @@ export default function CandidateEntryPage() {
             <p className="candidate-muted">Choose the closest option for each item.</p>
             <div className="candidate-grid candidate-grid-3">
               <Select
-                label="Largest company/product scale"
+                label="Scale"
                 value={profile.scale_experience}
                 options={SCALE_OPTIONS.map((item) => item.value)}
                 labels={SCALE_OPTIONS}

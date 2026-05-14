@@ -905,7 +905,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
         </TouchableOpacity>
 
         <DropdownField
-          label="Largest company/product scale"
+          label="Scale"
           value={normaliseScaleExperience(form.company_scale) ?? ''}
           options={SCALE_EXPERIENCE}
           onSelect={(v) => setField('company_scale', v)}
