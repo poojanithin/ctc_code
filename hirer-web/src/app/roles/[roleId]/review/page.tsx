@@ -11,6 +11,7 @@ const supabase = createClient();
 interface ReviewCandidate {
   queue_id: string;
   candidate_id: string;
+  rank: number | null;
   application_id: string;
   skills_overlap_count: number;
   skills: string[];
@@ -33,38 +34,63 @@ interface ReviewCandidate {
   score_trajectory: number | null;
 }
 
-function computeMatchScore(candidate: ReviewCandidate): number {
-  if (candidate.structured_fit_score != null && candidate.structured_fit_score > 0) {
-    return Math.round(candidate.structured_fit_score * 100);
-  }
-
-  const dims = [
-    candidate.score_domain_relevance,
-    candidate.score_scale_match,
-    candidate.score_skills_depth,
-    candidate.score_seniority_signals,
-    candidate.score_trajectory,
-  ].filter((d): d is number => d != null);
-
-  if (dims.length > 0) {
-    return Math.round(dims.reduce((sum, score) => sum + score, 0) / dims.length);
-  }
-
-  return 0;
+function isEarlyCareer(yearsExperience: string | null | undefined): boolean {
+  const years = (yearsExperience ?? '').toLowerCase();
+  return years.includes('0-2') || years.includes('entry') || years.includes('junior');
 }
 
-function matchScoreColor(score: number): string {
-  if (score >= 70) return 'bg-green-600';
-  if (score >= 45) return 'bg-amber-500';
-  return 'bg-red-600';
-}
+function getEvidenceLabel(candidate: ReviewCandidate): { label: string; helper: string; color: string; bg: string; border: string } {
+  const skills = candidate.skills_overlap_count ?? 0;
+  const mcq = candidate.mcq_score ?? 0;
+  const earlyCareer = isEarlyCareer(candidate.years_experience);
 
-// Background match label — Requirement 36.12
-function getBackgroundMatchLabel(structuredFitScore: number | null): { label: string; colorClass: string; bgClass: string } {
-  const score = structuredFitScore ?? 0.5;
-  if (score >= 0.7) return { label: 'Strong background match', colorClass: 'text-green-600', bgClass: 'bg-green-100' };
-  if (score >= 0.4) return { label: 'Relevant background', colorClass: 'text-amber-800', bgClass: 'bg-amber-50' };
-  return { label: 'Limited background match', colorClass: 'text-red-600', bgClass: 'bg-red-50' };
+  if (earlyCareer && skills >= 2) {
+    return {
+      label: 'Stretch evidence',
+      helper: 'Relevant signals, earlier career',
+      color: '#92400E',
+      bg: '#FFFBEB',
+      border: '#FDE68A',
+    };
+  }
+
+  if ((skills >= 5 && mcq >= 85) || (skills >= 4 && mcq >= 95)) {
+    return {
+      label: 'Strong evidence',
+      helper: 'Strong role signals',
+      color: '#047857',
+      bg: '#ECFDF5',
+      border: '#A7F3D0',
+    };
+  }
+
+  if (skills >= 3 && mcq >= 75) {
+    return {
+      label: 'Good evidence',
+      helper: 'Worth reviewing',
+      color: '#0F766E',
+      bg: '#F0FDFA',
+      border: '#99F6E4',
+    };
+  }
+
+  if (skills >= 2 || mcq >= 75) {
+    return {
+      label: 'Needs review',
+      helper: 'Some matching signals',
+      color: '#92400E',
+      bg: '#FFFBEB',
+      border: '#FDE68A',
+    };
+  }
+
+  return {
+    label: 'Manual review',
+    helper: 'Limited captured evidence',
+    color: '#4B5563',
+    bg: '#F9FAFB',
+    border: '#E5E7EB',
+  };
 }
 
 // Top two contributing criteria — Requirement 36.12
@@ -138,7 +164,7 @@ export default function CandidateReviewPage({ params }: Props) {
       // Fetch review queue for this role (unreviewed candidates)
       const { data: queueData, error: qErr } = await supabase
         .from('review_queue')
-        .select('id,candidate_id,skills_overlap_count,mcq_score,voice_score,profile_completeness,structured_fit_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory')
+        .select('id,candidate_id,rank,skills_overlap_count,mcq_score,voice_score,profile_completeness,structured_fit_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory')
         .eq('role_id', roleId)
         .eq('hirer_reviewed', false)
         .order('rank', { ascending: true })
@@ -156,6 +182,7 @@ export default function CandidateReviewPage({ params }: Props) {
         return {
           queue_id: entry.id,
           candidate_id: entry.candidate_id,
+          rank: (entry as { rank?: number | null }).rank ?? null,
           application_id: application?.id ?? '',
           skills_overlap_count: entry.skills_overlap_count,
           skills: (candidate?.skills ?? []) as string[],
@@ -240,6 +267,8 @@ export default function CandidateReviewPage({ params }: Props) {
   if (error) return <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4"><p className="text-red-600" role="alert">{error}</p><button onClick={fetchQueue}>Retry</button></div>;
 
   const candidate = queue[index];
+  const evidence = candidate ? getEvidenceLabel(candidate) : null;
+  const queuePosition = candidate?.rank ?? index + 1;
 
   return (
     <main className="max-w-xl mx-auto px-6 py-8 min-h-screen">
@@ -265,13 +294,18 @@ export default function CandidateReviewPage({ params }: Props) {
             </span>
           </div>
           <div className="bg-white border border-gray-200 rounded-2xl p-7 shadow-md mb-6" role="region" aria-label="Candidate card">
-            {/* Overall match score */}
+            {/* Queue position and evidence label */}
             <div className="flex justify-between items-center mb-5 pb-4 border-b border-gray-100">
-              <span className="text-[13px] font-semibold text-gray-500 uppercase tracking-wide">Match score</span>
+              <span className="text-[13px] font-semibold text-gray-500 uppercase tracking-wide">Queue #{queuePosition}</span>
               <div className="flex flex-col items-end gap-1">
-                <span className={`text-white font-bold text-xl rounded-lg px-3 py-0.5 ${matchScoreColor(computeMatchScore(candidate))}`}>
-                  {computeMatchScore(candidate)}%
-                </span>
+                {evidence && (
+                  <span
+                    className="font-bold text-sm rounded-lg px-3 py-1"
+                    style={{ color: evidence.color, background: evidence.bg, border: `0.5px solid ${evidence.border}` }}
+                  >
+                    {evidence.label}
+                  </span>
+                )}
                 <span className="text-xs text-gray-400">
                   {(() => {
                     const candidateSkillsLower = candidate.skills.map(s => s.toLowerCase());
@@ -296,10 +330,13 @@ export default function CandidateReviewPage({ params }: Props) {
             </div>
 
             {/* Background match label and top criteria — Requirement 36.12 */}
-            {candidate.structured_fit_score !== null && (
+            {candidate.structured_fit_score !== null && evidence && (
               <div className="mb-4">
-                <span className={`inline-block rounded-full px-3 py-1 text-[13px] font-semibold ${getBackgroundMatchLabel(candidate.structured_fit_score).bgClass} ${getBackgroundMatchLabel(candidate.structured_fit_score).colorClass}`}>
-                  {getBackgroundMatchLabel(candidate.structured_fit_score).label}
+                <span
+                  className="inline-block rounded-full px-3 py-1 text-[13px] font-semibold"
+                  style={{ color: evidence.color, background: evidence.bg, border: `0.5px solid ${evidence.border}` }}
+                >
+                  {evidence.helper}
                 </span>
                 {getTopTwoCriteria(candidate).length > 0 && (
                   <p className="text-xs text-gray-500 mt-1.5">

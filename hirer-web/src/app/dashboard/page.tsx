@@ -47,6 +47,7 @@ interface Role {
 interface ReviewCandidate {
   queue_id: string;
   candidate_id: string;
+  rank: number | null;
   first_name: string | null;
   candidate_yes: boolean;
   application_id: string;
@@ -107,23 +108,69 @@ type ScanFilter = 'all' | 'skipped' | 'shortlisted';
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-function computeMatchScore(c: ReviewCandidate): number {
-  // Use the deterministic structured match % from the matching engine.
-  if (c.structured_fit_score != null && c.structured_fit_score > 0) {
-    return Math.round(c.structured_fit_score * 100);
+function isEarlyCareer(yearsExperience: string | null | undefined): boolean {
+  const years = (yearsExperience ?? '').toLowerCase();
+  return years.includes('0-2') || years.includes('entry') || years.includes('junior');
+}
+
+function getEvidenceLabel(c: ReviewCandidate): { label: string; helper: string; color: string; bg: string; border: string } {
+  const skills = c.skills_overlap_count ?? 0;
+  const mcq = c.mcq_score ?? 0;
+  const earlyCareer = isEarlyCareer(c.years_experience);
+
+  if (earlyCareer && skills >= 2) {
+    return {
+      label: 'Stretch evidence',
+      helper: 'Relevant signals, earlier career',
+      color: '#92400E',
+      bg: '#FFFBEB',
+      border: '#FDE68A',
+    };
   }
-  // Fallback: compute from dimension scores × equal weights if structured fit is not available.
-  const dims = [
-    c.score_domain_relevance,
-    c.score_scale_match,
-    c.score_skills_depth,
-    c.score_seniority_signals,
-    c.score_trajectory,
-  ].filter((d): d is number => d != null);
-  if (dims.length > 0) {
-    return Math.round((dims.reduce((a, b) => a + b, 0) / (dims.length * 3)) * 100);
+
+  if ((skills >= 5 && mcq >= 85) || (skills >= 4 && mcq >= 95)) {
+    return {
+      label: 'Strong evidence',
+      helper: 'Strong role signals',
+      color: '#047857',
+      bg: '#ECFDF5',
+      border: '#A7F3D0',
+    };
   }
-  return 0;
+
+  if (skills >= 3 && mcq >= 75) {
+    return {
+      label: 'Good evidence',
+      helper: 'Worth reviewing',
+      color: '#0F766E',
+      bg: '#F0FDFA',
+      border: '#99F6E4',
+    };
+  }
+
+  if (skills >= 2 || mcq >= 75) {
+    return {
+      label: 'Needs review',
+      helper: 'Some matching signals',
+      color: '#92400E',
+      bg: '#FFFBEB',
+      border: '#FDE68A',
+    };
+  }
+
+  return {
+    label: 'Manual review',
+    helper: 'Limited captured evidence',
+    color: '#4B5563',
+    bg: '#F9FAFB',
+    border: '#E5E7EB',
+  };
+}
+
+function getQueuePosition(candidate: ReviewCandidate, queue: ReviewCandidate[]): number | string {
+  if (candidate.rank != null && candidate.rank > 0) return candidate.rank;
+  const index = queue.findIndex((q) => q.queue_id === candidate.queue_id);
+  return index >= 0 ? index + 1 : '—';
 }
 
 function expiryText(expiresAt: string): string {
@@ -166,11 +213,10 @@ function VoiceResponseSection({ transcript }: { transcript: string }) {
 import { RadialBarChart, RadialBar, PolarAngleAxis } from 'recharts';
 
 interface DimensionArcProps {
-  matchPct: number;
   dimensions: Array<{ label: string; score: number | null; weight: number }>;
 }
 
-function DimensionArcs({ matchPct, dimensions }: DimensionArcProps) {
+function DimensionArcs({ dimensions }: DimensionArcProps) {
   // Sort by weight ascending (inner = lowest weight, outer = highest)
   const sorted = [...dimensions].sort((a, b) => a.weight - b.weight);
 
@@ -183,6 +229,8 @@ function DimensionArcs({ matchPct, dimensions }: DimensionArcProps) {
     const color = score <= 1 ? '#F59E0B' : arcColors[i] ?? '#0F9B8E';
     return { name: dim.label, value: pct, fill: color };
   });
+
+  const strongDimensions = dimensions.filter((dim) => (dim.score ?? 0) >= 2).length;
 
   return (
     <div className="flex flex-col items-center">
@@ -208,10 +256,10 @@ function DimensionArcs({ matchPct, dimensions }: DimensionArcProps) {
           />
         </RadialBarChart>
       </div>
-      {/* Match % below the chart */}
+      {/* Evidence count below the chart */}
       <div className="flex flex-col items-center -mt-1">
-        <span className="font-syne text-xl font-extrabold" style={{ color: '#0F9B8E' }}>{matchPct}%</span>
-        <span className="text-[8px] uppercase tracking-wider text-gray-400">match</span>
+        <span className="font-syne text-xl font-extrabold" style={{ color: '#0F9B8E' }}>{strongDimensions}/5</span>
+        <span className="text-[8px] uppercase tracking-wider text-gray-400">strong signals</span>
       </div>
       {/* Legend */}
       <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 mt-1">
@@ -352,7 +400,7 @@ export default function DashboardPage() {
 
     const { data: queueData } = await supabase
       .from('review_queue')
-      .select('id,candidate_id,skills_overlap_count,mcq_score,voice_score,profile_completeness,structured_fit_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory,hirer_reviewed')
+      .select('id,candidate_id,rank,skills_overlap_count,mcq_score,voice_score,profile_completeness,structured_fit_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory,hirer_reviewed')
       .eq('role_id', roleId)
       .eq('hirer_reviewed', false)
       .order('rank', { ascending: true })
@@ -367,6 +415,7 @@ export default function DashboardPage() {
       return {
         queue_id: entry.id,
         candidate_id: entry.candidate_id,
+        rank: (entry as Record<string, unknown>).rank as number | null ?? null,
         first_name: candidate?.first_name ?? null,
         candidate_yes: (application as { candidate_yes?: boolean } | null)?.candidate_yes ?? false,
         application_id: application?.id ?? '',
@@ -400,8 +449,6 @@ export default function DashboardPage() {
       } as ReviewCandidate;
     }));
 
-    // Sort by match score descending
-    enriched.sort((a, b) => computeMatchScore(b) - computeMatchScore(a));
     setQueue(enriched);
     setReviewedCount(0);
     analytics.capture(ANALYTICS_EVENTS.hirerCandidateListViewed, {
@@ -870,7 +917,8 @@ export default function DashboardPage() {
   // Candidate Detail View
   // -------------------------------------------------------------------------
   if (detailCandidate) {
-    const score = computeMatchScore(detailCandidate);
+    const evidence = getEvidenceLabel(detailCandidate);
+    const queuePosition = getQueuePosition(detailCandidate, queue);
     return (
       <div className="min-h-screen bg-white">
         <header className="h-[52px] border-b flex items-center justify-between px-6" style={{ borderColor: 'var(--border)' }}>
@@ -881,19 +929,24 @@ export default function DashboardPage() {
           {/* Left column */}
           <div>
             <div className="flex items-center justify-between mb-4">
-              <h2 className="font-syne text-lg font-extrabold m-0">Candidate #{queue.indexOf(detailCandidate) >= 0 ? queue.indexOf(detailCandidate) + 1 : '—'}</h2>
-              <span className="rounded-full px-3 py-1 text-sm font-bold text-white" style={{ background: 'var(--teal)' }}>{score}%</span>
+              <h2 className="font-syne text-lg font-extrabold m-0">Queue #{queuePosition}</h2>
+              <span
+                className="rounded-full px-3 py-1 text-sm font-bold"
+                style={{ color: evidence.color, background: evidence.bg, border: `0.5px solid ${evidence.border}` }}
+              >
+                {evidence.label}
+              </span>
             </div>
 
             {/* Bias banner */}
             <div className="rounded-[var(--radius-md)] p-3 mb-6 text-xs" style={{ background: 'var(--teal-light)', border: '0.5px solid var(--teal)' }}>
-              <span style={{ color: 'var(--teal-dark)' }}>No name, photo, age, nationality or gender was used in this ranking. Score is based entirely on your questions, weights, and this candidate's responses.</span>
+              <span style={{ color: 'var(--teal-dark)' }}>No name, photo, age, nationality or gender was used in this ranking. Queue position is based on your questions, weights, and this candidate&apos;s assessment evidence.</span>
             </div>
 
             {/* Matching formula — full transparency */}
             <div className="mb-6">
-              <p className="text-[10px] uppercase tracking-wider font-semibold mb-3" style={{ color: 'var(--teal)' }}>How This Score Was Calculated</p>
-              <p className="text-xs text-gray-500 mb-3 m-0">Each dimension is scored 0–3 based on the candidate's profile against your role criteria. The weighted sum produces the match %.</p>
+              <p className="text-[10px] uppercase tracking-wider font-semibold mb-3" style={{ color: 'var(--teal)' }}>Evidence Breakdown</p>
+              <p className="text-xs text-gray-500 mb-3 m-0">Each dimension is scored 0-3 against your role criteria. The queue order uses these signals with your role weights and assessment results.</p>
               {[
                 { label: 'Domain Relevance', key: 'domain_relevance', score: detailCandidate.score_domain_relevance, desc: 'Skills overlap with your required skills' },
                 { label: 'Scale Match', key: 'scale_match', score: detailCandidate.score_scale_match, desc: 'Experience at similar company scale' },
@@ -1359,7 +1412,7 @@ export default function DashboardPage() {
                 <>
                   {/* Header row */}
                   <div className="flex justify-between items-center mb-3">
-                    <span className="font-syne text-[11px] uppercase tracking-wider text-gray-400">Candidate #{reviewedCount + 1}</span>
+                    <span className="font-syne text-[11px] uppercase tracking-wider text-gray-400">Queue #{getQueuePosition(focusCandidate, queue)}</span>
                     <span className="text-xs text-gray-400"><span className="font-semibold" style={{ color: 'var(--teal)' }}>{unreviewedQueue.length}</span> remaining</span>
                   </div>
 
@@ -1369,8 +1422,19 @@ export default function DashboardPage() {
                     <div className="flex-1 overflow-y-auto p-6">
                       {/* Dimension arcs */}
                       <div className="pb-4" style={{ borderBottom: '0.5px solid var(--border)' }}>
+                        <div className="flex items-center justify-center mb-2">
+                          <span
+                            className="rounded-full px-3 py-1 text-[11px] font-bold"
+                            style={{
+                              color: getEvidenceLabel(focusCandidate).color,
+                              background: getEvidenceLabel(focusCandidate).bg,
+                              border: `0.5px solid ${getEvidenceLabel(focusCandidate).border}`,
+                            }}
+                          >
+                            {getEvidenceLabel(focusCandidate).label}
+                          </span>
+                        </div>
                         <DimensionArcs
-                          matchPct={computeMatchScore(focusCandidate)}
                           dimensions={[
                             { label: 'Domain', score: focusCandidate.score_domain_relevance, weight: roleDetail?.weights.domain_relevance ?? 25 },
                             { label: 'Skills', score: focusCandidate.score_skills_depth, weight: roleDetail?.weights.skills_depth ?? 25 },
@@ -1472,8 +1536,9 @@ export default function DashboardPage() {
 
               {/* Card grid */}
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                {scanCandidates.map((c, i) => {
-                  const score = computeMatchScore(c);
+                {scanCandidates.map((c) => {
+                  const evidence = getEvidenceLabel(c);
+                  const queuePosition = getQueuePosition(c, queue);
                   const isSkipped = c.status === 'skipped';
                   const isShortlisted = c.status === 'shortlisted';
                   return (
@@ -1488,10 +1553,15 @@ export default function DashboardPage() {
                       onClick={() => openCandidateDetail(c)}
                     >
                       <div className="flex justify-between items-center mb-2">
-                        <span className="text-[11px] text-gray-400">Candidate #{i + 1}</span>
+                        <span className="text-[11px] text-gray-400">Queue #{queuePosition}</span>
                         <div className="text-right">
-                          <span className="font-syne text-lg font-extrabold" style={{ color: 'var(--teal)' }}>{score}%</span>
-                          <span className="block text-[9px] uppercase text-gray-400">match</span>
+                          <span
+                            className="inline-block rounded-full px-2 py-0.5 text-[10px] font-bold"
+                            style={{ color: evidence.color, background: evidence.bg, border: `0.5px solid ${evidence.border}` }}
+                          >
+                            {evidence.label}
+                          </span>
+                          <span className="block text-[9px] uppercase text-gray-400">{c.skills_overlap_count ?? 0} skill signals</span>
                         </div>
                       </div>
                       {c.raw_transcript && <p className="text-[11px] text-gray-500 m-0 mb-2 line-clamp-2">{c.raw_transcript}</p>}
