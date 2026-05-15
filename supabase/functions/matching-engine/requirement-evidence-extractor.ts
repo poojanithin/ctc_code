@@ -94,6 +94,17 @@ function cleanStrength(value: unknown): RequirementEvidenceStrength {
   return "none";
 }
 
+function capStrengthForSource(
+  source: RequirementEvidenceSource,
+  strength: RequirementEvidenceStrength
+): RequirementEvidenceStrength {
+  if (source === "none") return "none";
+  if (source === "voice" && (strength === "strong" || strength === "moderate")) {
+    return "weak";
+  }
+  return strength;
+}
+
 function fallbackFact(requirement: string): RequirementEvidenceFact {
   return {
     requirement,
@@ -118,8 +129,9 @@ function validateFacts(parsed: unknown, requirements: string[]): RequirementEvid
     const requirement = requirementsByKey.get(normaliseKey(requirementValue));
     if (!requirement) continue;
 
-    const strength = cleanStrength(raw.strength);
-    const source = cleanSource(raw.source, strength);
+    const rawStrength = cleanStrength(raw.strength);
+    const source = cleanSource(raw.source, rawStrength);
+    const strength = capStrengthForSource(source, rawStrength);
     factsByRequirement.set(requirement, {
       requirement,
       source,
