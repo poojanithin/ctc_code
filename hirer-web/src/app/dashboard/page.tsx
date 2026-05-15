@@ -1027,7 +1027,6 @@ export default function DashboardPage() {
                     </div>
                     <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-gray-400">
                       <span>{match ? evidenceSourceLabel(match.source) : 'No direct evidence captured'}</span>
-                      {typeof match?.confidence === 'number' && <span>{Math.round(match.confidence * 100)}% confidence</span>}
                     </div>
                     {match?.raw && (
                       <p className="text-[11px] text-gray-500 m-0 mt-2 leading-relaxed">{truncateEvidenceText(match.raw)}</p>
