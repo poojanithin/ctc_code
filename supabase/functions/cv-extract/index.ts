@@ -52,6 +52,33 @@ if (!ANTHROPIC_API_KEY) {
 
 const CV_COOLDOWN_HOURS = 48;
 const EXPERIENCE_BANDS = ["0-2", "3-5", "6-10", "10+"] as const;
+const MAX_DOMAIN_EXPERIENCE_YEARS = 25;
+
+const GENERIC_EXTRACTED_VALUES = new Set([
+  "all",
+  "all skills",
+  "all technologies",
+  "all tools",
+  "combined",
+  "everything",
+  "general",
+  "misc",
+  "miscellaneous",
+  "multiple",
+  "n/a",
+  "na",
+  "none",
+  "not applicable",
+  "other",
+  "overall",
+  "skills",
+  "technologies",
+  "technology",
+  "tools",
+  "total",
+  "unknown",
+  "various",
+]);
 
 // ---------------------------------------------------------------------------
 // Types
@@ -246,6 +273,110 @@ function inferLeadershipLevel(signals: LeadershipSignals): string {
   return "individual";
 }
 
+function keyForExtractedValue(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[._/]+/g, " ")
+    .replace(/[^\p{L}\p{N}+#-]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isGenericExtractedValue(value: string): boolean {
+  const key = keyForExtractedValue(value);
+  if (!key || key.length < 2) return true;
+  if (GENERIC_EXTRACTED_VALUES.has(key)) return true;
+  if (/^\d+$/.test(key)) return true;
+  return false;
+}
+
+function isLikelyJobTitle(value: string): boolean {
+  const key = keyForExtractedValue(value);
+  if (!key.includes(" ")) return false;
+  return /\b(engineer|developer|manager|consultant|specialist|lead|architect|administrator|analyst|scientist)$/.test(key);
+}
+
+function shouldDiscardExtractedLabel(value: string): boolean {
+  return isGenericExtractedValue(value) || isLikelyJobTitle(value);
+}
+
+function sanitizeExtractedLabels(values: string[]): { values: string[]; discardedCount: number } {
+  const cleaned: string[] = [];
+  const seen = new Set<string>();
+  let discardedCount = 0;
+
+  for (const raw of values) {
+    const value = raw.trim().replace(/\s+/g, " ");
+    if (!value || shouldDiscardExtractedLabel(value)) {
+      discardedCount++;
+      continue;
+    }
+
+    const key = keyForExtractedValue(value);
+    if (seen.has(key)) {
+      discardedCount++;
+      continue;
+    }
+
+    seen.add(key);
+    cleaned.push(value);
+  }
+
+  return { values: cleaned, discardedCount };
+}
+
+function sanitizeExperienceTimeline(
+  timeline: Array<{ domain: string; years: number }>
+): { timeline: Array<{ domain: string; years: number }>; discardedCount: number } {
+  const byDomain = new Map<string, { domain: string; years: number }>();
+  let discardedCount = 0;
+
+  for (const entry of timeline) {
+    const domain = entry.domain.trim().replace(/\s+/g, " ");
+    if (!domain || shouldDiscardExtractedLabel(domain)) {
+      discardedCount++;
+      continue;
+    }
+
+    const years = Math.min(
+      MAX_DOMAIN_EXPERIENCE_YEARS,
+      Math.max(0, Math.round(entry.years))
+    );
+    if (years <= 0) {
+      discardedCount++;
+      continue;
+    }
+
+    const key = keyForExtractedValue(domain);
+    const existing = byDomain.get(key);
+    if (!existing || years > existing.years) {
+      byDomain.set(key, { domain, years });
+    } else {
+      discardedCount++;
+    }
+  }
+
+  return { timeline: Array.from(byDomain.values()), discardedCount };
+}
+
+function sanitizeExtractedOutput(
+  extracted: CVExtractOutput | CVOnboardingOutput
+): { skillsDiscardedCount: number; totalDiscardedCount: number } {
+  const skills = sanitizeExtractedLabels(extracted.skills);
+  const techStack = sanitizeExtractedLabels(extracted.tech_stack);
+  const timeline = sanitizeExperienceTimeline(extracted.experience_timeline);
+
+  extracted.skills = skills.values;
+  extracted.tech_stack = techStack.values;
+  extracted.experience_timeline = timeline.timeline;
+
+  return {
+    skillsDiscardedCount: skills.discardedCount,
+    totalDiscardedCount: skills.discardedCount + techStack.discardedCount + timeline.discardedCount,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Claude extraction prompts
 // ---------------------------------------------------------------------------
@@ -376,7 +507,7 @@ async function extractFromClaude(pdfBase64: string, mode: "onboarding" | "update
  * Handles common shorthands that fuzzy matching alone may not catch.
  * Requirement 25.3
  */
-const ABBREVIATION_MAP: Record<string, string> = {
+const ABBREVIATION_MAP: Record<string, string | null> = {
   "node": "Node.js",
   "nodejs": "Node.js",
   "node js": "Node.js",
@@ -481,7 +612,9 @@ async function normaliseSkills(
   candidateId: string | null,
   threshold = 80
 ): Promise<{ normalisedSkills: string[]; discardedCount: number }> {
-  if (rawSkills.length === 0) return { normalisedSkills: [], discardedCount: 0 };
+  const sanitized = sanitizeExtractedLabels(rawSkills);
+  rawSkills = sanitized.values;
+  if (rawSkills.length === 0) return { normalisedSkills: [], discardedCount: sanitized.discardedCount };
 
   const { data: canonicalRows, error } = await serviceClient
     .from("skills")
@@ -489,7 +622,7 @@ async function normaliseSkills(
 
   if (error || !canonicalRows) {
     console.warn("[cv-extract] Could not fetch skills table — returning raw skills as-is:", error?.message);
-    return { normalisedSkills: rawSkills.slice(0, 5), discardedCount: 0 };
+    return { normalisedSkills: rawSkills.slice(0, 5), discardedCount: sanitized.discardedCount };
   }
 
   const canonicalNames = canonicalRows.map((r: { name: string }) => r.name);
@@ -498,6 +631,11 @@ async function normaliseSkills(
 
   for (const raw of rawSkills) {
     const key = raw.toLowerCase().trim();
+
+    if (shouldDiscardExtractedLabel(raw)) {
+      console.info(`[cv-extract] Skill discarded before matching: "${raw}"`);
+      continue;
+    }
 
     // 1. Check abbreviation map
     if (key in ABBREVIATION_MAP) {
@@ -546,7 +684,7 @@ async function normaliseSkills(
     await upsertSuggestedSkill(serviceClient, raw, candidateId);
   }
 
-  return { normalisedSkills, discardedCount: discardedRaw.length };
+  return { normalisedSkills, discardedCount: sanitized.discardedCount + discardedRaw.length };
 }
 
 /**
@@ -737,6 +875,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   console.info(`[cv-extract] Extraction complete. Skills: ${extracted.skills.length}, Projects: ${extracted.projects.length}`);
 
+  const cleanup = sanitizeExtractedOutput(extracted);
+  if (cleanup.totalDiscardedCount > 0) {
+    console.info(`[cv-extract] Removed ${cleanup.totalDiscardedCount} generic or non-skill extracted values before profile review.`);
+  }
+
   // 4b. Normalise extracted skills against canonical skills table
   //     Discard skills with no canonical match above 80% confidence
   const { normalisedSkills, discardedCount } = await normaliseSkills(serviceClient, extracted.skills, candidateData?.id ?? null);
@@ -787,7 +930,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       extracted,
       cv_version: currentCvVersion + 1,
       cv_cooldown_until: cooldownUntil,
-      skills_discarded_count: discardedCount,
+      skills_discarded_count: cleanup.skillsDiscardedCount + discardedCount,
       message: "CV processed. Review the extracted data and confirm to update your profile.",
     },
     200

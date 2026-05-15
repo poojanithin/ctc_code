@@ -33,6 +33,33 @@ import {
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const MAX_DOMAIN_EXPERIENCE_YEARS = 25;
+
+const GENERIC_PROFILE_VALUES = new Set([
+  "all",
+  "all skills",
+  "all technologies",
+  "all tools",
+  "combined",
+  "everything",
+  "general",
+  "misc",
+  "miscellaneous",
+  "multiple",
+  "n/a",
+  "na",
+  "none",
+  "not applicable",
+  "other",
+  "overall",
+  "skills",
+  "technologies",
+  "technology",
+  "tools",
+  "total",
+  "unknown",
+  "various",
+]);
 
 if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY) {
   console.error(
@@ -83,6 +110,71 @@ function corsHeaders(): Record<string, string> {
     "Access-Control-Allow-Headers":
       "authorization, x-client-info, apikey, content-type",
   };
+}
+
+function keyForProfileValue(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[._/]+/g, " ")
+    .replace(/[^\p{L}\p{N}+#-]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isGenericProfileValue(value: string): boolean {
+  const key = keyForProfileValue(value);
+  if (!key || key.length < 2) return true;
+  if (GENERIC_PROFILE_VALUES.has(key)) return true;
+  if (/^\d+$/.test(key)) return true;
+  return false;
+}
+
+function shouldDropProfileLabel(value: string): boolean {
+  return isGenericProfileValue(value);
+}
+
+function sanitizeProfileLabels(values: string[]): string[] {
+  const cleaned: string[] = [];
+  const seen = new Set<string>();
+
+  for (const raw of values) {
+    const value = raw.trim().replace(/\s+/g, " ");
+    if (!value || shouldDropProfileLabel(value)) continue;
+
+    const key = keyForProfileValue(value);
+    if (seen.has(key)) continue;
+
+    seen.add(key);
+    cleaned.push(value);
+  }
+
+  return cleaned;
+}
+
+function sanitizeExperienceTimeline(
+  timeline: Array<{ domain: string; years: number }>
+): Array<{ domain: string; years: number }> {
+  const byDomain = new Map<string, { domain: string; years: number }>();
+
+  for (const entry of timeline) {
+    const domain = entry.domain.trim().replace(/\s+/g, " ");
+    if (!domain || shouldDropProfileLabel(domain)) continue;
+
+    const years = Math.min(
+      MAX_DOMAIN_EXPERIENCE_YEARS,
+      Math.max(0, Math.round(entry.years))
+    );
+    if (years <= 0) continue;
+
+    const key = keyForProfileValue(domain);
+    const existing = byDomain.get(key);
+    if (!existing || years > existing.years) {
+      byDomain.set(key, { domain, years });
+    }
+  }
+
+  return Array.from(byDomain.values());
 }
 
 async function regenerateCandidateEmbedding(
@@ -200,9 +292,22 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: "Failed to validate skills." }, 500);
   }
 
-  const normalizedPrimary = normalizeSkillList(body.skills, canonicalSkillNames, 5);
+  const primarySkillInput = sanitizeProfileLabels(body.skills);
+  if (primarySkillInput.length === 0) {
+    return jsonResponse(
+      { error: "Please add at least one specific skill before saving your profile." },
+      400
+    );
+  }
+
+  const secondarySkillInput = sanitizeProfileLabels(body.secondary_skills ?? []);
+  const extractedExperienceTimeline = body.extracted_experience_timeline !== undefined && body.extracted_experience_timeline !== null
+    ? sanitizeExperienceTimeline(body.extracted_experience_timeline as Array<{ domain: string; years: number }>)
+    : undefined;
+
+  const normalizedPrimary = normalizeSkillList(primarySkillInput, canonicalSkillNames, 5);
   const normalizedSecondary = normalizeSkillList(
-    body.secondary_skills ?? [],
+    secondarySkillInput,
     canonicalSkillNames,
     8,
     normalizedPrimary.canonical
@@ -271,7 +376,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       raw_secondary_skills_text: normalizedSecondary.rawText || null,
     } : {}),
     // Scoring fields
-    ...(body.extracted_experience_timeline !== undefined ? { extracted_experience_timeline: body.extracted_experience_timeline } : {}),
+    ...(extractedExperienceTimeline !== undefined ? { extracted_experience_timeline: extractedExperienceTimeline } : {}),
     ...(body.domain_experience !== undefined ? { domain_experience: body.domain_experience } : {}),
     ...(body.scale_experience !== undefined ? {
       scale_experience: body.scale_experience || null,
