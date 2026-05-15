@@ -35,7 +35,9 @@ import {
 } from "./eligibility.ts";
 import {
   extractRequirementEvidenceFacts,
+  scoreRequirementEvidenceFacts,
   type RequirementEvidenceExtraction,
+  type RequirementEvidenceShadowScore,
 } from "./requirement-evidence-extractor.ts";
 import { computeRankScore, computeSelectivityScore, RANKING_WEIGHTS, type RankingInputs, type RankingResult } from "./ranking.ts";
 import { scoreCandidate, computeMatchPct, DEFAULT_WEIGHTS, type WeightConfig, type DimensionScores, type DimensionWeights, type CandidateData, type RoleData } from "./structured-fit-scorer.ts";
@@ -769,6 +771,14 @@ async function processPair(
 
   let ranking: RankingResult | null = null;
   let aiRequirementEvidence: RequirementEvidenceExtraction | null = null;
+  let aiRequirementEvidenceShadowScore: (RequirementEvidenceShadowScore & {
+    ranking: {
+      current_rank_score: number;
+      shadow_rank_score: number;
+      rank_score_delta: number;
+      components: RankingResult["components"];
+    };
+  }) | null = null;
 
   if (eligibility.eligible) {
     // Compute rank score
@@ -820,12 +830,32 @@ async function processPair(
 
     if (options.extractAiEvidenceFacts) {
       aiRequirementEvidence = await extractRequirementEvidenceFacts(role, candidateForMatch, assessment);
+      const factScore = scoreRequirementEvidenceFacts(aiRequirementEvidence);
+      if (factScore && ranking) {
+        const shadowRanking = computeRankScore({
+          ...rankingInputs,
+          structured_fit_score: factScore.requirement_evidence_score,
+          requirement_evidence_score: factScore.requirement_evidence_score,
+          production_evidence_score: factScore.production_evidence_score,
+        });
+        aiRequirementEvidenceShadowScore = {
+          ...factScore,
+          ranking: {
+            current_rank_score: ranking.rank_score,
+            shadow_rank_score: shadowRanking.rank_score,
+            rank_score_delta: shadowRanking.rank_score - ranking.rank_score,
+            components: shadowRanking.components,
+          },
+        };
+      }
+
       const { error: factsUpdateError } = await serviceClient
         .from("review_queue")
         .update({
           score_reasoning: {
             ...scoreReasoning,
             ai_requirement_evidence: aiRequirementEvidence,
+            ai_requirement_evidence_shadow_score: aiRequirementEvidenceShadowScore,
           },
         })
         .eq("role_id", eligibility.role_id)
@@ -880,6 +910,12 @@ async function processPair(
             facts_count: aiRequirementEvidence.facts.length,
             error_code: aiRequirementEvidence.error_code ?? null,
             model: aiRequirementEvidence.model,
+            shadow_requirement_evidence_score:
+              aiRequirementEvidenceShadowScore?.requirement_evidence_score ?? null,
+            shadow_production_evidence_score:
+              aiRequirementEvidenceShadowScore?.production_evidence_score ?? null,
+            shadow_rank_score:
+              aiRequirementEvidenceShadowScore?.ranking.shadow_rank_score ?? null,
           }
         : { status: "not_requested" },
       ranking_result: ranking
