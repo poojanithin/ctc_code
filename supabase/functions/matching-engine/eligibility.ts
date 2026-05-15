@@ -15,6 +15,8 @@
 import {
   computeSkillEvidence,
   normaliseSkillKey,
+  scoreProductionEvidence,
+  scoreRequirementEvidence,
   skillEvidencePasses,
   type SkillEvidenceMatch,
 } from "./skill-evidence.ts";
@@ -88,9 +90,13 @@ export interface EligibilityResult {
   skills_overlap_count: number;
   skill_evidence: {
     required_concepts: string[];
+    required_skills_count: number;
     evidence_count: number;
+    non_voice_evidence_count: number;
     structured_count: number;
     production_evidence_count: number;
+    requirement_evidence_score: number;
+    production_evidence_score: number;
     matches: SkillEvidenceMatch[];
   };
   relocation_required: boolean; // candidate city differs from role city
@@ -232,6 +238,8 @@ export function checkEligibility(
     voice_summary: assessment?.voice_summary ?? null,
   });
   const skillsOverlapSufficient = skillEvidencePasses(skillEvidence, assessment?.mcq_score);
+  const requirementEvidenceScore = scoreRequirementEvidence(skillEvidence);
+  const productionEvidenceScore = scoreProductionEvidence(skillEvidence);
 
   // Informational signal: work preference compatibility.
   // Logistics preferences should influence rank/review discussion, not silently
@@ -275,9 +283,13 @@ export function checkEligibility(
     skills_overlap_count: skillEvidence.evidence_count,
     skill_evidence: {
       required_concepts: skillEvidence.required_concepts,
+      required_skills_count: skillEvidence.required_skills_count,
       evidence_count: skillEvidence.evidence_count,
+      non_voice_evidence_count: skillEvidence.non_voice_evidence_count,
       structured_count: skillEvidence.structured_count,
       production_evidence_count: skillEvidence.production_evidence_count,
+      requirement_evidence_score: requirementEvidenceScore,
+      production_evidence_score: productionEvidenceScore,
       matches: skillEvidence.matches,
     },
     relocation_required: relocationRequired,

@@ -4,6 +4,7 @@ import {
   type CandidateEligibilityData,
   type RoleEligibilityData,
 } from './helpers/eligibility-node';
+import { computeRankScore } from './helpers/ranking-node';
 
 const assessment: AssessmentEligibilityData = {
   is_complete: true,
@@ -103,6 +104,75 @@ describe('matching engine evidence eligibility', () => {
 
     expect(result.eligible).toBe(true);
     expect(result.skill_evidence.production_evidence_count).toBeGreaterThanOrEqual(1);
+  });
+
+  it('does not let generic voice keywords rescue missing non-voice evidence', () => {
+    const result = checkEligibility(
+      {
+        ...candidate,
+        skills: ['Python'],
+        secondary_skills: ['Docker'],
+      },
+      role,
+      {
+        ...assessment,
+        raw_transcript: 'I know RAG, LangChain, LLM deployment and Azure are important in production systems.',
+      },
+    );
+
+    expect(result.eligible).toBe(false);
+    expect(result.skill_evidence.evidence_count).toBeGreaterThan(result.skill_evidence.non_voice_evidence_count);
+    expect(result.skill_evidence.non_voice_evidence_count).toBe(2);
+  });
+
+  it('maps Hugging Face to required LLM deployment evidence', () => {
+    const result = checkEligibility(
+      {
+        ...candidate,
+        years_experience: '0-2',
+        skills: ['Python', 'RAG Systems', 'Hugging Face'],
+      },
+      role,
+      assessment,
+    );
+
+    expect(result.eligible).toBe(true);
+    expect(result.skill_evidence.matches.map((match) => match.concept)).toEqual(
+      expect.arrayContaining(['python', 'rag systems', 'llm deployment']),
+    );
+  });
+
+  it('ranks requirement evidence above perfect MCQ with weaker coverage', () => {
+    const now = new Date('2026-05-15T00:00:00.000Z');
+    const base = {
+      candidate_id: 'candidate',
+      role_id: 'role-ai',
+      skills_overlap_count: 0,
+      required_skills_count: 8,
+      voice_score: null,
+      selectivity_score: 0.5,
+      profile_complete: true,
+      last_active_at: now.toISOString(),
+      experience_match_score: 1,
+      evidence_similarity_score: 0.1,
+    };
+
+    const genericHighMcq = computeRankScore({
+      ...base,
+      candidate_id: 'generic-high-mcq',
+      mcq_score: 100,
+      requirement_evidence_score: 0.43,
+      production_evidence_score: 0.33,
+    }, now);
+    const strongerEvidence = computeRankScore({
+      ...base,
+      candidate_id: 'stronger-evidence',
+      mcq_score: 89,
+      requirement_evidence_score: 0.68,
+      production_evidence_score: 0.33,
+    }, now);
+
+    expect(strongerEvidence.rank_score).toBeGreaterThan(genericHighMcq.rank_score);
   });
 
   it('still hard rejects visa mismatch when the role does not sponsor visa', () => {

@@ -21,6 +21,7 @@ export interface SkillEvidenceReport {
   required_concepts: string[];
   required_skills_count: number;
   evidence_count: number;
+  non_voice_evidence_count: number;
   structured_count: number;
   production_evidence_count: number;
   matches: SkillEvidenceMatch[];
@@ -109,8 +110,6 @@ const CONCEPT_ALIASES: Record<string, string[]> = {
     "finetuning",
     "lora",
     "qlora",
-    "hugging face",
-    "huggingface",
   ],
   "langsmith": ["langsmith", "lang smith"],
   "deepeval": ["deepeval", "deep eval"],
@@ -150,9 +149,16 @@ const SOURCE_CONFIDENCE: Record<SkillEvidenceSource, number> = {
   pending_secondary_skill: 0.7,
   experience_timeline: 0.65,
   extracted_project: 0.6,
-  voice_summary: 0.55,
-  voice_transcript: 0.5,
+  // Voice is role/question-dependent and transcription can be noisy. Treat raw
+  // keyword presence as weak supporting evidence, never as strong proof of depth.
+  voice_summary: 0.3,
+  voice_transcript: 0.2,
 };
+
+const PRODUCTION_EVIDENCE_SOURCES = new Set<SkillEvidenceSource>([
+  "experience_timeline",
+  "extracted_project",
+]);
 
 function clipEvidence(value: string): string {
   const cleaned = value.trim().replace(/\s+/g, " ");
@@ -324,29 +330,57 @@ export function computeSkillEvidence(input: SkillEvidenceInput): SkillEvidenceRe
     return a.concept.localeCompare(b.concept);
   });
   const structuredCount = matches.filter((match) => match.structured).length;
+  const nonVoiceEvidenceCount = matches.filter((match) =>
+    !["voice_summary", "voice_transcript"].includes(match.source)
+  ).length;
   const productionEvidenceCount = matches.filter((match) =>
     PRODUCTION_EVIDENCE_CONCEPTS.has(match.concept) &&
-    ["experience_timeline", "extracted_project", "voice_summary", "voice_transcript"].includes(match.source)
+    PRODUCTION_EVIDENCE_SOURCES.has(match.source)
   ).length;
 
   return {
     required_concepts: roleConcepts.map((entry) => entry.concept),
     required_skills_count: roleConcepts.length,
     evidence_count: matches.length,
+    non_voice_evidence_count: nonVoiceEvidenceCount,
     structured_count: structuredCount,
     production_evidence_count: productionEvidenceCount,
     matches,
   };
 }
 
+export function scoreRequirementEvidence(report: SkillEvidenceReport): number {
+  if (report.required_skills_count === 0) return 1;
+  const byConcept = new Map(report.matches.map((match) => [match.concept, match]));
+  const confidenceSum = report.required_concepts.reduce((sum, concept) => {
+    const confidence = byConcept.get(concept)?.confidence ?? 0;
+    return sum + Math.min(Math.max(confidence, 0), 1);
+  }, 0);
+  return Math.min(Math.max(confidenceSum / report.required_skills_count, 0), 1);
+}
+
+export function scoreProductionEvidence(report: SkillEvidenceReport): number {
+  if (report.required_skills_count === 0) return 1;
+  const productionConcepts = new Set(
+    report.matches
+      .filter((match) =>
+        PRODUCTION_EVIDENCE_CONCEPTS.has(match.concept) &&
+        PRODUCTION_EVIDENCE_SOURCES.has(match.source)
+      )
+      .map((match) => match.concept)
+  );
+  const threshold = Math.min(3, report.required_skills_count);
+  return Math.min(productionConcepts.size / Math.max(threshold, 1), 1);
+}
+
 export function skillEvidencePasses(report: SkillEvidenceReport, mcqScore: number | null | undefined): boolean {
   if (report.required_skills_count === 0) return true;
   const threshold = Math.min(3, report.required_skills_count);
   if (report.structured_count >= threshold) return true;
-  if (report.structured_count >= 2 && report.evidence_count >= threshold && report.production_evidence_count >= 1) {
+  if (report.structured_count >= 2 && report.non_voice_evidence_count >= threshold && report.production_evidence_count >= 1) {
     return true;
   }
-  if ((mcqScore ?? 0) >= 80 && report.structured_count >= 2 && report.evidence_count >= threshold) {
+  if ((mcqScore ?? 0) >= 80 && report.structured_count >= 2 && report.non_voice_evidence_count >= threshold) {
     return true;
   }
   return false;

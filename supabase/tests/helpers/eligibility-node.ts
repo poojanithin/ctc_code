@@ -58,10 +58,15 @@ export interface EligibilityResult {
   role_id: string;
   skills_overlap_count: number;
   skill_evidence: {
+    required_concepts: string[];
+    required_skills_count: number;
     evidence_count: number;
+    non_voice_evidence_count: number;
     structured_count: number;
     production_evidence_count: number;
-    matches: Array<{ concept: string; source: string; raw: string }>;
+    requirement_evidence_score: number;
+    production_evidence_score: number;
+    matches: Array<{ concept: string; source: string; raw: string; confidence: number; structured: boolean }>;
   };
   criteria: {
     category_match: boolean;
@@ -86,6 +91,17 @@ const CONCEPT_ALIASES: Record<string, string[]> = {
 };
 
 const PRODUCTION_CONCEPTS = new Set(["agentic workflows", "rag systems", "llm deployment", "langchain", "langgraph", "azure", "docker"]);
+const PRODUCTION_EVIDENCE_SOURCES = new Set(["experience_timeline", "extracted_project"]);
+const SOURCE_CONFIDENCE: Record<string, number> = {
+  primary_skill: 1.0,
+  pending_primary_skill: 0.9,
+  secondary_skill: 0.75,
+  pending_secondary_skill: 0.7,
+  experience_timeline: 0.65,
+  extracted_project: 0.6,
+  voice_summary: 0.3,
+  voice_transcript: 0.2,
+};
 
 function normalise(value: string): string {
   return value.trim().replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/[._/]+/g, " ").replace(/[^a-z0-9+#-]+/g, " ").replace(/\s+/g, " ").trim();
@@ -153,10 +169,13 @@ function locationCompatible(candidate: CandidateEligibilityData, role: RoleEligi
 function evidenceReport(candidate: CandidateEligibilityData, role: RoleEligibilityData, assessment: AssessmentEligibilityData | null) {
   const roleConcepts = [...(role.required_skills ?? []), ...(role.pending_required_skills ?? [])].map(conceptFor);
   const uniqueRoleConcepts = [...new Set(roleConcepts)];
-  const byConcept = new Map<string, { concept: string; source: string; raw: string; structured: boolean }>();
+  const byConcept = new Map<string, { concept: string; source: string; raw: string; structured: boolean; confidence: number }>();
   const add = (concept: string, source: string, raw: string, structured: boolean) => {
-    if (!uniqueRoleConcepts.includes(concept) || byConcept.has(concept)) return;
-    byConcept.set(concept, { concept, source, raw, structured });
+    if (!uniqueRoleConcepts.includes(concept)) return;
+    const next = { concept, source, raw, structured, confidence: SOURCE_CONFIDENCE[source] ?? 0.5 };
+    const current = byConcept.get(concept);
+    if (current && current.confidence >= next.confidence) return;
+    byConcept.set(concept, next);
   };
 
   for (const skill of candidate.skills ?? []) add(conceptFor(skill), "primary_skill", skill, true);
@@ -177,12 +196,23 @@ function evidenceReport(candidate: CandidateEligibilityData, role: RoleEligibili
   }
 
   const matches = [...byConcept.values()];
+  const required_count = uniqueRoleConcepts.length;
+  const nonVoiceEvidenceCount = matches.filter((match) => !["voice_summary", "voice_transcript"].includes(match.source)).length;
+  const confidenceSum = uniqueRoleConcepts.reduce((sum, concept) => sum + (byConcept.get(concept)?.confidence ?? 0), 0);
+  const productionConcepts = new Set(matches
+    .filter((match) => PRODUCTION_CONCEPTS.has(match.concept) && PRODUCTION_EVIDENCE_SOURCES.has(match.source))
+    .map((match) => match.concept));
+  const productionThreshold = Math.min(3, Math.max(required_count, 1));
   return {
+    required_concepts: uniqueRoleConcepts,
     matches,
     evidence_count: matches.length,
+    non_voice_evidence_count: nonVoiceEvidenceCount,
     structured_count: matches.filter((match) => match.structured).length,
-    production_evidence_count: matches.filter((match) => !match.structured && PRODUCTION_CONCEPTS.has(match.concept)).length,
-    required_count: uniqueRoleConcepts.length,
+    production_evidence_count: productionConcepts.size,
+    required_count,
+    requirement_evidence_score: required_count === 0 ? 1 : confidenceSum / required_count,
+    production_evidence_score: required_count === 0 ? 1 : Math.min(productionConcepts.size / productionThreshold, 1),
   };
 }
 
@@ -197,8 +227,8 @@ export function checkEligibility(
   const skillsOverlapSufficient =
     evidence.required_count === 0 ||
     evidence.structured_count >= threshold ||
-    (evidence.structured_count >= 2 && evidence.evidence_count >= threshold && evidence.production_evidence_count >= 1) ||
-    ((assessment?.mcq_score ?? 0) >= 80 && evidence.structured_count >= 2 && evidence.evidence_count >= threshold);
+    (evidence.structured_count >= 2 && evidence.non_voice_evidence_count >= threshold && evidence.production_evidence_count >= 1) ||
+    ((assessment?.mcq_score ?? 0) >= 80 && evidence.structured_count >= 2 && evidence.non_voice_evidence_count >= threshold);
 
   const workPreferenceCompatible = role.work_preference === "Remote" || candidate.work_preference === role.work_preference;
   const visaCompatible = !(candidate.requires_visa_sponsorship && role.visa_sponsorship_available === false);
@@ -211,9 +241,14 @@ export function checkEligibility(
     role_id: role.id,
     skills_overlap_count: evidence.evidence_count,
     skill_evidence: {
+      required_concepts: evidence.required_concepts,
+      required_skills_count: evidence.required_count,
       evidence_count: evidence.evidence_count,
+      non_voice_evidence_count: evidence.non_voice_evidence_count,
       structured_count: evidence.structured_count,
       production_evidence_count: evidence.production_evidence_count,
+      requirement_evidence_score: evidence.requirement_evidence_score,
+      production_evidence_score: evidence.production_evidence_score,
       matches: evidence.matches,
     },
     criteria: {

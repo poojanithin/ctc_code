@@ -184,9 +184,9 @@ function scoreSkillsDepth(
   const allCandidateSkills = [...candidate_skills, ...candidate_secondary_skills];
   const requiredCoverage = scoreSkillCoverage(allCandidateSkills, required_skills);
   const niceCoverage = scoreSkillCoverage(allCandidateSkills, nice_to_have_skills);
-  const base = nice_to_have_skills.length > 0
-    ? Math.round(requiredCoverage.score * 0.75 + niceCoverage.score * 0.25)
-    : requiredCoverage.score;
+  const niceToHaveBonus = nice_to_have_skills.length > 0
+    ? Math.round(niceCoverage.score * 0.1)
+    : 0;
   const totalYearsInDomain = experience_timeline
     .filter(e => required_skills.some(s =>
       skillConceptKey(e.domain) === skillConceptKey(s) || textContainsConcept(e.domain, skillConceptKey(s))
@@ -194,12 +194,14 @@ function scoreSkillsDepth(
     .reduce((sum, e) => sum + e.years, 0);
   const evidenceBonus = Math.min(totalYearsInDomain * 2, 10);
   return {
-    score: Math.min(base + evidenceBonus, 100),
+    score: Math.min(requiredCoverage.score + evidenceBonus + niceToHaveBonus, 100),
     reasoning: {
       required_matched: requiredCoverage.matched,
       required_count: requiredCoverage.requiredCount,
+      required_coverage_score: requiredCoverage.score,
       nice_to_have_matched: niceCoverage.matched,
       nice_to_have_count: niceCoverage.requiredCount,
+      nice_to_have_bonus: niceToHaveBonus,
       timeline_evidence_years: totalYearsInDomain,
       evidence_bonus: evidenceBonus,
     },

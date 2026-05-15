@@ -129,6 +129,15 @@ function cosineSimilarity(a: number[], b: number[]): number | null {
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
+function readNestedNumber(value: unknown, path: string[]): number | null {
+  let current: unknown = value;
+  for (const key of path) {
+    if (!current || typeof current !== "object") return null;
+    current = (current as Record<string, unknown>)[key];
+  }
+  return typeof current === "number" && Number.isFinite(current) ? current : null;
+}
+
 const EVIDENCE_STOPWORDS = new Set([
   "the", "and", "for", "with", "from", "that", "this", "into", "your", "you", "are",
   "will", "have", "has", "had", "role", "work", "team", "build", "built", "using",
@@ -405,7 +414,7 @@ async function upsertReviewQueueEntry(
       voice_score: rankingInputs.voice_score,
       selectivity_score: ranking.components.selectivity_score,
       profile_completeness: ranking.components.profile_completeness,
-      structured_fit_score: ranking.components.structured_fit_score,
+      structured_fit_score: ranking.components.requirement_evidence_score,
       last_active_at: lastActiveAt,
       updated_at: new Date().toISOString(),
     },
@@ -439,7 +448,7 @@ async function reRankQueue(
   const { data: entries, error: fetchError } = await serviceClient
     .from("review_queue")
     .select(
-      "id, candidate_id, skills_overlap_count, mcq_score, voice_score, selectivity_score, profile_completeness, structured_fit_score, last_active_at"
+      "id, candidate_id, skills_overlap_count, mcq_score, voice_score, selectivity_score, profile_completeness, structured_fit_score, score_seniority_signals, score_reasoning, evidence_similarity_score, last_active_at"
     )
     .eq("role_id", roleId);
 
@@ -482,8 +491,12 @@ async function reRankQueue(
     selectivity_score: number | null;
     profile_completeness: number | null;
     structured_fit_score: number | null;
+    score_seniority_signals: number | null;
+    score_reasoning: unknown;
+    evidence_similarity_score: number | null;
     last_active_at: string;
   }) => {
+    const productionEvidenceScore = readNestedNumber(entry.score_reasoning, ["skills", "production_evidence_score"]);
     const inputs: RankingInputs = {
       candidate_id: entry.candidate_id,
       role_id: roleId,
@@ -497,6 +510,10 @@ async function reRankQueue(
         : false,
       last_active_at: entry.last_active_at,
       structured_fit_score: entry.structured_fit_score,
+      requirement_evidence_score: entry.structured_fit_score,
+      production_evidence_score: productionEvidenceScore ?? 0,
+      experience_match_score: entry.score_seniority_signals != null ? entry.score_seniority_signals / 100 : undefined,
+      evidence_similarity_score: entry.evidence_similarity_score ?? 0,
     };
     const result = computeRankScore(inputs, now);
     return { id: entry.id, candidate_id: entry.candidate_id, rank_score: result.rank_score };
@@ -670,8 +687,11 @@ async function processPair(
 
   const dimensionScores = scoreCandidate(candidateData, roleData);
   const matchPct = computeMatchPct(dimensionScores, roleWeights);
-  // Normalize to 0-1 for the ranking formula
-  const structuredFitScore = matchPct / 100;
+  // Legacy structured-fit score is still computed for audit/explainability.
+  // Ranking now uses deterministic requirement evidence coverage instead.
+  const legacyStructuredFitScore = matchPct / 100;
+  const requirementEvidenceScore = eligibility.skill_evidence.requirement_evidence_score;
+  const productionEvidenceScore = eligibility.skill_evidence.production_evidence_score;
 
   // Compute experience match score (1.0 = exact, 0.5 = within 1 band, 0.0 = outside)
   const { experienceBandIndex } = await import("./eligibility.ts");
@@ -682,14 +702,6 @@ async function processPair(
 
   // Category match score
   const categoryMatchScore = candidateForMatch.role_category.toLowerCase() === role.category.toLowerCase() ? 1.0 : 0.0;
-
-  // Relocation boost — Requirement 32.5
-  // +0.05 when candidate is open to relocation AND role offers relocation support
-  const relocationBoost =
-    (candidateForMatch.location_flexibility === "anywhere" || candidateForMatch.location_flexibility === "same_region" || candidateForMatch.location_flexibility === "same_country") &&
-    (role as RoleEligibilityData & { relocation_support_available?: boolean }).relocation_support_available === true
-      ? 0.05
-      : 0.0;
 
   const evidenceSimilarityScore = computeEvidenceSimilarity(role, candidateForMatch, assessment);
 
@@ -707,10 +719,11 @@ async function processPair(
     selectivity_score: selectivityScore,
     profile_complete: candidateForMatch.profile_complete,
     last_active_at: candidateForMatch.last_active_at,
-    structured_fit_score: structuredFitScore,
+    structured_fit_score: requirementEvidenceScore,
+    requirement_evidence_score: requirementEvidenceScore,
+    production_evidence_score: productionEvidenceScore,
     experience_match_score: experienceMatchScore,
     category_match_score: categoryMatchScore,
-    relocation_boost: relocationBoost,
     evidence_similarity_score: evidenceSimilarityScore,
   };
 
@@ -741,7 +754,16 @@ async function processPair(
         score_seniority_signals: dimensionScores.seniority_signals,
         score_trajectory: dimensionScores.trajectory,
         score_leadership: dimensionScores.leadership,
-        score_reasoning: dimensionScores.reasoning,
+        score_reasoning: {
+          ...dimensionScores.reasoning,
+          skills: {
+            ...dimensionScores.reasoning.skills,
+            legacy_structured_fit_score: legacyStructuredFitScore,
+            requirement_evidence_score: requirementEvidenceScore,
+            production_evidence_score: productionEvidenceScore,
+            evidence_matches: eligibility.skill_evidence.matches.slice(0, 12),
+          },
+        },
         evidence_similarity_score: evidenceSimilarityScore,
       })
       .eq("role_id", eligibility.role_id)
@@ -775,6 +797,9 @@ async function processPair(
         profile_complete: rankingInputs.profile_complete,
         last_active_at: rankingInputs.last_active_at,
         structured_fit_score: rankingInputs.structured_fit_score ?? 0.5,
+        requirement_evidence_score: rankingInputs.requirement_evidence_score ?? rankingInputs.structured_fit_score ?? 0.5,
+        production_evidence_score: rankingInputs.production_evidence_score ?? 0,
+        experience_match_score: rankingInputs.experience_match_score ?? 0.5,
         evidence_similarity_score: rankingInputs.evidence_similarity_score ?? 0,
         // private_job_context_used: true/false — content never logged (Req 27.10)
         private_job_context_used: !!(role as RoleEligibilityData & { private_job_context?: string | null }).private_job_context,

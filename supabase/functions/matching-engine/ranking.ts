@@ -5,19 +5,20 @@
  * weighted formula defined in the design document.
  *
  * rank_score = (
- *   structured_fit_score * 0.55 +
- *   mcq_score_normalized * 0.25 +
- *   skills_overlap_count * 0.12 +
- *   selectivity_score * 0.03 +
- *   profile_completeness * 0.03 +
- *   recency_score * 0.02 +
- *   evidence_similarity_score * 0.03
+ *   requirement_evidence_score * 0.55 +
+ *   mcq_score_normalized * 0.20 +
+ *   production_evidence_score * 0.10 +
+ *   seniority_fit_score * 0.10 +
+ *   evidence_similarity_score * 0.03 +
+ *   profile_completeness * 0.01 +
+ *   recency_score * 0.01
  * )
  *
  * Where:
  *   - skills_overlap_count: overlapping skills / max(required_skills.length, 1), 0-1
  *   - mcq_score_normalized: mcq_score / 100
- *   - structured_fit_score: deterministic structured profile-role fit (0-1), defaults to 0.5
+ *   - requirement_evidence_score: requirement-by-requirement evidence coverage, 0-1
+ *   - production_evidence_score: concrete CV/project/timeline evidence, 0-1
  *   - selectivity_score: from candidates.selectivity_score (already 0-1)
  *   - profile_completeness: 1.0 if profile_complete = true, else 0.5
  *   - recency_score: 1.0 if last_active_at within 7 days,
@@ -32,14 +33,15 @@
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Base ranking weights sum to 1.0. Evidence similarity and relocation are small additive boosts. */
+/** Base ranking weights sum to 1.0. Preference/feed gates are not ranked again here. */
 export const RANKING_WEIGHTS = {
-  structured_fit: 0.55,
-  mcq_score: 0.25,
-  skills_overlap: 0.12,
-  selectivity: 0.03,
-  profile_completeness: 0.03,
-  recency: 0.02,
+  requirement_evidence: 0.55,
+  mcq_score: 0.20,
+  production_evidence: 0.10,
+  seniority_fit: 0.10,
+  evidence_similarity: 0.03,
+  profile_completeness: 0.01,
+  recency: 0.01,
 } as const;
 
 /** Days thresholds for recency scoring. */
@@ -69,6 +71,10 @@ export interface RankingInputs {
   last_active_at: string;
   /** Structured profile-role fit score 0-1, defaults to 0.5 if not available. Requirement 27.7 */
   structured_fit_score?: number | null;
+  /** Requirement-by-requirement evidence coverage 0-1. Falls back to structured_fit_score for legacy rows. */
+  requirement_evidence_score?: number | null;
+  /** Concrete non-voice production evidence coverage 0-1. */
+  production_evidence_score?: number | null;
   /** Experience band match score 0-1. */
   experience_match_score?: number;
   /** Category match score 0 or 1. */
@@ -95,6 +101,8 @@ export interface RankingResult {
     profile_completeness: number;
     recency_score: number;
     structured_fit_score: number;
+    requirement_evidence_score: number;
+    production_evidence_score: number;
     experience_match_score: number;
     category_match_score: number;
     evidence_similarity_score: number;
@@ -197,13 +205,13 @@ export function computeRecencyScore(lastActiveAt: string, now: Date = new Date()
  *
  * Formula (voice_score removed for bias-free deterministic ranking):
  *   rank_score = (
- *     structured_fit_score * 0.55 +
- *     mcq_score_normalized * 0.25 +
- *     skills_overlap_score * 0.12 +
- *     selectivity_score * 0.03 +
- *     profile_completeness * 0.03 +
- *     recency_score * 0.02 +
- *     evidence_similarity_score * 0.03
+ *     requirement_evidence_score * 0.55 +
+ *     mcq_score_normalized * 0.20 +
+ *     production_evidence_score * 0.10 +
+ *     seniority_fit_score * 0.10 +
+ *     evidence_similarity_score * 0.03 +
+ *     profile_completeness * 0.01 +
+ *     recency_score * 0.01
  *   )
  *
  * structured_fit_score defaults to 0.5 (neutral) when structured matching data
@@ -228,23 +236,29 @@ export function computeRankScore(inputs: RankingInputs, now: Date = new Date()):
     ? Math.min(Math.max(inputs.structured_fit_score, 0.0), 1.0)
     : 0.5;
 
-  // experience_match_score: 1.0 if within 1 band, 0.5 if within 2, 0.0 otherwise
-  const experienceMatchScore = inputs.experience_match_score ?? 0.5;
+  // experience_match_score: 1.0 if at/above target band, 0.5 if one band below, 0.0 otherwise
+  const experienceMatchScore = Math.min(Math.max(inputs.experience_match_score ?? 0.5, 0.0), 1.0);
 
   // category_match_score: 1.0 if category matches, 0.0 otherwise
   const categoryMatchScore = inputs.category_match_score ?? 0.0;
   const evidenceSimilarityScore = Math.min(Math.max(inputs.evidence_similarity_score ?? 0.0, 0.0), 1.0);
+  const requirementEvidenceScore = (inputs.requirement_evidence_score != null && inputs.requirement_evidence_score !== undefined)
+    ? Math.min(Math.max(inputs.requirement_evidence_score, 0.0), 1.0)
+    : structuredFitScore;
+  const productionEvidenceScore = (inputs.production_evidence_score != null && inputs.production_evidence_score !== undefined)
+    ? Math.min(Math.max(inputs.production_evidence_score, 0.0), 1.0)
+    : 0.0;
 
-  // New formula — voice_score removed from rank_score calculation
+  // Ranking is evidence-first. Feed/application preference gates are not scored
+  // again here, and raw voice score is not used for bias-sensitive ranking.
   const rankScore =
-    structuredFitScore * RANKING_WEIGHTS.structured_fit +
+    requirementEvidenceScore * RANKING_WEIGHTS.requirement_evidence +
     mcqScoreNormalized * RANKING_WEIGHTS.mcq_score +
-    skillsOverlapNormalized * RANKING_WEIGHTS.skills_overlap +
-    selectivityScore * RANKING_WEIGHTS.selectivity +
+    productionEvidenceScore * RANKING_WEIGHTS.production_evidence +
+    experienceMatchScore * RANKING_WEIGHTS.seniority_fit +
+    evidenceSimilarityScore * RANKING_WEIGHTS.evidence_similarity +
     profileCompleteness * RANKING_WEIGHTS.profile_completeness +
-    recencyScore * RANKING_WEIGHTS.recency +
-    evidenceSimilarityScore * 0.03 +
-    (inputs.relocation_boost ?? 0); // Relocation boost — Requirement 32.5
+    recencyScore * RANKING_WEIGHTS.recency;
 
   return {
     candidate_id: inputs.candidate_id,
@@ -258,6 +272,8 @@ export function computeRankScore(inputs: RankingInputs, now: Date = new Date()):
       profile_completeness: profileCompleteness,
       recency_score: recencyScore,
       structured_fit_score: structuredFitScore,
+      requirement_evidence_score: requirementEvidenceScore,
+      production_evidence_score: productionEvidenceScore,
       experience_match_score: experienceMatchScore,
       category_match_score: categoryMatchScore,
       evidence_similarity_score: evidenceSimilarityScore,

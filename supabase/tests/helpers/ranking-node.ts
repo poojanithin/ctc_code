@@ -13,14 +13,15 @@
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Weights must sum to 1.0. Voice score removed — redistributed proportionally. */
+/** Weights must sum to 1.0. Voice score and preference gates are not used in ranking. */
 export const RANKING_WEIGHTS = {
-  skills_overlap: 0.44,
-  mcq_score: 0.31,
-  cv_relevance: 0.12,
-  selectivity: 0.06,
-  profile_completeness: 0.04,
-  recency: 0.03,
+  requirement_evidence: 0.55,
+  mcq_score: 0.20,
+  production_evidence: 0.10,
+  seniority_fit: 0.10,
+  evidence_similarity: 0.03,
+  profile_completeness: 0.01,
+  recency: 0.01,
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -82,4 +83,70 @@ export function computeRecencyScore(lastActiveAt: string, now: Date = new Date()
   if (diffDays <= 7) return 1.0;
   if (diffDays <= 30) return 0.5;
   return 0.0;
+}
+
+export interface RankingInputs {
+  candidate_id: string;
+  role_id: string;
+  skills_overlap_count: number;
+  required_skills_count: number;
+  mcq_score: number | null;
+  voice_score: number | null;
+  selectivity_score: number | null;
+  profile_complete: boolean;
+  last_active_at: string;
+  structured_fit_score?: number | null;
+  requirement_evidence_score?: number | null;
+  production_evidence_score?: number | null;
+  experience_match_score?: number;
+  category_match_score?: number;
+  evidence_similarity_score?: number;
+}
+
+function clamp01(value: number): number {
+  return Math.min(Math.max(value, 0), 1);
+}
+
+export function computeRankScore(inputs: RankingInputs, now: Date = new Date()) {
+  const skillsOverlapNormalized = normaliseSkillsOverlap(inputs.skills_overlap_count, inputs.required_skills_count);
+  const mcqScoreNormalized = normaliseMcqScore(inputs.mcq_score);
+  const voiceScoreNormalized = normaliseVoiceScore(inputs.voice_score);
+  const selectivityScore = resolveSelectivityScore(inputs.selectivity_score);
+  const profileCompleteness = computeProfileCompleteness(inputs.profile_complete);
+  const recencyScore = computeRecencyScore(inputs.last_active_at, now);
+  const structuredFitScore = inputs.structured_fit_score != null ? clamp01(inputs.structured_fit_score) : 0.5;
+  const requirementEvidenceScore = inputs.requirement_evidence_score != null ? clamp01(inputs.requirement_evidence_score) : structuredFitScore;
+  const productionEvidenceScore = inputs.production_evidence_score != null ? clamp01(inputs.production_evidence_score) : 0;
+  const experienceMatchScore = clamp01(inputs.experience_match_score ?? 0.5);
+  const categoryMatchScore = inputs.category_match_score ?? 0;
+  const evidenceSimilarityScore = clamp01(inputs.evidence_similarity_score ?? 0);
+
+  const rankScore =
+    requirementEvidenceScore * RANKING_WEIGHTS.requirement_evidence +
+    mcqScoreNormalized * RANKING_WEIGHTS.mcq_score +
+    productionEvidenceScore * RANKING_WEIGHTS.production_evidence +
+    experienceMatchScore * RANKING_WEIGHTS.seniority_fit +
+    evidenceSimilarityScore * RANKING_WEIGHTS.evidence_similarity +
+    profileCompleteness * RANKING_WEIGHTS.profile_completeness +
+    recencyScore * RANKING_WEIGHTS.recency;
+
+  return {
+    candidate_id: inputs.candidate_id,
+    role_id: inputs.role_id,
+    rank_score: rankScore,
+    components: {
+      skills_overlap_normalized: skillsOverlapNormalized,
+      mcq_score_normalized: mcqScoreNormalized,
+      voice_score_normalized: voiceScoreNormalized,
+      selectivity_score: selectivityScore,
+      profile_completeness: profileCompleteness,
+      recency_score: recencyScore,
+      structured_fit_score: structuredFitScore,
+      requirement_evidence_score: requirementEvidenceScore,
+      production_evidence_score: productionEvidenceScore,
+      experience_match_score: experienceMatchScore,
+      category_match_score: categoryMatchScore,
+      evidence_similarity_score: evidenceSimilarityScore,
+    },
+  };
 }
