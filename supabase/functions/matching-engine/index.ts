@@ -27,6 +27,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   checkEligibility,
+  experienceBandIndex,
   type CandidateEligibilityData,
   type RoleEligibilityData,
   type AssessmentEligibilityData,
@@ -36,7 +37,7 @@ import {
   extractRequirementEvidenceFacts,
   type RequirementEvidenceExtraction,
 } from "./requirement-evidence-extractor.ts";
-import { computeRankScore, computeSelectivityScore, type RankingInputs, type RankingResult } from "./ranking.ts";
+import { computeRankScore, computeSelectivityScore, RANKING_WEIGHTS, type RankingInputs, type RankingResult } from "./ranking.ts";
 import { scoreCandidate, computeMatchPct, DEFAULT_WEIGHTS, type WeightConfig, type DimensionScores, type DimensionWeights, type CandidateData, type RoleData } from "./structured-fit-scorer.ts";
 import { captureException } from "../_shared/sentry.ts";
 import { securityHeaders } from "../_shared/security-headers.ts";
@@ -140,6 +141,34 @@ function readNestedNumber(value: unknown, path: string[]): number | null {
     current = (current as Record<string, unknown>)[key];
   }
   return typeof current === "number" && Number.isFinite(current) ? current : null;
+}
+
+function describeExperienceFit(
+  candidateYears: string,
+  roleYears: string,
+  candidateBandIdx: number,
+  roleBandIdx: number,
+  score: number
+): Record<string, unknown> {
+  let label = "below_requirement";
+  if (candidateBandIdx === -1 || roleBandIdx === -1) {
+    label = "unknown";
+  } else if (candidateBandIdx >= roleBandIdx) {
+    label = "meets_or_exceeds";
+  } else if (roleBandIdx - candidateBandIdx === 1) {
+    label = "one_band_below";
+  }
+
+  return {
+    candidate_years_experience: candidateYears || null,
+    role_experience_needed: roleYears || null,
+    candidate_band_index: candidateBandIdx,
+    role_band_index: roleBandIdx,
+    match_score: score,
+    label,
+    used_in_ranking: true,
+    ranking_weight: RANKING_WEIGHTS.seniority_fit,
+  };
 }
 
 const EVIDENCE_STOPWORDS = new Set([
@@ -699,11 +728,17 @@ async function processPair(
   const productionEvidenceScore = eligibility.skill_evidence.production_evidence_score;
 
   // Compute experience match score (1.0 = exact, 0.5 = within 1 band, 0.0 = outside)
-  const { experienceBandIndex } = await import("./eligibility.ts");
   const candidateBandIdx = experienceBandIndex(candidateForMatch.years_experience);
   const roleBandIdx = experienceBandIndex(role.experience_needed);
   const bandDiff = roleBandIdx - candidateBandIdx;
   const experienceMatchScore = candidateBandIdx >= roleBandIdx ? 1.0 : bandDiff === 1 ? 0.5 : 0.0;
+  const experienceFitReasoning = describeExperienceFit(
+    candidateForMatch.years_experience,
+    role.experience_needed,
+    candidateBandIdx,
+    roleBandIdx,
+    experienceMatchScore
+  );
 
   // Category match score
   const categoryMatchScore = candidateForMatch.role_category.toLowerCase() === role.category.toLowerCase() ? 1.0 : 0.0;
@@ -759,6 +794,7 @@ async function processPair(
         production_evidence_score: productionEvidenceScore,
         evidence_matches: eligibility.skill_evidence.matches.slice(0, 12),
       },
+      experience_fit: experienceFitReasoning,
     };
 
     // Store deterministic scores on review_queue row before any optional AI extraction.

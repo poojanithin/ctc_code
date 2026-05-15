@@ -3,6 +3,7 @@ import type {
   CandidateEligibilityData,
   RoleEligibilityData,
 } from "./eligibility.ts";
+import { skillConceptKey } from "./skill-evidence.ts";
 
 export type RequirementEvidenceSource =
   | "skill_tag"
@@ -38,6 +39,13 @@ interface ClaudeFact {
   reason?: unknown;
 }
 
+type EvidenceValidationContext = {
+  skillTags: string[];
+  projects: string[];
+  timeline: string[];
+  voice: string[];
+};
+
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
 const EVIDENCE_MODEL = Deno.env.get("REQUIREMENT_EVIDENCE_MODEL") ?? "claude-haiku-4-5";
 const EVIDENCE_TIMEOUT_MS = Number(Deno.env.get("REQUIREMENT_EVIDENCE_TIMEOUT_MS") ?? "8000");
@@ -47,6 +55,12 @@ function clip(value: string | null | undefined, maxLength: number): string | nul
   if (!cleaned) return null;
   return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength - 3).trim()}...` : cleaned;
 }
+
+const VALIDATION_STOPWORDS = new Set([
+  "the", "and", "for", "with", "from", "that", "this", "into", "using", "candidate",
+  "skill", "skills", "project", "system", "systems", "built", "build", "work", "worked",
+  "experience", "timeline", "years", "year", "voice", "transcript", "production",
+]);
 
 function asArray<T>(value: T[] | unknown): T[] {
   return Array.isArray(value) ? value : [];
@@ -63,6 +77,15 @@ function normaliseKey(value: string): string {
     .trim();
 }
 
+function validationTokens(value: string | null | undefined): Set<string> {
+  return new Set(
+    normaliseKey(value ?? "")
+      .split(/\s+/)
+      .map((token) => token.trim())
+      .filter((token) => token.length >= 3 && !VALIDATION_STOPWORDS.has(token))
+  );
+}
+
 function requiredSkillsForRole(role: RoleEligibilityData): string[] {
   const skills = [
     ...(role.required_skills ?? []),
@@ -75,6 +98,84 @@ function requiredSkillsForRole(role: RoleEligibilityData): string[] {
     seen.add(key);
     return true;
   });
+}
+
+function validationContext(
+  candidate: CandidateEligibilityData,
+  assessment: AssessmentEligibilityData | null
+): EvidenceValidationContext {
+  const timeline = asArray(candidate.extracted_experience_timeline)
+    .map((entry) => [entry.domain, entry.years != null ? `${entry.years} years` : null].filter(Boolean).join(" "))
+    .filter(Boolean);
+  return {
+    skillTags: [
+      ...(candidate.skills ?? []),
+      ...(candidate.pending_skills ?? []),
+      ...(candidate.secondary_skills ?? []),
+      ...(candidate.pending_secondary_skills ?? []),
+    ],
+    projects: asArray(candidate.extracted_projects)
+      .map((project) => [project.description, project.scale].filter(Boolean).join(" "))
+      .filter(Boolean),
+    timeline,
+    voice: [assessment?.voice_summary ?? "", assessment?.raw_transcript ?? ""].filter(Boolean),
+  };
+}
+
+function tokenOverlapSupported(evidenceText: string | null, sourceTexts: string[]): boolean {
+  if (!evidenceText || sourceTexts.length === 0) return false;
+  const evidenceTokens = validationTokens(evidenceText);
+  if (evidenceTokens.size === 0) return false;
+
+  return sourceTexts.some((sourceText) => {
+    const sourceTokens = validationTokens(sourceText);
+    if (sourceTokens.size === 0) return false;
+    let overlap = 0;
+    for (const token of evidenceTokens) {
+      if (sourceTokens.has(token)) overlap += 1;
+    }
+    return overlap >= Math.min(2, evidenceTokens.size);
+  });
+}
+
+function skillTagSupported(requirement: string, evidenceText: string | null, context: EvidenceValidationContext): boolean {
+  return matchingSkillTags(requirement, context).length > 0 ||
+    Boolean(evidenceText && context.skillTags.some((skill) => normaliseKey(evidenceText).includes(normaliseKey(skill))));
+}
+
+function matchingSkillTags(requirement: string, context: EvidenceValidationContext): string[] {
+  const requirementConcept = skillConceptKey(requirement);
+  return context.skillTags.filter((skill) => {
+    const skillConcept = skillConceptKey(skill);
+    if (requirementConcept && skillConcept === requirementConcept) return true;
+    return false;
+  });
+}
+
+function sourceSupported(
+  source: RequirementEvidenceSource,
+  requirement: string,
+  evidenceText: string | null,
+  context: EvidenceValidationContext
+): boolean {
+  if (source === "none") return true;
+  if (source === "skill_tag") return skillTagSupported(requirement, evidenceText, context);
+  if (source === "cv_project") return tokenOverlapSupported(evidenceText, context.projects);
+  if (source === "experience_timeline") return tokenOverlapSupported(evidenceText, context.timeline);
+  if (source === "voice") return tokenOverlapSupported(evidenceText, context.voice);
+  return false;
+}
+
+function inferSupportedSource(
+  requirement: string,
+  evidenceText: string | null,
+  context: EvidenceValidationContext
+): RequirementEvidenceSource {
+  if (sourceSupported("skill_tag", requirement, evidenceText, context)) return "skill_tag";
+  if (sourceSupported("cv_project", requirement, evidenceText, context)) return "cv_project";
+  if (sourceSupported("experience_timeline", requirement, evidenceText, context)) return "experience_timeline";
+  if (sourceSupported("voice", requirement, evidenceText, context)) return "voice";
+  return "none";
 }
 
 function cleanSource(value: unknown, strength: RequirementEvidenceStrength): RequirementEvidenceSource {
@@ -102,7 +203,24 @@ function capStrengthForSource(
   if (source === "voice" && (strength === "strong" || strength === "moderate")) {
     return "weak";
   }
+  if (source === "skill_tag" && strength === "strong") {
+    return "moderate";
+  }
   return strength;
+}
+
+function cleanEvidenceTextForSource(
+  source: RequirementEvidenceSource,
+  requirement: string,
+  evidenceText: string | null,
+  context: EvidenceValidationContext
+): string | null {
+  if (source === "none") return null;
+  if (source === "skill_tag") {
+    const tags = matchingSkillTags(requirement, context);
+    return tags.length > 0 ? clip(`Skill tag: ${tags.slice(0, 3).join(", ")}`, 220) : evidenceText;
+  }
+  return evidenceText;
 }
 
 function fallbackFact(requirement: string): RequirementEvidenceFact {
@@ -115,7 +233,11 @@ function fallbackFact(requirement: string): RequirementEvidenceFact {
   };
 }
 
-function validateFacts(parsed: unknown, requirements: string[]): RequirementEvidenceFact[] {
+function validateFacts(
+  parsed: unknown,
+  requirements: string[],
+  context: EvidenceValidationContext
+): RequirementEvidenceFact[] {
   const rawFacts = parsed && typeof parsed === "object" && Array.isArray((parsed as { facts?: unknown }).facts)
     ? (parsed as { facts: ClaudeFact[] }).facts
     : [];
@@ -130,14 +252,23 @@ function validateFacts(parsed: unknown, requirements: string[]): RequirementEvid
     if (!requirement) continue;
 
     const rawStrength = cleanStrength(raw.strength);
-    const source = cleanSource(raw.source, rawStrength);
-    const strength = capStrengthForSource(source, rawStrength);
+    const evidenceText = rawStrength === "none"
+      ? null
+      : clip(typeof raw.evidence_text === "string" ? raw.evidence_text : null, 220);
+    const declaredSource = cleanSource(raw.source, rawStrength);
+    const source = sourceSupported(declaredSource, requirement, evidenceText, context)
+      ? declaredSource
+      : inferSupportedSource(requirement, evidenceText, context);
+    const strength = capStrengthForSource(source, source === "none" ? "none" : rawStrength);
+    const cleanedEvidenceText = cleanEvidenceTextForSource(source, requirement, evidenceText, context);
     factsByRequirement.set(requirement, {
       requirement,
       source,
-      evidence_text: strength === "none" ? null : clip(typeof raw.evidence_text === "string" ? raw.evidence_text : null, 220),
+      evidence_text: strength === "none" ? null : cleanedEvidenceText,
       strength,
-      reason: clip(typeof raw.reason === "string" ? raw.reason : null, 180) ?? "Evidence extracted from supplied candidate data.",
+      reason: source === "none"
+        ? "Extractor evidence could not be validated against supplied candidate data."
+        : clip(typeof raw.reason === "string" ? raw.reason : null, 180) ?? "Evidence extracted from supplied candidate data.",
     });
   }
 
@@ -184,6 +315,9 @@ function extractionPrompt(
     "Do not rank the candidate. Do not decide eligibility. Do not invent evidence.",
     "Use only the provided candidate data. If evidence is absent, return strength \"none\".",
     "Return exactly one fact for each role.required_skills item, using the exact requirement text.",
+    "The source must match where evidence_text came from. Do not label voice evidence as cv_project or skill_tag.",
+    "Voice-only evidence must always be strength \"weak\".",
+    "Use candidate years_experience and timeline years when deciding strong/moderate/weak, but do not invent years.",
     "",
     "Allowed source values:",
     "- skill_tag: direct primary/secondary/pending skill tags",
@@ -195,7 +329,7 @@ function extractionPrompt(
     "Strength guide:",
     "- strong: concrete project/work/timeline evidence of building, deploying, owning, or operating this requirement",
     "- moderate: direct structured skill tag or clear but shallow CV evidence",
-    "- weak: vague mention, voice-only mention, or adjacent evidence",
+    "- weak: vague mention, voice-only mention, adjacent evidence, or bare secondary skill tag",
     "- none: no requirement-specific evidence",
     "",
     "Return only JSON with this shape:",
@@ -284,7 +418,7 @@ export async function extractRequirementEvidenceFacts(
       status: "ok",
       model: EVIDENCE_MODEL,
       generated_at: generatedAt,
-      facts: validateFacts(parsed, requirements),
+      facts: validateFacts(parsed, requirements, validationContext(candidate, assessment)),
     };
   } catch (error) {
     const errorCode = error instanceof DOMException && error.name === "AbortError"
