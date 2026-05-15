@@ -30,6 +30,8 @@ const MAX_DOMAIN_EXPERIENCE = 5;
 const MAX_EXPERIENCE_TIMELINE = 5;
 const MCQ_QUESTION_COUNT = 9;
 const VOICE_QUESTION_SECONDS = 120;
+const CV_UPLOAD_ERROR =
+  'Could not upload CV. Please retry, or open this page in Chrome/Safari if this browser blocks uploads.';
 
 const DOMAIN_OPTIONS = [
   { value: 'fintech', label: 'Fintech' },
@@ -663,14 +665,14 @@ export default function CandidateApplyPage() {
       formData.append('cv', file);
       formData.append('mode', 'onboarding');
 
-      const res = await fetch(edgeFunctionUrl('cv-extract'), {
+      const res = await fetch('/api/cv-extract', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
         body: formData,
       });
       const body = await parseJson(res) as CvExtractResponse | null;
       if (!res.ok || !body?.extracted) {
-        throw new Error(body?.error ?? 'Could not extract this CV.');
+        throw new Error(body?.error ?? CV_UPLOAD_ERROR);
       }
 
       const extracted = body.extracted;
@@ -710,7 +712,8 @@ export default function CandidateApplyPage() {
         completion_status: 'completed',
       });
     } catch (err) {
-      setError(getErrorMessage(err, 'Could not extract this CV.'));
+      const message = getErrorMessage(err, CV_UPLOAD_ERROR);
+      setError(message.includes('Failed to fetch') ? CV_UPLOAD_ERROR : message);
     } finally {
       setCvUploading(false);
     }
