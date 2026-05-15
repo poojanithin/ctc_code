@@ -145,6 +145,48 @@ function readNestedNumber(value: unknown, path: string[]): number | null {
   return typeof current === "number" && Number.isFinite(current) ? current : null;
 }
 
+function isRequirementEvidenceExtraction(value: unknown): value is RequirementEvidenceExtraction {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Record<string, unknown>;
+  if (candidate.version !== "requirement_evidence_facts_v1") return false;
+  if (!["ok", "skipped", "failed"].includes(String(candidate.status))) return false;
+  if (!Array.isArray(candidate.facts)) return false;
+
+  return candidate.facts.every((fact) => {
+    if (!fact || typeof fact !== "object") return false;
+    const item = fact as Record<string, unknown>;
+    return typeof item.requirement === "string" &&
+      ["skill_tag", "cv_project", "experience_timeline", "voice", "none"].includes(String(item.source)) &&
+      ["strong", "moderate", "weak", "none"].includes(String(item.strength));
+  });
+}
+
+async function fetchExistingRequirementEvidence(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  candidateId: string,
+  roleId: string
+): Promise<RequirementEvidenceExtraction | null> {
+  const { data, error } = await serviceClient
+    .from("review_queue")
+    .select("score_reasoning")
+    .eq("candidate_id", candidateId)
+    .eq("role_id", roleId)
+    .maybeSingle();
+
+  if (error || !data) {
+    if (error) {
+      console.error("review_queue existing evidence fetch failed:", error.message);
+    }
+    return null;
+  }
+
+  const scoreReasoning = (data as { score_reasoning?: unknown }).score_reasoning;
+  const evidence = scoreReasoning && typeof scoreReasoning === "object"
+    ? (scoreReasoning as Record<string, unknown>).ai_requirement_evidence
+    : null;
+  return isRequirementEvidenceExtraction(evidence) ? evidence : null;
+}
+
 function describeExperienceFit(
   candidateYears: string,
   roleYears: string,
@@ -606,7 +648,7 @@ async function processPair(
   serviceClient: ReturnType<typeof getServiceClient>,
   candidate: CandidateEligibilityData,
   role: RoleEligibilityData,
-  options: { extractAiEvidenceFacts?: boolean } = {}
+  options: { extractAiEvidenceFacts?: boolean; reuseExistingAiEvidenceFacts?: boolean } = {}
 ): Promise<{ eligible: boolean }> {
   const application = await fetchApplicationSnapshotContext(serviceClient, candidate.id, role.id);
   if (!application || application.candidate_yes !== true || application.status !== "pending") {
@@ -788,6 +830,11 @@ async function processPair(
   if (eligibility.eligible) {
     if (options.extractAiEvidenceFacts) {
       aiRequirementEvidence = await extractRequirementEvidenceFacts(role, candidateForMatch, assessment);
+    } else if (options.reuseExistingAiEvidenceFacts) {
+      aiRequirementEvidence = await fetchExistingRequirementEvidence(serviceClient, candidate.id, role.id);
+    }
+
+    if (aiRequirementEvidence) {
       const factScore = scoreRequirementEvidenceFacts(aiRequirementEvidence);
       if (factScore) {
         activeRankingInputs = {
@@ -1010,7 +1057,12 @@ async function handleRoleUpdate(
     if (!candidate) continue;
     processed += 1;
 
-    const { eligible } = await processPair(serviceClient, candidate, role, { extractAiEvidenceFacts: false });
+    const { eligible } = await processPair(
+      serviceClient,
+      candidate,
+      role,
+      { extractAiEvidenceFacts: false, reuseExistingAiEvidenceFacts: true }
+    );
     if (eligible) {
       eligibleCount += 1;
     } else {
