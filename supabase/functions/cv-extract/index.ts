@@ -171,6 +171,33 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
+function fileExtension(name: string): string | null {
+  const match = name.toLowerCase().match(/\.([a-z0-9]+)$/);
+  return match?.[1] ?? null;
+}
+
+function classifyExtractionError(message: string): string {
+  const text = message.toLowerCase();
+  if (text.includes("claude api error")) return "claude_api_error";
+  if (text.includes("schema validation")) return "schema_validation";
+  if (text.includes("failed to parse claude json")) return "claude_json_parse";
+  if (text.includes("no json object")) return "claude_no_json";
+  if (text.includes("no text block")) return "claude_no_text";
+  return "extraction_failed";
+}
+
+function extractionErrorStatus(message: string): number | null {
+  const match = message.match(/claude api error\s+(\d+)/i);
+  return match ? Number(match[1]) : null;
+}
+
+function logCvExtract(event: string, fields: Record<string, unknown>, level: "info" | "error" | "warn" = "info"): void {
+  const line = JSON.stringify({ event, ...fields });
+  if (level === "error") console.error(line);
+  else if (level === "warn") console.warn(line);
+  else console.info(line);
+}
+
 // ---------------------------------------------------------------------------
 // Schema validation
 // ---------------------------------------------------------------------------
@@ -817,44 +844,98 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders() });
   }
+  const requestId = req.headers.get("x-ctc-request-id") ?? crypto.randomUUID();
+  const startedAt = Date.now();
+
   if (req.method !== "POST") {
+    logCvExtract("cv_extract_rejected", {
+      request_id: requestId,
+      stage: "method",
+      method: req.method,
+      duration_ms: Date.now() - startedAt,
+    });
     return jsonResponse({ error: "Method not allowed." }, 405);
   }
 
   // 1. Authenticate
   const authHeader = req.headers.get("Authorization");
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    logCvExtract("cv_extract_rejected", {
+      request_id: requestId,
+      stage: "auth_header",
+      duration_ms: Date.now() - startedAt,
+    });
     return jsonResponse({ error: "Missing or invalid Authorization header." }, 401);
   }
 
   const candidateClient = getCandidateClient(authHeader);
   const { data: { user }, error: authError } = await candidateClient.auth.getUser();
   if (authError || !user) {
+    logCvExtract("cv_extract_rejected", {
+      request_id: requestId,
+      stage: "auth_user",
+      auth_error: authError?.message ?? null,
+      duration_ms: Date.now() - startedAt,
+    }, "warn");
     return jsonResponse({ error: "Unauthorized." }, 401);
   }
 
   const serviceClient = getServiceClient();
 
   // For onboarding mode, the candidate row may not exist yet — that's fine
-  const { data: candidateData } = await serviceClient
+  const { data: candidateData, error: candidateFetchError } = await serviceClient
     .from("candidates")
     .select("id, cv_version, extracted_experience_timeline")
     .eq("auth_user_id", user.id)
     .maybeSingle();
+  if (candidateFetchError) {
+    logCvExtract("cv_extract_candidate_lookup_failed", {
+      request_id: requestId,
+      user_id: user.id,
+      error_message: candidateFetchError.message,
+      duration_ms: Date.now() - startedAt,
+    }, "warn");
+  }
 
   // 2. Parse form data
   let formData: FormData;
   try { formData = await req.formData(); }
-  catch { return jsonResponse({ error: "Request must be multipart/form-data." }, 400); }
+  catch {
+    logCvExtract("cv_extract_rejected", {
+      request_id: requestId,
+      user_id: user.id,
+      candidate_id: candidateData?.id ?? null,
+      stage: "form_data",
+      duration_ms: Date.now() - startedAt,
+    });
+    return jsonResponse({ error: "Request must be multipart/form-data." }, 400);
+  }
 
   const cvFile = formData.get("cv");
   if (!cvFile || !(cvFile instanceof File)) {
+    logCvExtract("cv_extract_rejected", {
+      request_id: requestId,
+      user_id: user.id,
+      candidate_id: candidateData?.id ?? null,
+      stage: "missing_file",
+      duration_ms: Date.now() - startedAt,
+    });
     return jsonResponse({ error: "cv file is required." }, 400);
   }
 
   // File size validation — max 10MB
   const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
   if (cvFile.size > MAX_FILE_SIZE) {
+    logCvExtract("cv_extract_rejected", {
+      request_id: requestId,
+      user_id: user.id,
+      candidate_id: candidateData?.id ?? null,
+      stage: "file_size",
+      file_size: cvFile.size,
+      file_type: cvFile.type || null,
+      file_ext: fileExtension(cvFile.name ?? ""),
+      duration_ms: Date.now() - startedAt,
+    });
     return jsonResponse({ error: "File too large. Maximum size is 10MB." }, 400);
   }
 
@@ -862,17 +943,43 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const filename = cvFile.name?.toLowerCase() ?? "";
   const isPdf = mimeType === "application/pdf" || filename.endsWith(".pdf");
   if (!isPdf) {
+    logCvExtract("cv_extract_rejected", {
+      request_id: requestId,
+      user_id: user.id,
+      candidate_id: candidateData?.id ?? null,
+      stage: "file_type",
+      file_size: cvFile.size,
+      file_type: cvFile.type || null,
+      file_ext: fileExtension(cvFile.name ?? ""),
+      duration_ms: Date.now() - startedAt,
+    });
     return jsonResponse({ error: "Only PDF files are accepted." }, 400);
   }
 
   // mode param — onboarding (default for new candidates) or update
   const mode = (formData.get("mode") as string | null) === "update" ? "update" : "onboarding";
 
+  logCvExtract("cv_extract_started", {
+    request_id: requestId,
+    user_id: user.id,
+    candidate_id: candidateData?.id ?? null,
+    mode,
+    file_size: cvFile.size,
+    file_type: cvFile.type || null,
+    file_ext: fileExtension(cvFile.name ?? ""),
+  });
   console.info(`[cv-extract] mode=${mode}, user=${user.id}, candidate=${candidateData?.id ?? "new"}`);
 
   // 3. Read PDF bytes — never stored
   const pdfBytes = await cvFile.arrayBuffer();
   const pdfBase64 = arrayBufferToBase64(pdfBytes);
+  logCvExtract("cv_extract_pdf_encoded", {
+    request_id: requestId,
+    user_id: user.id,
+    candidate_id: candidateData?.id ?? null,
+    pdf_bytes: pdfBytes.byteLength,
+    duration_ms: Date.now() - startedAt,
+  });
   console.info(`[cv-extract] PDF size: ${pdfBytes.byteLength} bytes`);
 
   // 4. Extract via Claude
@@ -881,11 +988,29 @@ Deno.serve(async (req: Request): Promise<Response> => {
     extracted = await extractFromClaude(pdfBase64, mode);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error("[cv-extract] Claude extraction failed:", msg);
+    logCvExtract("cv_extract_failed", {
+      request_id: requestId,
+      user_id: user.id,
+      candidate_id: candidateData?.id ?? null,
+      stage: "claude_extract",
+      error_kind: classifyExtractionError(msg),
+      provider_status: extractionErrorStatus(msg),
+      duration_ms: Date.now() - startedAt,
+    }, "error");
+    console.error("[cv-extract] Claude extraction failed:", classifyExtractionError(msg), extractionErrorStatus(msg));
     captureException(err, { functionName: 'cv-extract' });
     return jsonResponse({ error: `Extraction failed: ${msg}` }, 500);
   }
 
+  logCvExtract("cv_extract_claude_completed", {
+    request_id: requestId,
+    user_id: user.id,
+    candidate_id: candidateData?.id ?? null,
+    skill_count: extracted.skills.length,
+    project_count: extracted.projects.length,
+    timeline_count: extracted.experience_timeline.length,
+    duration_ms: Date.now() - startedAt,
+  });
   console.info(`[cv-extract] Extraction complete. Skills: ${extracted.skills.length}, Projects: ${extracted.projects.length}`);
 
   const cleanup = sanitizeExtractedOutput(extracted);
@@ -931,6 +1056,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
       .eq("id", candidateData.id);
 
     if (updateError) {
+      logCvExtract("cv_extract_failed", {
+        request_id: requestId,
+        user_id: user.id,
+        candidate_id: candidateData.id,
+        stage: "candidate_update",
+        error_kind: "db_update_failed",
+        error_message: updateError.message,
+        duration_ms: Date.now() - startedAt,
+      }, "error");
       console.error("[cv-extract] Failed to update candidate:", updateError.message);
       captureException(updateError, { functionName: 'cv-extract' });
       return jsonResponse({ error: "Failed to save extracted data." }, 500);
@@ -938,6 +1072,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   // 7. Return extracted data for client review
+  logCvExtract("cv_extract_completed", {
+    request_id: requestId,
+    user_id: user.id,
+    candidate_id: candidateData?.id ?? null,
+    mode,
+    returned_skill_count: extracted.skills.length,
+    discarded_skill_count: cleanup.skillsDiscardedCount + discardedCount,
+    updated_existing_candidate: !!candidateData?.id,
+    duration_ms: Date.now() - startedAt,
+  });
   return jsonResponse(
     {
       extracted,
