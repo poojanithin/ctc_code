@@ -532,6 +532,7 @@ async function reRankQueue(
     last_active_at: string;
   }) => {
     const productionEvidenceScore = readNestedNumber(entry.score_reasoning, ["skills", "production_evidence_score"]);
+    const experienceMatchScore = readNestedNumber(entry.score_reasoning, ["experience_fit", "match_score"]);
     const inputs: RankingInputs = {
       candidate_id: entry.candidate_id,
       role_id: roleId,
@@ -547,7 +548,7 @@ async function reRankQueue(
       structured_fit_score: entry.structured_fit_score,
       requirement_evidence_score: entry.structured_fit_score,
       production_evidence_score: productionEvidenceScore ?? 0,
-      experience_match_score: entry.score_seniority_signals != null ? entry.score_seniority_signals / 100 : undefined,
+      experience_match_score: experienceMatchScore ?? (entry.score_seniority_signals != null ? entry.score_seniority_signals / 100 : undefined),
       evidence_similarity_score: entry.evidence_similarity_score ?? 0,
     };
     const result = computeRankScore(inputs, now);
@@ -769,23 +770,59 @@ async function processPair(
     evidence_similarity_score: evidenceSimilarityScore,
   };
 
+  let activeRankingInputs = rankingInputs;
+  let activeRankingSource = "deterministic_skill_evidence";
   let ranking: RankingResult | null = null;
   let aiRequirementEvidence: RequirementEvidenceExtraction | null = null;
-  let aiRequirementEvidenceShadowScore: (RequirementEvidenceShadowScore & {
+  let aiRequirementEvidenceActiveScore: (RequirementEvidenceShadowScore & {
     ranking: {
       current_rank_score: number;
       shadow_rank_score: number;
+      active_rank_score: number;
       rank_score_delta: number;
       components: RankingResult["components"];
+      active_in_ranking: boolean;
     };
   }) | null = null;
 
   if (eligibility.eligible) {
+    if (options.extractAiEvidenceFacts) {
+      aiRequirementEvidence = await extractRequirementEvidenceFacts(role, candidateForMatch, assessment);
+      const factScore = scoreRequirementEvidenceFacts(aiRequirementEvidence);
+      if (factScore) {
+        activeRankingInputs = {
+          ...rankingInputs,
+          structured_fit_score: factScore.requirement_evidence_score,
+          requirement_evidence_score: factScore.requirement_evidence_score,
+          production_evidence_score: factScore.production_evidence_score,
+        };
+        activeRankingSource = "ai_requirement_evidence_facts";
+      }
+    }
+
     // Compute rank score
-    ranking = computeRankScore(rankingInputs);
+    ranking = computeRankScore(activeRankingInputs);
+
+    const fallbackRanking = activeRankingSource === "ai_requirement_evidence_facts"
+      ? computeRankScore(rankingInputs)
+      : ranking;
+    const factScore = scoreRequirementEvidenceFacts(aiRequirementEvidence);
+    if (factScore) {
+      aiRequirementEvidenceActiveScore = {
+        ...factScore,
+        ranking: {
+          current_rank_score: fallbackRanking.rank_score,
+          shadow_rank_score: ranking.rank_score,
+          active_rank_score: ranking.rank_score,
+          rank_score_delta: ranking.rank_score - fallbackRanking.rank_score,
+          components: ranking.components,
+          active_in_ranking: activeRankingSource === "ai_requirement_evidence_facts",
+        },
+      };
+    }
 
     // Upsert into review_queue (selectivity_score stored via ranking.components)
-    await upsertReviewQueueEntry(serviceClient, eligibility, ranking, rankingInputs, candidateForMatch.last_active_at);
+    await upsertReviewQueueEntry(serviceClient, eligibility, ranking, activeRankingInputs, candidateForMatch.last_active_at);
 
     // Generate decision_id and store on application record
     const decisionId = `ctc_ev_${crypto.randomUUID()}`;
@@ -800,15 +837,20 @@ async function processPair(
       skills: {
         ...dimensionScores.reasoning.skills,
         legacy_structured_fit_score: legacyStructuredFitScore,
-        requirement_evidence_score: requirementEvidenceScore,
-        production_evidence_score: productionEvidenceScore,
+        deterministic_requirement_evidence_score: requirementEvidenceScore,
+        deterministic_production_evidence_score: productionEvidenceScore,
+        requirement_evidence_score: activeRankingInputs.requirement_evidence_score ?? requirementEvidenceScore,
+        production_evidence_score: activeRankingInputs.production_evidence_score ?? productionEvidenceScore,
+        ranking_source: activeRankingSource,
         evidence_matches: eligibility.skill_evidence.matches.slice(0, 12),
       },
       experience_fit: experienceFitReasoning,
+      ai_requirement_evidence: aiRequirementEvidence,
+      ai_requirement_evidence_shadow_score: aiRequirementEvidenceActiveScore,
     };
 
-    // Store deterministic scores on review_queue row before any optional AI extraction.
-    // This keeps ranking/review usable even if Claude is slow or unavailable.
+    // Store active scores on the review row. If AI evidence extraction is unavailable,
+    // active scores are the deterministic fallback scores from eligibility.
     const { error: criterionUpdateError } = await serviceClient
       .from("review_queue")
       .update({
@@ -827,44 +869,6 @@ async function processPair(
     if (criterionUpdateError) {
       console.error("review_queue criterion scores update failed:", criterionUpdateError.message);
     }
-
-    if (options.extractAiEvidenceFacts) {
-      aiRequirementEvidence = await extractRequirementEvidenceFacts(role, candidateForMatch, assessment);
-      const factScore = scoreRequirementEvidenceFacts(aiRequirementEvidence);
-      if (factScore && ranking) {
-        const shadowRanking = computeRankScore({
-          ...rankingInputs,
-          structured_fit_score: factScore.requirement_evidence_score,
-          requirement_evidence_score: factScore.requirement_evidence_score,
-          production_evidence_score: factScore.production_evidence_score,
-        });
-        aiRequirementEvidenceShadowScore = {
-          ...factScore,
-          ranking: {
-            current_rank_score: ranking.rank_score,
-            shadow_rank_score: shadowRanking.rank_score,
-            rank_score_delta: shadowRanking.rank_score - ranking.rank_score,
-            components: shadowRanking.components,
-          },
-        };
-      }
-
-      const { error: factsUpdateError } = await serviceClient
-        .from("review_queue")
-        .update({
-          score_reasoning: {
-            ...scoreReasoning,
-            ai_requirement_evidence: aiRequirementEvidence,
-            ai_requirement_evidence_shadow_score: aiRequirementEvidenceShadowScore,
-          },
-        })
-        .eq("role_id", eligibility.role_id)
-        .eq("candidate_id", eligibility.candidate_id);
-
-      if (factsUpdateError) {
-        console.error("review_queue AI evidence facts update failed:", factsUpdateError.message);
-      }
-    }
   }
 
   // Audit log — every eligibility check result and ranking score components.
@@ -882,18 +886,19 @@ async function processPair(
       skills_overlap_count: eligibility.skills_overlap_count,
       skill_evidence: eligibility.skill_evidence,
       ranking_inputs: {
-        skills_overlap_count: rankingInputs.skills_overlap_count,
-        required_skills_count: rankingInputs.required_skills_count,
-        mcq_score: rankingInputs.mcq_score,
-        voice_score: rankingInputs.voice_score,
-        selectivity_score: rankingInputs.selectivity_score,
-        profile_complete: rankingInputs.profile_complete,
-        last_active_at: rankingInputs.last_active_at,
-        structured_fit_score: rankingInputs.structured_fit_score ?? 0.5,
-        requirement_evidence_score: rankingInputs.requirement_evidence_score ?? rankingInputs.structured_fit_score ?? 0.5,
-        production_evidence_score: rankingInputs.production_evidence_score ?? 0,
-        experience_match_score: rankingInputs.experience_match_score ?? 0.5,
-        evidence_similarity_score: rankingInputs.evidence_similarity_score ?? 0,
+        skills_overlap_count: activeRankingInputs.skills_overlap_count,
+        required_skills_count: activeRankingInputs.required_skills_count,
+        mcq_score: activeRankingInputs.mcq_score,
+        voice_score: activeRankingInputs.voice_score,
+        selectivity_score: activeRankingInputs.selectivity_score,
+        profile_complete: activeRankingInputs.profile_complete,
+        last_active_at: activeRankingInputs.last_active_at,
+        structured_fit_score: activeRankingInputs.structured_fit_score ?? 0.5,
+        requirement_evidence_score: activeRankingInputs.requirement_evidence_score ?? activeRankingInputs.structured_fit_score ?? 0.5,
+        production_evidence_score: activeRankingInputs.production_evidence_score ?? 0,
+        experience_match_score: activeRankingInputs.experience_match_score ?? 0.5,
+        evidence_similarity_score: activeRankingInputs.evidence_similarity_score ?? 0,
+        ranking_source: activeRankingSource,
         // private_job_context_used: true/false — content never logged (Req 27.10)
         private_job_context_used: !!(role as RoleEligibilityData & { private_job_context?: string | null }).private_job_context,
       },
@@ -911,11 +916,13 @@ async function processPair(
             error_code: aiRequirementEvidence.error_code ?? null,
             model: aiRequirementEvidence.model,
             shadow_requirement_evidence_score:
-              aiRequirementEvidenceShadowScore?.requirement_evidence_score ?? null,
+              aiRequirementEvidenceActiveScore?.requirement_evidence_score ?? null,
             shadow_production_evidence_score:
-              aiRequirementEvidenceShadowScore?.production_evidence_score ?? null,
+              aiRequirementEvidenceActiveScore?.production_evidence_score ?? null,
             shadow_rank_score:
-              aiRequirementEvidenceShadowScore?.ranking.shadow_rank_score ?? null,
+              aiRequirementEvidenceActiveScore?.ranking.shadow_rank_score ?? null,
+            active_in_ranking:
+              aiRequirementEvidenceActiveScore?.ranking.active_in_ranking ?? false,
           }
         : { status: "not_requested" },
       ranking_result: ranking
