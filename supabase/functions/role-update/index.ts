@@ -99,7 +99,7 @@ async function regenerateRoleEmbedding(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const { data: role, error } = await serviceClient
     .from("roles")
-    .select("title,category,week_one,required_skills,pending_required_skills,nice_to_have_skills,pending_nice_to_have_skills,experience_needed,work_preference,who_can_apply,visa_sponsorship_available,relocation_support_available,team_size,voice_question,domain_requirements,scale_requirement,leadership_requirement,trajectory_requirement")
+    .select("title,category,week_one,private_job_context,required_skills,pending_required_skills,nice_to_have_skills,pending_nice_to_have_skills,experience_needed,work_preference,who_can_apply,visa_sponsorship_available,relocation_support_available,team_size,voice_question,domain_requirements,scale_requirement,leadership_requirement,trajectory_requirement")
     .eq("id", roleId)
     .single();
 

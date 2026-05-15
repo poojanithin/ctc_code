@@ -50,12 +50,12 @@ export interface DimensionWeights {
 export const RANK_WEIGHTS = [35, 25, 20, 12, 8] as const;
 
 export const RANKING_WEIGHTS = {
-  skills_overlap: 0.44,
-  mcq_score: 0.31,
-  cv_relevance: 0.12,
-  selectivity: 0.06,
-  profile_completeness: 0.04,
-  recency: 0.03,
+  skills_overlap: 0.12,
+  mcq_score: 0.25,
+  cv_relevance: 0.55,
+  selectivity: 0.03,
+  profile_completeness: 0.03,
+  recency: 0.02,
 } as const;
 
 // ---------------------------------------------------------------------------

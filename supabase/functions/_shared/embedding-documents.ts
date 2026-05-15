@@ -72,6 +72,7 @@ export function buildRoleEmbeddingDocument(input: Record<string, unknown>): stri
   appendLine(lines, "Role title", input.title);
   appendLine(lines, "Role category", input.category);
   appendLine(lines, "First-week work", input.week_one);
+  appendLine(lines, "Private matching context", input.private_job_context);
   appendList(lines, "Required skills", [
     ...cleanList(input.required_skills as MaybeArray),
     ...cleanList(input.pending_required_skills as MaybeArray),

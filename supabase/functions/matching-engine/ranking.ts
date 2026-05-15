@@ -5,13 +5,13 @@
  * weighted formula defined in the design document.
  *
  * rank_score = (
- *   skills_overlap_count * 0.44 +
- *   mcq_score_normalized * 0.31 +
- *   structured_fit_score * 0.12 +
- *   selectivity_score * 0.06 +
- *   profile_completeness * 0.04 +
- *   recency_score * 0.03 +
- *   evidence_similarity_score * 0.02
+ *   structured_fit_score * 0.55 +
+ *   mcq_score_normalized * 0.25 +
+ *   skills_overlap_count * 0.12 +
+ *   selectivity_score * 0.03 +
+ *   profile_completeness * 0.03 +
+ *   recency_score * 0.02 +
+ *   evidence_similarity_score * 0.03
  * )
  *
  * Where:
@@ -34,12 +34,12 @@
 
 /** Base ranking weights sum to 1.0. Evidence similarity and relocation are small additive boosts. */
 export const RANKING_WEIGHTS = {
-  skills_overlap: 0.44,
-  mcq_score: 0.31,
-  structured_fit: 0.12,
-  selectivity: 0.06,
-  profile_completeness: 0.04,
-  recency: 0.03,
+  structured_fit: 0.55,
+  mcq_score: 0.25,
+  skills_overlap: 0.12,
+  selectivity: 0.03,
+  profile_completeness: 0.03,
+  recency: 0.02,
 } as const;
 
 /** Days thresholds for recency scoring. */
@@ -197,13 +197,13 @@ export function computeRecencyScore(lastActiveAt: string, now: Date = new Date()
  *
  * Formula (voice_score removed for bias-free deterministic ranking):
  *   rank_score = (
- *     skills_overlap_score * 0.44 +
- *     mcq_score_normalized * 0.31 +
- *     structured_fit_score * 0.12 +
- *     selectivity_score * 0.06 +
- *     profile_completeness * 0.04 +
- *     recency_score * 0.03 +
- *     evidence_similarity_score * 0.02
+ *     structured_fit_score * 0.55 +
+ *     mcq_score_normalized * 0.25 +
+ *     skills_overlap_score * 0.12 +
+ *     selectivity_score * 0.03 +
+ *     profile_completeness * 0.03 +
+ *     recency_score * 0.02 +
+ *     evidence_similarity_score * 0.03
  *   )
  *
  * structured_fit_score defaults to 0.5 (neutral) when structured matching data
@@ -237,13 +237,13 @@ export function computeRankScore(inputs: RankingInputs, now: Date = new Date()):
 
   // New formula — voice_score removed from rank_score calculation
   const rankScore =
-    skillsOverlapNormalized * RANKING_WEIGHTS.skills_overlap +
-    mcqScoreNormalized * RANKING_WEIGHTS.mcq_score +
     structuredFitScore * RANKING_WEIGHTS.structured_fit +
+    mcqScoreNormalized * RANKING_WEIGHTS.mcq_score +
+    skillsOverlapNormalized * RANKING_WEIGHTS.skills_overlap +
     selectivityScore * RANKING_WEIGHTS.selectivity +
     profileCompleteness * RANKING_WEIGHTS.profile_completeness +
     recencyScore * RANKING_WEIGHTS.recency +
-    evidenceSimilarityScore * 0.02 +
+    evidenceSimilarityScore * 0.03 +
     (inputs.relocation_boost ?? 0); // Relocation boost — Requirement 32.5
 
   return {

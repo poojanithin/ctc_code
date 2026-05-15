@@ -5,16 +5,19 @@
  * review_queue. ALL criteria must be true simultaneously.
  *
  * Eligibility criteria (Requirements 13.1, 5.2, 32):
- *   1. role.category === candidate.role_category
- *   2. intersection(candidate.skills, role.required_skills).length >= 3
- *   3. work preference compatible
- *   4. location compatible — new logic per Requirement 32
- *   5. visa sponsorship — hard filter per Requirement 32
- *   6. experience within 1 band
- *   7. assessment gate passed
+ *   1. skill evidence sufficient
+ *   2. visa sponsorship compatible — hard filter per Requirement 32
+ *   3. assessment gate passed
  *
  * No demographic inputs are used. Requirement 13.3.
  */
+
+import {
+  computeSkillEvidence,
+  normaliseSkillKey,
+  skillEvidencePasses,
+  type SkillEvidenceMatch,
+} from "./skill-evidence.ts";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -32,6 +35,8 @@ export interface CandidateEligibilityData {
   role_category: string;
   skills: string[];
   pending_skills?: string[];
+  secondary_skills?: string[];
+  pending_secondary_skills?: string[];
   work_preference: string;
   city: string;
   country: string;
@@ -43,6 +48,8 @@ export interface CandidateEligibilityData {
   last_active_at: string;
   selectivity_score: number | null;
   embedding_status?: string;
+  extracted_projects?: Array<{ description?: string | null; scale?: string | null }>;
+  extracted_experience_timeline?: Array<{ domain?: string | null; years?: number | null }>;
 }
 
 export interface RoleEligibilityData {
@@ -50,6 +57,8 @@ export interface RoleEligibilityData {
   category: string;
   required_skills: string[];
   pending_required_skills?: string[];
+  nice_to_have_skills?: string[];
+  pending_nice_to_have_skills?: string[];
   work_preference: string;
   city: string;
   country: string;
@@ -68,6 +77,8 @@ export interface AssessmentEligibilityData {
   is_valid: boolean;
   mcq_score: number | null;
   voice_score: number | null;
+  raw_transcript?: string | null;
+  voice_summary?: string | null;
 }
 
 export interface EligibilityResult {
@@ -75,6 +86,13 @@ export interface EligibilityResult {
   candidate_id: string;
   role_id: string;
   skills_overlap_count: number;
+  skill_evidence: {
+    required_concepts: string[];
+    evidence_count: number;
+    structured_count: number;
+    production_evidence_count: number;
+    matches: SkillEvidenceMatch[];
+  };
   relocation_required: boolean; // candidate city differs from role city
   criteria: {
     category_match: boolean;
@@ -108,15 +126,6 @@ export function skillsIntersection(
   }
 
   return matches;
-}
-
-function normaliseSkillKey(value: string): string {
-  return value
-    .toLowerCase()
-    .trim()
-    .replace(/[._/]+/g, " ")
-    .replace(/[^\p{L}\p{N}+#-]+/gu, " ")
-    .replace(/\s+/g, " ");
 }
 
 export function experienceBandIndex(band: string): number {
@@ -200,23 +209,33 @@ export function checkEligibility(
   role: RoleEligibilityData,
   assessment: AssessmentEligibilityData | null
 ): EligibilityResult {
-  // Criterion 1: category match
+  // Informational signal: category match.
+  // Category can be noisy after CV parsing, so skill evidence is the hard gate.
   const categoryMatch =
     candidate.role_category.toLowerCase() === role.category.toLowerCase();
 
-  // Criterion 2: skills overlap >= 3
-  const candidateSkillSet = [
-    ...(candidate.skills ?? []),
-    ...(candidate.pending_skills ?? []),
-  ];
+  // Hard gate: normalized skill evidence from structured skills, CV timeline /
+  // projects, and voice transcript. Secondary and pending secondary skills count.
   const roleSkillSet = [
     ...(role.required_skills ?? []),
     ...(role.pending_required_skills ?? []),
   ];
-  const overlappingSkills = skillsIntersection(candidateSkillSet, roleSkillSet);
-  const skillsOverlapSufficient = overlappingSkills.length >= 3;
+  const skillEvidence = computeSkillEvidence({
+    role_required_skills: roleSkillSet,
+    candidate_primary_skills: candidate.skills ?? [],
+    candidate_pending_skills: candidate.pending_skills ?? [],
+    candidate_secondary_skills: candidate.secondary_skills ?? [],
+    candidate_pending_secondary_skills: candidate.pending_secondary_skills ?? [],
+    extracted_experience_timeline: candidate.extracted_experience_timeline ?? [],
+    extracted_projects: candidate.extracted_projects ?? [],
+    raw_transcript: assessment?.raw_transcript ?? null,
+    voice_summary: assessment?.voice_summary ?? null,
+  });
+  const skillsOverlapSufficient = skillEvidencePasses(skillEvidence, assessment?.mcq_score);
 
-  // Criterion 3: work preference compatible
+  // Informational signal: work preference compatibility.
+  // Logistics preferences should influence rank/review discussion, not silently
+  // remove assessed candidates from the hirer's review queue.
   const workPreferenceCompatible =
     role.work_preference === "Remote" ||
     candidate.work_preference === role.work_preference;
@@ -227,7 +246,7 @@ export function checkEligibility(
   // Criterion 5: visa hard filter — Requirement 32.4
   const visaCompatible = checkVisaCompatible(candidate, role);
 
-  // Criterion 6: experience within 1 band
+  // Informational signal: seniority proximity. Structured fit/ranking handles it.
   const experienceWithinBand = experienceWithinOneBand(
     candidate.years_experience,
     role.experience_needed
@@ -240,12 +259,8 @@ export function checkEligibility(
     assessment.is_valid === true;
 
   const eligible =
-    categoryMatch &&
     skillsOverlapSufficient &&
-    workPreferenceCompatible &&
-    locationCompatible &&
     visaCompatible &&
-    experienceWithinBand &&
     assessmentGatePassed;
 
   // Relocation required = cities differ and role is not remote
@@ -257,7 +272,14 @@ export function checkEligibility(
     eligible,
     candidate_id: candidate.id,
     role_id: role.id,
-    skills_overlap_count: overlappingSkills.length,
+    skills_overlap_count: skillEvidence.evidence_count,
+    skill_evidence: {
+      required_concepts: skillEvidence.required_concepts,
+      evidence_count: skillEvidence.evidence_count,
+      structured_count: skillEvidence.structured_count,
+      production_evidence_count: skillEvidence.production_evidence_count,
+      matches: skillEvidence.matches,
+    },
     relocation_required: relocationRequired,
     criteria: {
       category_match: categoryMatch,

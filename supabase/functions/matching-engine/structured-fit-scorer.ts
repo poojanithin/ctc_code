@@ -9,6 +9,8 @@
  * Requirements: 36.6, 36.7, 36.10, 36.14
  */
 
+import { skillConceptKey, textContainsConcept } from "./skill-evidence.ts";
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -112,9 +114,9 @@ function scoreSeniority(candidateBand: string, requiredBand: string): number {
 
 function scoreSkillCoverage(candidate_skills: string[], required_skills: string[]): { score: number; matched: string[]; requiredCount: number } {
   if (!required_skills?.length) return { score: 100, matched: [], requiredCount: 0 };
-  const normalise = (s: string) => s.toLowerCase().trim();
+  const candidateConcepts = new Set(candidate_skills.map(skillConceptKey).filter(Boolean));
   const matched = required_skills.filter(rs =>
-    candidate_skills.some(cs => normalise(rs) === normalise(cs))
+    candidateConcepts.has(skillConceptKey(rs))
   );
   return {
     score: Math.round((matched.length / required_skills.length) * 100),
@@ -179,14 +181,15 @@ function scoreSkillsDepth(
   nice_to_have_skills: string[],
   experience_timeline: Array<{ domain: string; years: number }>
 ): { score: number; reasoning: Record<string, unknown> } {
-  const requiredCoverage = scoreSkillCoverage(candidate_skills, required_skills);
-  const niceCoverage = scoreSkillCoverage(candidate_secondary_skills, nice_to_have_skills);
+  const allCandidateSkills = [...candidate_skills, ...candidate_secondary_skills];
+  const requiredCoverage = scoreSkillCoverage(allCandidateSkills, required_skills);
+  const niceCoverage = scoreSkillCoverage(allCandidateSkills, nice_to_have_skills);
   const base = nice_to_have_skills.length > 0
     ? Math.round(requiredCoverage.score * 0.75 + niceCoverage.score * 0.25)
     : requiredCoverage.score;
   const totalYearsInDomain = experience_timeline
     .filter(e => required_skills.some(s =>
-      e.domain.toLowerCase().includes(s.toLowerCase())
+      skillConceptKey(e.domain) === skillConceptKey(s) || textContainsConcept(e.domain, skillConceptKey(s))
     ))
     .reduce((sum, e) => sum + e.years, 0);
   const evidenceBonus = Math.min(totalYearsInDomain * 2, 10);

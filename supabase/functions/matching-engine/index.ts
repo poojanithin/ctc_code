@@ -146,15 +146,27 @@ function tokenizeEvidence(value: string): Set<string> {
   );
 }
 
-function computeEvidenceSimilarity(role: RoleEligibilityData, candidate: CandidateEligibilityData): number {
+function computeEvidenceSimilarity(
+  role: RoleEligibilityData,
+  candidate: CandidateEligibilityData,
+  assessment: AssessmentEligibilityData | null
+): number {
   const roleText = [
     role.week_one,
     (role as RoleEligibilityData & { private_job_context?: string | null }).private_job_context,
   ].filter(Boolean).join(" ");
   const candidateProjects = ((candidate as CandidateEligibilityData & { extracted_projects?: unknown }).extracted_projects as Array<{ description?: string; scale?: string | null }>) ?? [];
-  const candidateText = candidateProjects
-    .map((project) => [project.description, project.scale].filter(Boolean).join(" "))
-    .join(" ");
+  const candidateTimeline = ((candidate as CandidateEligibilityData & { extracted_experience_timeline?: unknown }).extracted_experience_timeline as Array<{ domain?: string; years?: number | null }>) ?? [];
+  const candidateText = [
+    candidateProjects
+      .map((project) => [project.description, project.scale].filter(Boolean).join(" "))
+      .join(" "),
+    candidateTimeline
+      .map((entry) => [entry.domain, entry.years != null ? `${entry.years} years` : null].filter(Boolean).join(" "))
+      .join(" "),
+    assessment?.voice_summary ?? "",
+    assessment?.raw_transcript ?? "",
+  ].join(" ");
 
   const roleTokens = tokenizeEvidence(roleText);
   const candidateTokens = tokenizeEvidence(candidateText);
@@ -268,7 +280,7 @@ async function fetchAssessment(
 ): Promise<AssessmentEligibilityData | null> {
   const { data, error } = await serviceClient
     .from("assessments")
-    .select("is_complete, is_valid, mcq_score, voice_score")
+    .select("is_complete, is_valid, mcq_score, voice_score, raw_transcript, voice_summary")
     .eq("candidate_id", candidateId)
     .eq("role_id", roleId)
     .single();
@@ -304,6 +316,8 @@ function applyCandidateSnapshot(
     role_category: String(snapshot.role_category ?? candidate.role_category),
     skills: Array.isArray(snapshot.skills) ? snapshot.skills as string[] : candidate.skills,
     pending_skills: Array.isArray(snapshot.pending_skills) ? snapshot.pending_skills as string[] : candidate.pending_skills,
+    secondary_skills: Array.isArray(snapshot.secondary_skills) ? snapshot.secondary_skills as string[] : candidate.secondary_skills,
+    pending_secondary_skills: Array.isArray(snapshot.pending_secondary_skills) ? snapshot.pending_secondary_skills as string[] : candidate.pending_secondary_skills,
     work_preference: String(snapshot.work_preference ?? candidate.work_preference),
     city: String(snapshot.city ?? candidate.city),
     country: String(snapshot.country ?? candidate.country),
@@ -321,6 +335,10 @@ function applyCandidateSnapshot(
       : candidate.embedding_status,
     extracted_projects: snapshot.extracted_projects,
     extracted_experience_timeline: snapshot.extracted_experience_timeline,
+    domain_experience: Array.isArray(snapshot.domain_experience) ? snapshot.domain_experience : (candidate as CandidateEligibilityData & { domain_experience?: unknown }).domain_experience,
+    scale_experience: typeof snapshot.scale_experience === "string" ? snapshot.scale_experience : (candidate as CandidateEligibilityData & { scale_experience?: string | null }).scale_experience,
+    leadership_level: typeof snapshot.leadership_level === "string" ? snapshot.leadership_level : (candidate as CandidateEligibilityData & { leadership_level?: string }).leadership_level,
+    trajectory_level: typeof snapshot.trajectory_level === "string" ? snapshot.trajectory_level : (candidate as CandidateEligibilityData & { trajectory_level?: string }).trajectory_level,
   } as CandidateEligibilityData;
 }
 
@@ -562,10 +580,20 @@ async function processPair(
     roleWithEmbedding.jd_embedding_status !== "ready" ||
     candidateEmbeddingStatus !== "ready"
   ) {
-    return { eligible: false };
-  }
-
-  {
+    await appendAuditLog(
+      serviceClient,
+      MATCHING_ENGINE_ACTOR_ID,
+      "vector_prefilter_skipped",
+      role.id,
+      {
+        candidate_id: candidate.id,
+        role_id: role.id,
+        role_embedding_ready: Boolean(roleWithEmbedding.jd_embedding && roleWithEmbedding.jd_embedding_status === "ready"),
+        candidate_embedding_ready: Boolean(candidateEmbedding && candidateEmbeddingStatus === "ready"),
+        candidate_snapshot_used: Boolean(application.candidate_snapshot),
+      }
+    );
+  } else {
     const candidateVector = parseVector(candidateEmbedding);
     const roleVector = parseVector(roleWithEmbedding.jd_embedding);
     const similarityScore = candidateVector && roleVector ? cosineSimilarity(candidateVector, roleVector) : null;
@@ -579,29 +607,20 @@ async function processPair(
         .eq("role_id", role.id);
 
       if (similarityScore < threshold) {
-        const decisionId = `ctc_ev_${crypto.randomUUID()}`;
-        await serviceClient
-          .from("applications")
-          .update({ decision_id: decisionId })
-          .eq("candidate_id", candidate.id)
-          .eq("role_id", role.id);
-
         await appendAuditLog(
           serviceClient,
           MATCHING_ENGINE_ACTOR_ID,
-          "vector_prefilter_rejection",
+          "vector_prefilter_below_threshold",
           role.id,
           {
             candidate_id: candidate.id,
             role_id: role.id,
             similarity_score: similarityScore,
             threshold,
-            decision_id: decisionId,
             candidate_snapshot_used: Boolean(application.candidate_snapshot),
+            action: "continued_to_evidence_matching",
           }
         );
-
-        return { eligible: false };
       }
     }
   }
@@ -672,7 +691,7 @@ async function processPair(
       ? 0.05
       : 0.0;
 
-  const evidenceSimilarityScore = computeEvidenceSimilarity(role, candidateForMatch);
+  const evidenceSimilarityScore = computeEvidenceSimilarity(role, candidateForMatch, assessment);
 
   // Build ranking inputs
   const rankingInputs: RankingInputs = {
@@ -746,6 +765,7 @@ async function processPair(
       eligible: eligibility.eligible,
       criteria: eligibility.criteria,
       skills_overlap_count: eligibility.skills_overlap_count,
+      skill_evidence: eligibility.skill_evidence,
       ranking_inputs: {
         skills_overlap_count: rankingInputs.skills_overlap_count,
         required_skills_count: rankingInputs.required_skills_count,
