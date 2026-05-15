@@ -39,7 +39,8 @@ export async function middleware(request: NextRequest) {
   const isAuthPath = path === '/auth' || path.startsWith('/auth/')
   const isCandidatePath = path === '/candidate' || path.startsWith('/candidate/')
   const isAdminPath = path === '/admin' || path.startsWith('/admin/')
-  const isPublicPath = path === '/' || path.startsWith('/_next') || path.startsWith('/api/auth') || path.startsWith('/review/') || isCandidatePath
+  const isCandidateApiPath = path === '/api/cv-extract'
+  const isPublicPath = path === '/' || path.startsWith('/_next') || path.startsWith('/api/auth') || path.startsWith('/review/') || isCandidatePath || isCandidateApiPath
   const isPendingPath = path === '/pending'
   const isOnboardingPath = path === '/onboarding'
 
