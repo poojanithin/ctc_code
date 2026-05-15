@@ -158,6 +158,19 @@ function corsHeaders(): Record<string, string> {
   };
 }
 
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = "";
+
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const chunk = bytes.subarray(offset, offset + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+
+  return btoa(binary);
+}
+
 // ---------------------------------------------------------------------------
 // Schema validation
 // ---------------------------------------------------------------------------
@@ -859,7 +872,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   // 3. Read PDF bytes — never stored
   const pdfBytes = await cvFile.arrayBuffer();
-  const pdfBase64 = btoa(String.fromCharCode(...new Uint8Array(pdfBytes)));
+  const pdfBase64 = arrayBufferToBase64(pdfBytes);
   console.info(`[cv-extract] PDF size: ${pdfBytes.byteLength} bytes`);
 
   // 4. Extract via Claude
