@@ -32,6 +32,10 @@ import {
   type AssessmentEligibilityData,
   type EligibilityResult,
 } from "./eligibility.ts";
+import {
+  extractRequirementEvidenceFacts,
+  type RequirementEvidenceExtraction,
+} from "./requirement-evidence-extractor.ts";
 import { computeRankScore, computeSelectivityScore, type RankingInputs, type RankingResult } from "./ranking.ts";
 import { scoreCandidate, computeMatchPct, DEFAULT_WEIGHTS, type WeightConfig, type DimensionScores, type DimensionWeights, type CandidateData, type RoleData } from "./structured-fit-scorer.ts";
 import { captureException } from "../_shared/sentry.ts";
@@ -569,7 +573,8 @@ async function reRankQueue(
 async function processPair(
   serviceClient: ReturnType<typeof getServiceClient>,
   candidate: CandidateEligibilityData,
-  role: RoleEligibilityData
+  role: RoleEligibilityData,
+  options: { extractAiEvidenceFacts?: boolean } = {}
 ): Promise<{ eligible: boolean }> {
   const application = await fetchApplicationSnapshotContext(serviceClient, candidate.id, role.id);
   if (!application || application.candidate_yes !== true || application.status !== "pending") {
@@ -728,6 +733,7 @@ async function processPair(
   };
 
   let ranking: RankingResult | null = null;
+  let aiRequirementEvidence: RequirementEvidenceExtraction | null = null;
 
   if (eligibility.eligible) {
     // Compute rank score
@@ -744,7 +750,19 @@ async function processPair(
       .eq("candidate_id", candidate.id)
       .eq("role_id", role.id);
 
-    // Store dimension scores on review_queue row — Requirement 36.6
+    const scoreReasoning = {
+      ...dimensionScores.reasoning,
+      skills: {
+        ...dimensionScores.reasoning.skills,
+        legacy_structured_fit_score: legacyStructuredFitScore,
+        requirement_evidence_score: requirementEvidenceScore,
+        production_evidence_score: productionEvidenceScore,
+        evidence_matches: eligibility.skill_evidence.matches.slice(0, 12),
+      },
+    };
+
+    // Store deterministic scores on review_queue row before any optional AI extraction.
+    // This keeps ranking/review usable even if Claude is slow or unavailable.
     const { error: criterionUpdateError } = await serviceClient
       .from("review_queue")
       .update({
@@ -754,16 +772,7 @@ async function processPair(
         score_seniority_signals: dimensionScores.seniority_signals,
         score_trajectory: dimensionScores.trajectory,
         score_leadership: dimensionScores.leadership,
-        score_reasoning: {
-          ...dimensionScores.reasoning,
-          skills: {
-            ...dimensionScores.reasoning.skills,
-            legacy_structured_fit_score: legacyStructuredFitScore,
-            requirement_evidence_score: requirementEvidenceScore,
-            production_evidence_score: productionEvidenceScore,
-            evidence_matches: eligibility.skill_evidence.matches.slice(0, 12),
-          },
-        },
+        score_reasoning: scoreReasoning,
         evidence_similarity_score: evidenceSimilarityScore,
       })
       .eq("role_id", eligibility.role_id)
@@ -771,6 +780,24 @@ async function processPair(
 
     if (criterionUpdateError) {
       console.error("review_queue criterion scores update failed:", criterionUpdateError.message);
+    }
+
+    if (options.extractAiEvidenceFacts) {
+      aiRequirementEvidence = await extractRequirementEvidenceFacts(role, candidateForMatch, assessment);
+      const { error: factsUpdateError } = await serviceClient
+        .from("review_queue")
+        .update({
+          score_reasoning: {
+            ...scoreReasoning,
+            ai_requirement_evidence: aiRequirementEvidence,
+          },
+        })
+        .eq("role_id", eligibility.role_id)
+        .eq("candidate_id", eligibility.candidate_id);
+
+      if (factsUpdateError) {
+        console.error("review_queue AI evidence facts update failed:", factsUpdateError.message);
+      }
     }
   }
 
@@ -811,6 +838,14 @@ async function processPair(
         match_pct: matchPct,
         claude_used: false,
       },
+      ai_requirement_evidence: aiRequirementEvidence
+        ? {
+            status: aiRequirementEvidence.status,
+            facts_count: aiRequirementEvidence.facts.length,
+            error_code: aiRequirementEvidence.error_code ?? null,
+            model: aiRequirementEvidence.model,
+          }
+        : { status: "not_requested" },
       ranking_result: ranking
         ? {
             rank_score: ranking.rank_score,
@@ -847,7 +882,7 @@ async function handleCandidateSwipe(
   let eligibleCount = 0;
 
   for (const role of roles) {
-    const { eligible } = await processPair(serviceClient, candidate, role);
+    const { eligible } = await processPair(serviceClient, candidate, role, { extractAiEvidenceFacts: true });
     if (eligible) {
       eligibleCount++;
       affectedRoles.add(role.id);
@@ -896,7 +931,7 @@ async function handleRoleUpdate(
     if (!candidate) continue;
     processed += 1;
 
-    const { eligible } = await processPair(serviceClient, candidate, role);
+    const { eligible } = await processPair(serviceClient, candidate, role, { extractAiEvidenceFacts: false });
     if (eligible) {
       eligibleCount += 1;
     } else {
