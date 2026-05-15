@@ -44,6 +44,25 @@ interface Role {
   _skipped_count: number;
 }
 
+type EvidenceMatch = {
+  concept?: string;
+  role_skill?: string;
+  source?: string;
+  raw?: string;
+  confidence?: number;
+  structured?: boolean;
+};
+
+type ScoreReasoning = {
+  skills?: {
+    evidence_matches?: EvidenceMatch[];
+    requirement_evidence_score?: number;
+    production_evidence_score?: number;
+    required_matched?: string[];
+    required_count?: number;
+  };
+};
+
 interface ReviewCandidate {
   queue_id: string;
   candidate_id: string;
@@ -72,6 +91,7 @@ interface ReviewCandidate {
   score_skills_depth: number | null;
   score_seniority_signals: number | null;
   score_trajectory: number | null;
+  score_reasoning: ScoreReasoning | null;
   status: 'unreviewed' | 'skipped' | 'shortlisted' | 'passed';
   mcq_breakdown: Array<{question_text: string; option_a: string; option_b: string; option_c: string; option_d: string; correct_answer: string; candidate_answer: string | null; is_correct: boolean; points_awarded: number; points_possible: number}> | null;
   decision_id: string | null;
@@ -173,6 +193,90 @@ function getQueuePosition(candidate: ReviewCandidate, queue: ReviewCandidate[]):
   return index >= 0 ? index + 1 : '—';
 }
 
+function normaliseEvidenceKey(value: string | null | undefined): string {
+  return (value ?? '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .replace(/[._/]+/g, ' ')
+    .replace(/[^a-z0-9+#-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatPercent(value: number | null | undefined): string {
+  if (value == null || Number.isNaN(value)) return '—';
+  return `${Math.round(value * 100)}%`;
+}
+
+function evidenceSourceLabel(source?: string): string {
+  switch (source) {
+    case 'primary_skill':
+      return 'Primary skill';
+    case 'pending_primary_skill':
+      return 'Pending primary skill';
+    case 'secondary_skill':
+      return 'Secondary skill';
+    case 'pending_secondary_skill':
+      return 'Pending secondary skill';
+    case 'extracted_project':
+      return 'Project/CV evidence';
+    case 'experience_timeline':
+      return 'Experience timeline';
+    case 'voice_summary':
+    case 'voice_transcript':
+      return 'Voice mention';
+    default:
+      return source ? source.replace(/_/g, ' ') : 'Captured evidence';
+  }
+}
+
+function getEvidenceStatus(match?: EvidenceMatch): { label: string; color: string; bg: string; border: string } {
+  if (!match) {
+    return { label: 'Missing', color: '#6B7280', bg: '#F9FAFB', border: '#E5E7EB' };
+  }
+
+  if (match.source === 'voice_summary' || match.source === 'voice_transcript') {
+    return { label: 'Weak', color: '#92400E', bg: '#FFFBEB', border: '#FDE68A' };
+  }
+
+  const confidence = match.confidence ?? 0;
+  if (confidence >= 0.9 || match.structured) {
+    return { label: 'Confirmed', color: '#047857', bg: '#ECFDF5', border: '#A7F3D0' };
+  }
+  if (confidence >= 0.6) {
+    return { label: 'Supported', color: '#0F766E', bg: '#F0FDFA', border: '#99F6E4' };
+  }
+  return { label: 'Weak', color: '#92400E', bg: '#FFFBEB', border: '#FDE68A' };
+}
+
+function findRequirementEvidence(candidate: ReviewCandidate, roleSkill: string): EvidenceMatch | undefined {
+  const target = normaliseEvidenceKey(roleSkill);
+  const matches = candidate.score_reasoning?.skills?.evidence_matches ?? [];
+
+  return (
+    matches.find((match) => normaliseEvidenceKey(match.role_skill) === target) ??
+    matches.find((match) => normaliseEvidenceKey(match.concept) === target) ??
+    matches.find((match) => normaliseEvidenceKey(match.raw) === target)
+  );
+}
+
+function getRequirementEvidenceRows(candidate: ReviewCandidate, requiredSkills: string[]) {
+  return requiredSkills.map((skill) => {
+    const match = findRequirementEvidence(candidate, skill);
+    return {
+      skill,
+      match,
+      status: getEvidenceStatus(match),
+    };
+  });
+}
+
+function truncateEvidenceText(value: string | null | undefined): string {
+  const text = (value ?? '').trim();
+  if (text.length <= 120) return text;
+  return `${text.slice(0, 117).trim()}...`;
+}
+
 function expiryText(expiresAt: string): string {
   const diff = new Date(expiresAt).getTime() - Date.now();
   if (diff <= 0) return 'Expired';
@@ -204,76 +308,6 @@ function VoiceResponseSection({ transcript }: { transcript: string }) {
         >
           &ldquo;{transcript}&rdquo;
         </p>
-      </div>
-    </div>
-  );
-}
-
-// Nested semicircle score visualization using Recharts
-import { RadialBarChart, RadialBar, PolarAngleAxis } from 'recharts';
-
-interface DimensionArcProps {
-  dimensions: Array<{ label: string; score: number | null; weight: number }>;
-}
-
-function DimensionArcs({ dimensions }: DimensionArcProps) {
-  // Sort by weight ascending (inner = lowest weight, outer = highest)
-  const sorted = [...dimensions].sort((a, b) => a.weight - b.weight);
-
-  // Distinct colors for each arc — dark to light teal gradient, amber for low scores
-  const arcColors = ['#065F56', '#0F9B8E', '#2DD4BF', '#5EEAD4', '#99F6E4'];
-
-  const data = sorted.map((dim, i) => {
-    const score = dim.score ?? 0;
-    const pct = Math.round((score / 3) * 100);
-    const color = score <= 1 ? '#F59E0B' : arcColors[i] ?? '#0F9B8E';
-    return { name: dim.label, value: pct, fill: color };
-  });
-
-  const strongDimensions = dimensions.filter((dim) => (dim.score ?? 0) >= 2).length;
-
-  return (
-    <div className="flex flex-col items-center">
-      <div className="relative">
-        <RadialBarChart
-          width={200}
-          height={110}
-          cx={100}
-          cy={105}
-          innerRadius={24}
-          outerRadius={95}
-          startAngle={180}
-          endAngle={0}
-          barSize={7}
-          data={data}
-        >
-          <PolarAngleAxis type="number" domain={[0, 100]} angleAxisId={0} tick={false} />
-          <RadialBar
-            background={{ fill: '#F3F4F6' }}
-            dataKey="value"
-            angleAxisId={0}
-            cornerRadius={4}
-          />
-        </RadialBarChart>
-      </div>
-      {/* Evidence count below the chart */}
-      <div className="flex flex-col items-center -mt-1">
-        <span className="font-syne text-xl font-extrabold" style={{ color: '#0F9B8E' }}>{strongDimensions}/5</span>
-        <span className="text-[8px] uppercase tracking-wider text-gray-400">strong signals</span>
-      </div>
-      {/* Legend */}
-      <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 mt-1">
-        {sorted.map((dim, i) => {
-          const score = dim.score ?? 0;
-          const color = score <= 1 ? '#F59E0B' : arcColors[i] ?? '#0F9B8E';
-          return (
-            <div key={dim.label} className="flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full" style={{ background: color }} />
-              <span className="text-[9px] text-gray-500">{dim.label}</span>
-              <span className="text-[9px] font-bold" style={{ color }}>{score}</span>
-            </div>
-          );
-        })}
       </div>
     </div>
   );
@@ -373,14 +407,22 @@ export default function DashboardPage() {
   const fetchQueue = useCallback(async (roleId: string, currentHirerId?: string | null) => {
     const { data: roleData } = await supabase
       .from('roles')
-      .select('required_skills,nice_to_have_skills,experience_needed,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory,scale_requirement,leadership_requirement,trajectory_requirement,private_job_context')
+      .select('required_skills,pending_required_skills,nice_to_have_skills,pending_nice_to_have_skills,experience_needed,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory,scale_requirement,leadership_requirement,trajectory_requirement,private_job_context')
       .eq('id', roleId)
       .single();
 
     if (roleData) {
+      const requiredSkills = [
+        ...((roleData.required_skills ?? []) as string[]),
+        ...(((roleData as Record<string, unknown>).pending_required_skills ?? []) as string[]),
+      ];
+      const niceToHaveSkills = [
+        ...((roleData.nice_to_have_skills ?? []) as string[]),
+        ...(((roleData as Record<string, unknown>).pending_nice_to_have_skills ?? []) as string[]),
+      ];
       setRoleSkills({
-        required: (roleData.required_skills ?? []) as string[],
-        niceToHave: (roleData.nice_to_have_skills ?? []) as string[],
+        required: requiredSkills,
+        niceToHave: niceToHaveSkills,
       });
       setRoleDetail({
         weights: {
@@ -400,7 +442,7 @@ export default function DashboardPage() {
 
     const { data: queueData } = await supabase
       .from('review_queue')
-      .select('id,candidate_id,rank,skills_overlap_count,mcq_score,voice_score,profile_completeness,structured_fit_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory,hirer_reviewed')
+      .select('id,candidate_id,rank,skills_overlap_count,mcq_score,voice_score,profile_completeness,structured_fit_score,score_domain_relevance,score_scale_match,score_skills_depth,score_seniority_signals,score_trajectory,score_reasoning,hirer_reviewed')
       .eq('role_id', roleId)
       .eq('hirer_reviewed', false)
       .order('rank', { ascending: true })
@@ -440,6 +482,7 @@ export default function DashboardPage() {
         score_skills_depth: (entry as Record<string, unknown>).score_skills_depth as number | null ?? null,
         score_seniority_signals: (entry as Record<string, unknown>).score_seniority_signals as number | null ?? null,
         score_trajectory: (entry as Record<string, unknown>).score_trajectory as number | null ?? null,
+        score_reasoning: (entry as Record<string, unknown>).score_reasoning as ScoreReasoning | null ?? null,
         status: (entry.hirer_reviewed ? 'passed' : 'unreviewed') as ReviewCandidate['status'],
         mcq_breakdown: (assessment as { mcq_breakdown?: ReviewCandidate['mcq_breakdown'] } | null)?.mcq_breakdown ?? null,
         decision_id: (application as { decision_id?: string | null } | null)?.decision_id ?? null,
@@ -919,6 +962,8 @@ export default function DashboardPage() {
   if (detailCandidate) {
     const evidence = getEvidenceLabel(detailCandidate);
     const queuePosition = getQueuePosition(detailCandidate, queue);
+    const requirementRows = getRequirementEvidenceRows(detailCandidate, roleSkills.required);
+    const productionEvidenceScore = detailCandidate.score_reasoning?.skills?.production_evidence_score ?? null;
     return (
       <div className="min-h-screen bg-white">
         <header className="h-[52px] border-b flex items-center justify-between px-6" style={{ borderColor: 'var(--border)' }}>
@@ -943,38 +988,62 @@ export default function DashboardPage() {
               <span style={{ color: 'var(--teal-dark)' }}>No name, photo, age, nationality or gender was used in this ranking. Queue position is based on your questions, weights, and this candidate&apos;s assessment evidence.</span>
             </div>
 
-            {/* Matching formula — full transparency */}
+            {/* Matching evidence — full transparency */}
             <div className="mb-6">
               <p className="text-[10px] uppercase tracking-wider font-semibold mb-3" style={{ color: 'var(--teal)' }}>Evidence Breakdown</p>
-              <p className="text-xs text-gray-500 mb-3 m-0">Each dimension is scored 0-3 against your role criteria. The queue order uses these signals with your role weights and assessment results.</p>
-              {[
-                { label: 'Domain Relevance', key: 'domain_relevance', score: detailCandidate.score_domain_relevance, desc: 'Skills overlap with your required skills' },
-                { label: 'Scale Match', key: 'scale_match', score: detailCandidate.score_scale_match, desc: 'Experience at similar company scale' },
-                { label: 'Skills Depth', key: 'skills_depth', score: detailCandidate.score_skills_depth, desc: 'Evidence of depth in required skills' },
-                { label: 'Seniority Signals', key: 'seniority_signals', score: detailCandidate.score_seniority_signals, desc: 'Ownership, leadership, decision-making signals' },
-                { label: 'Trajectory', key: 'trajectory', score: detailCandidate.score_trajectory, desc: 'Career direction toward this role' },
-              ].map(dim => (
-                <div key={dim.label} className="flex items-center gap-3 mb-2">
-                  <span className="text-xs text-gray-600 w-32 flex-shrink-0">{dim.label}</span>
-                  <div className="flex-1 h-2 rounded-full bg-gray-100 overflow-hidden">
-                    <div className="h-full rounded-full" style={{ background: 'var(--teal)', width: `${Math.min((dim.score ?? 0) * 33, 100)}%` }} />
-                  </div>
-                  <span className="font-syne text-sm font-bold w-6 text-right" style={{ color: 'var(--teal)' }}>{dim.score ?? 0}</span>
-                  <span className="text-[10px] text-gray-400 w-10 text-right">{roleDetail?.weights[dim.key] ?? '—'}%</span>
+              <p className="text-xs text-gray-500 mb-3 m-0">Queue order is based on direct evidence for this role&apos;s requirements, assessment performance, production/project evidence, and seniority fit.</p>
+
+              <div className="grid grid-cols-3 gap-2 mb-4">
+                <div className="rounded-[var(--radius-md)] bg-gray-50 p-3">
+                  <p className="text-[9px] uppercase tracking-wider text-gray-400 font-semibold m-0 mb-1">Requirement evidence</p>
+                  <p className="font-syne text-lg font-extrabold m-0" style={{ color: 'var(--teal)' }}>{formatPercent(detailCandidate.structured_fit_score)}</p>
                 </div>
-              ))}
+                <div className="rounded-[var(--radius-md)] bg-gray-50 p-3">
+                  <p className="text-[9px] uppercase tracking-wider text-gray-400 font-semibold m-0 mb-1">MCQ</p>
+                  <p className="font-syne text-lg font-extrabold m-0" style={{ color: 'var(--teal)' }}>{detailCandidate.mcq_score != null ? `${Math.round(detailCandidate.mcq_score)}%` : '—'}</p>
+                </div>
+                <div className="rounded-[var(--radius-md)] bg-gray-50 p-3">
+                  <p className="text-[9px] uppercase tracking-wider text-gray-400 font-semibold m-0 mb-1">Project/CV evidence</p>
+                  <p className="font-syne text-lg font-extrabold m-0" style={{ color: 'var(--teal)' }}>{formatPercent(productionEvidenceScore)}</p>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {requirementRows.length === 0 && (
+                  <div className="rounded-[var(--radius-md)] border p-3 text-xs text-gray-500" style={{ borderColor: 'var(--border)' }}>
+                    No role requirements were captured for this role.
+                  </div>
+                )}
+                {requirementRows.map(({ skill, match, status }) => (
+                  <div key={skill} className="rounded-[var(--radius-md)] border p-3" style={{ borderColor: 'var(--border)' }}>
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="text-sm font-semibold text-gray-800 m-0">{skill}</p>
+                      <span
+                        className="rounded-full px-2.5 py-1 text-[10px] font-bold flex-shrink-0"
+                        style={{ color: status.color, background: status.bg, border: `0.5px solid ${status.border}` }}
+                      >
+                        {status.label}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-gray-400">
+                      <span>{match ? evidenceSourceLabel(match.source) : 'No direct evidence captured'}</span>
+                      {typeof match?.confidence === 'number' && <span>{Math.round(match.confidence * 100)}% confidence</span>}
+                    </div>
+                    {match?.raw && (
+                      <p className="text-[11px] text-gray-500 m-0 mt-2 leading-relaxed">{truncateEvidenceText(match.raw)}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+
               {roleDetail && (
                 <div className="mt-4 p-3 rounded-[var(--radius-md)] bg-gray-50 text-xs text-gray-600 space-y-2">
-                  <p className="m-0 font-semibold text-gray-700">Your scoring criteria:</p>
+                  <p className="m-0 font-semibold text-gray-700">Role context:</p>
                   {roleDetail.experience_needed && <p className="m-0">Experience needed: <strong>{roleDetail.experience_needed}</strong></p>}
-                  {roleDetail.scale_requirement && <p className="m-0">Scale needed: <strong>{roleDetail.scale_requirement}</strong></p>}
-                  {roleDetail.trajectory_requirement && <p className="m-0">Trajectory needed: <strong>{roleDetail.trajectory_requirement}</strong></p>}
-                  {roleDetail.leadership_requirement && <p className="m-0">Leadership needed: <strong>{roleDetail.leadership_requirement}</strong></p>}
-                  <p className="m-0">Required skills: <strong>{roleSkills.required.join(', ')}</strong></p>
-                  {roleSkills.niceToHave.length > 0 && <p className="m-0">Nice to have: <strong>{roleSkills.niceToHave.join(', ')}</strong></p>}
+                  {roleSkills.niceToHave.length > 0 && <p className="m-0">Nice-to-have bonus only: <strong>{roleSkills.niceToHave.join(', ')}</strong></p>}
                   {roleDetail.private_job_context && (
                     <>
-                      <p className="m-0 mt-2 font-semibold text-gray-700">Private job context (used for AI scoring):</p>
+                      <p className="m-0 mt-2 font-semibold text-gray-700">Private role context:</p>
                       <p className="m-0 text-gray-500 italic">{roleDetail.private_job_context}</p>
                     </>
                   )}
@@ -1420,7 +1489,7 @@ export default function DashboardPage() {
                   <div key={focusCandidate.queue_id} ref={(el) => { if (el) { (shortlistCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; (passCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; (skipCardRef as React.MutableRefObject<HTMLDivElement | null>).current = el; } }} className="focus-card-enter bg-white rounded-[var(--radius-lg)] overflow-hidden flex flex-col" style={{ border: '0.5px solid var(--border)', maxHeight: 'calc(100vh - 200px)', boxShadow: '0 4px 24px rgba(0,0,0,0.06)' }}>
                     {/* Scrollable content */}
                     <div className="flex-1 overflow-y-auto p-6">
-                      {/* Dimension arcs */}
+                      {/* Review signals */}
                       <div className="pb-4" style={{ borderBottom: '0.5px solid var(--border)' }}>
                         <div className="flex items-center justify-center mb-2">
                           <span
@@ -1434,15 +1503,21 @@ export default function DashboardPage() {
                             {getEvidenceLabel(focusCandidate).label}
                           </span>
                         </div>
-                        <DimensionArcs
-                          dimensions={[
-                            { label: 'Domain', score: focusCandidate.score_domain_relevance, weight: roleDetail?.weights.domain_relevance ?? 25 },
-                            { label: 'Skills', score: focusCandidate.score_skills_depth, weight: roleDetail?.weights.skills_depth ?? 25 },
-                            { label: 'Scale', score: focusCandidate.score_scale_match, weight: roleDetail?.weights.scale_match ?? 20 },
-                            { label: 'Seniority', score: focusCandidate.score_seniority_signals, weight: roleDetail?.weights.seniority_signals ?? 15 },
-                            { label: 'Trajectory', score: focusCandidate.score_trajectory, weight: roleDetail?.weights.trajectory ?? 15 },
-                          ]}
-                        />
+                        <div className="grid grid-cols-3 gap-2">
+                          <div className="rounded-[var(--radius-md)] bg-gray-50 p-3 text-center">
+                            <p className="text-[9px] uppercase tracking-wider text-gray-400 font-semibold m-0 mb-1">Requirement</p>
+                            <p className="font-syne text-lg font-extrabold m-0" style={{ color: 'var(--teal)' }}>{formatPercent(focusCandidate.structured_fit_score)}</p>
+                          </div>
+                          <div className="rounded-[var(--radius-md)] bg-gray-50 p-3 text-center">
+                            <p className="text-[9px] uppercase tracking-wider text-gray-400 font-semibold m-0 mb-1">MCQ</p>
+                            <p className="font-syne text-lg font-extrabold m-0" style={{ color: 'var(--teal)' }}>{focusCandidate.mcq_score != null ? `${Math.round(focusCandidate.mcq_score)}%` : '—'}</p>
+                          </div>
+                          <div className="rounded-[var(--radius-md)] bg-gray-50 p-3 text-center">
+                            <p className="text-[9px] uppercase tracking-wider text-gray-400 font-semibold m-0 mb-1">Project/CV</p>
+                            <p className="font-syne text-lg font-extrabold m-0" style={{ color: 'var(--teal)' }}>{formatPercent(focusCandidate.score_reasoning?.skills?.production_evidence_score)}</p>
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-gray-400 text-center m-0 mt-3">Ranked on role requirement evidence, assessment results, and production/project signals.</p>
                       </div>
 
                       {/* Projects section */}
