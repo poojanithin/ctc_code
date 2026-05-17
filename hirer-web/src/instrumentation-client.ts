@@ -26,6 +26,21 @@ Sentry.init({
   // Enable sending user PII (Personally Identifiable Information)
   // DISABLED — platform must never send PII to external services
   sendDefaultPii: false,
+
+  beforeSend(event, hint) {
+    const originalException = hint.originalException;
+    const message = originalException instanceof Error
+      ? originalException.message
+      : typeof originalException === 'string'
+        ? originalException
+        : event.exception?.values?.[0]?.value ?? '';
+
+    if (message.includes("Lock broken by another request with the 'steal' option")) {
+      return null;
+    }
+
+    return event;
+  },
 });
 
 export const onRouterTransitionStart = Sentry.captureRouterTransitionStart;
