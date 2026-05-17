@@ -5,6 +5,7 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+import AskAgentOverlay from '@/components/AskAgentOverlay';
 
 const supabase = createClient();
 
@@ -139,6 +140,35 @@ export default function CandidateReviewPage({ params }: Props) {
   const [deciding, setDeciding] = useState(false);
   const [reviewedToday, setReviewedToday] = useState(0);
   const [roleSkills, setRoleSkills] = useState<{ required: string[]; niceToHave: string[] }>({ required: [], niceToHave: [] });
+  const [hirerId, setHirerId] = useState<string | null>(null);
+  const [pastCandidatesCount, setPastCandidatesCount] = useState(0);
+
+  const fetchPastCandidatesCount = useCallback(async (currentRoleId: string, hId: string) => {
+    const sixMonthsAgo = new Date();
+    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+
+    const { data: pastRoles } = await supabase
+      .from('roles')
+      .select('id')
+      .eq('hirer_id', hId)
+      .neq('id', currentRoleId)
+      .limit(200);
+
+    const roleIds = (pastRoles ?? []).map((role) => role.id);
+    if (roleIds.length === 0) {
+      setPastCandidatesCount(0);
+      return;
+    }
+
+    const { data: rows } = await supabase
+      .from('review_queue')
+      .select('candidate_id')
+      .in('role_id', roleIds)
+      .gte('created_at', sixMonthsAgo.toISOString())
+      .limit(1000);
+
+    setPastCandidatesCount(new Set((rows ?? []).map((row) => row.candidate_id)).size);
+  }, []);
 
   const fetchQueue = useCallback(async () => {
     setLoading(true);
@@ -146,6 +176,17 @@ export default function CandidateReviewPage({ params }: Props) {
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { window.location.href = '/auth'; return; }
+
+      const { data: hirerData } = await supabase
+        .from('hirers')
+        .select('id')
+        .eq('auth_user_id', session.user.id)
+        .single();
+
+      if (hirerData?.id) {
+        setHirerId(hirerData.id);
+        fetchPastCandidatesCount(roleId, hirerData.id);
+      }
 
       // Fetch role skills alongside the queue — needed for skills breakdown display
       const { data: roleData } = await supabase
@@ -222,7 +263,7 @@ export default function CandidateReviewPage({ params }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [roleId]);
+  }, [roleId, fetchPastCandidatesCount]);
 
   useEffect(() => { fetchQueue(); }, [fetchQueue]);
 
@@ -426,6 +467,17 @@ export default function CandidateReviewPage({ params }: Props) {
 
           <p className="text-center text-[13px] text-gray-500">{index + 1} of {queue.length} candidates</p>
         </>
+      )}
+
+      {hirerId && (
+        <AskAgentOverlay
+          defaultContext={candidate ? 'candidate' : 'workspace'}
+          candidateId={candidate?.candidate_id}
+          roleId={roleId}
+          hirerId={hirerId}
+          candidateLabel={candidate ? `Queue #${queuePosition}` : undefined}
+          pastCandidatesCount={pastCandidatesCount}
+        />
       )}
     </main>
   );

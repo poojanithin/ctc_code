@@ -22,6 +22,7 @@ import OutreachComposeModal from '@/components/OutreachComposeModal';
 import VerdictDetailSlideOver from '@/components/VerdictDetailSlideOver';
 import NotificationBell from '@/components/NotificationBell';
 import MatchDetailSlideOver from '@/components/MatchDetailSlideOver';
+import AskAgentOverlay from '@/components/AskAgentOverlay';
 
 const supabase = createClient();
 
@@ -341,6 +342,7 @@ export default function DashboardPage() {
   const [detailCandidate, setDetailCandidate] = useState<ReviewCandidate | null>(null);
   const [repostConfirmRoleId, setRepostConfirmRoleId] = useState<string | null>(null);
   const [closeConfirmRoleId, setCloseConfirmRoleId] = useState<string | null>(null);
+  const [pastCandidatesCount, setPastCandidatesCount] = useState(0);
 
   // Match-sharing state
   const [shareOpen, setShareOpen] = useState(false);
@@ -565,6 +567,33 @@ export default function DashboardPage() {
     } catch { /* non-fatal */ }
   }, []);
 
+  const fetchPastCandidatesCount = useCallback(async (roleId: string, hId: string) => {
+    const sixMonthsAgo = new Date();
+    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+
+    const { data: pastRoles } = await supabase
+      .from('roles')
+      .select('id')
+      .eq('hirer_id', hId)
+      .neq('id', roleId)
+      .limit(200);
+
+    const roleIds = (pastRoles ?? []).map((role) => role.id);
+    if (roleIds.length === 0) {
+      setPastCandidatesCount(0);
+      return;
+    }
+
+    const { data: rows } = await supabase
+      .from('review_queue')
+      .select('candidate_id')
+      .in('role_id', roleIds)
+      .gte('created_at', sixMonthsAgo.toISOString())
+      .limit(1000);
+
+    setPastCandidatesCount(new Set((rows ?? []).map((row) => row.candidate_id)).size);
+  }, []);
+
   // -------------------------------------------------------------------------
   // Init
   // -------------------------------------------------------------------------
@@ -620,6 +649,14 @@ export default function DashboardPage() {
   }, [fetchRoles, fetchQueue, fetchMatches]);
 
   useEffect(() => { init(); }, [init]);
+
+  useEffect(() => {
+    if (!selectedRoleId || !hirerId) {
+      setPastCandidatesCount(0);
+      return;
+    }
+    fetchPastCandidatesCount(selectedRoleId, hirerId);
+  }, [selectedRoleId, hirerId, fetchPastCandidatesCount]);
 
   // -------------------------------------------------------------------------
   // Actions: Pass / Skip / Shortlist
@@ -1183,6 +1220,16 @@ export default function DashboardPage() {
           <div className="fixed bottom-0 left-0 right-0 bg-white border-t px-6 py-3 flex justify-center" style={{ borderColor: 'var(--border)' }}>
             <span className="text-sm font-semibold" style={{ color: 'var(--teal)' }}>✓ Shortlisted</span>
           </div>
+        )}
+        {selectedRoleId && hirerId && (
+          <AskAgentOverlay
+            defaultContext="candidate"
+            candidateId={detailCandidate.candidate_id}
+            roleId={selectedRoleId}
+            hirerId={hirerId}
+            roleTitle={selectedRole?.title}
+            candidateLabel={`Queue #${queuePosition}`}
+          />
         )}
       </div>
     );
@@ -1844,6 +1891,16 @@ export default function DashboardPage() {
           </div>
         </aside>
       </div>
+      )}
+
+      {hirerId && (
+        <AskAgentOverlay
+          defaultContext="workspace"
+          roleId={selectedRoleId ?? undefined}
+          hirerId={hirerId}
+          roleTitle={selectedRole?.title}
+          pastCandidatesCount={pastCandidatesCount}
+        />
       )}
 
       {/* Share matches slide-over */}
