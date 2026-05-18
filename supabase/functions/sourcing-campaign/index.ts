@@ -25,6 +25,7 @@ const SENDGRID_FROM_EMAIL = Deno.env.get("FROM_EMAIL") ?? "noreply@cutthecrapp.m
 const SENDGRID_FROM_NAME = Deno.env.get("FROM_NAME") ?? "CutTheCrapp";
 const SOURCING_PROVIDER_WEBHOOK_URL = Deno.env.get("SOURCING_PROVIDER_WEBHOOK_URL") ?? "";
 const SOURCING_PROVIDER_WEBHOOK_SECRET = Deno.env.get("SOURCING_PROVIDER_WEBHOOK_SECRET") ?? "";
+const SOURCING_INTERNAL_SECRET = Deno.env.get("SOURCING_INTERNAL_SECRET") ?? "";
 const GITHUB_TOKEN_PRESENT = Boolean(Deno.env.get("GITHUB_TOKEN"));
 const ENABLE_GITHUB_SOURCING = (Deno.env.get("ENABLE_GITHUB_SOURCING") ?? "true").toLowerCase() !== "false";
 const SOURCING_DAILY_SEND_CAP = Number(Deno.env.get("SOURCING_DAILY_SEND_CAP") ?? "20");
@@ -104,9 +105,11 @@ function jsonResponse(body: unknown, status: number): Response {
 function isServiceRequest(req: Request): boolean {
   const authHeader = req.headers.get("Authorization") ?? "";
   const apiKeyHeader = req.headers.get("apikey") ?? "";
+  const internalSecretHeader = req.headers.get("x-internal-secret") ?? "";
   return Boolean(
-    SUPABASE_SERVICE_ROLE_KEY &&
-      (apiKeyHeader === SUPABASE_SERVICE_ROLE_KEY || authHeader === `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`),
+    (SUPABASE_SERVICE_ROLE_KEY &&
+      (apiKeyHeader === SUPABASE_SERVICE_ROLE_KEY || authHeader === `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`)) ||
+      (SOURCING_INTERNAL_SECRET && internalSecretHeader === SOURCING_INTERNAL_SECRET),
   );
 }
 
@@ -424,6 +427,7 @@ async function triggerGithubSourcing(serviceClient: ServiceClient, campaign: Cam
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...(SOURCING_INTERNAL_SECRET ? { "x-internal-secret": SOURCING_INTERNAL_SECRET } : {}),
         apikey: SUPABASE_SERVICE_ROLE_KEY,
         Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
       },

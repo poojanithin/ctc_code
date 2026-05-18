@@ -16,6 +16,7 @@ import { captureException } from "../_shared/sentry.ts";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const GITHUB_TOKEN = Deno.env.get("GITHUB_TOKEN") ?? "";
+const SOURCING_INTERNAL_SECRET = Deno.env.get("SOURCING_INTERNAL_SECRET") ?? "";
 const GITHUB_API_BASE = "https://api.github.com";
 const GITHUB_SOURCING_MAX_USERS = clampNumber(Deno.env.get("GITHUB_SOURCING_MAX_USERS"), 20, 1, 50);
 const GITHUB_SOURCING_SEARCH_LIMIT = clampNumber(Deno.env.get("GITHUB_SOURCING_SEARCH_LIMIT"), 20, 1, 100);
@@ -96,9 +97,11 @@ function jsonResponse(body: unknown, status: number): Response {
 function isServiceRequest(req: Request): boolean {
   const authHeader = req.headers.get("Authorization") ?? "";
   const apiKeyHeader = req.headers.get("apikey") ?? "";
+  const internalSecretHeader = req.headers.get("x-internal-secret") ?? "";
   return Boolean(
-    SUPABASE_SERVICE_ROLE_KEY &&
-      (apiKeyHeader === SUPABASE_SERVICE_ROLE_KEY || authHeader === `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`),
+    (SUPABASE_SERVICE_ROLE_KEY &&
+      (apiKeyHeader === SUPABASE_SERVICE_ROLE_KEY || authHeader === `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`)) ||
+      (SOURCING_INTERNAL_SECRET && internalSecretHeader === SOURCING_INTERNAL_SECRET),
   );
 }
 
@@ -466,6 +469,7 @@ async function upsertSourcingLead(input: {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      ...(SOURCING_INTERNAL_SECRET ? { "x-internal-secret": SOURCING_INTERNAL_SECRET } : {}),
       apikey: SUPABASE_SERVICE_ROLE_KEY,
       Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
     },
