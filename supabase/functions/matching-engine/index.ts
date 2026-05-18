@@ -39,7 +39,7 @@ import {
   type RequirementEvidenceExtraction,
   type RequirementEvidenceShadowScore,
 } from "./requirement-evidence-extractor.ts";
-import { computeRankScore, computeSelectivityScore, RANKING_WEIGHTS, type RankingInputs, type RankingResult } from "./ranking.ts";
+import { computeRankScore, computeSelectivityScore, RANKING_WEIGHTS, getRankingWeights, type RankingInputs, type RankingResult } from "./ranking.ts";
 import { scoreCandidate, computeMatchPct, DEFAULT_WEIGHTS, type WeightConfig, type DimensionScores, type DimensionWeights, type CandidateData, type RoleData } from "./structured-fit-scorer.ts";
 import { captureException } from "../_shared/sentry.ts";
 import { securityHeaders } from "../_shared/security-headers.ts";
@@ -192,7 +192,8 @@ function describeExperienceFit(
   roleYears: string,
   candidateBandIdx: number,
   roleBandIdx: number,
-  score: number
+  score: number,
+  rankingWeight = RANKING_WEIGHTS.seniority_fit
 ): Record<string, unknown> {
   let label = "below_requirement";
   if (candidateBandIdx === -1 || roleBandIdx === -1) {
@@ -211,7 +212,7 @@ function describeExperienceFit(
     match_score: score,
     label,
     used_in_ranking: true,
-    ranking_weight: RANKING_WEIGHTS.seniority_fit,
+    ranking_weight: rankingWeight,
   };
 }
 
@@ -310,7 +311,7 @@ async function fetchRole(
 ): Promise<RoleEligibilityData | null> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, pending_required_skills, nice_to_have_skills, pending_nice_to_have_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, jd_embedding_status, similarity_threshold, domain_requirements, scale_requirement, leadership_requirement, trajectory_requirement")
+    .select("id, category, ranking_preset, required_skills, pending_required_skills, nice_to_have_skills, pending_nice_to_have_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, jd_embedding_status, similarity_threshold, domain_requirements, scale_requirement, leadership_requirement, trajectory_requirement")
     .eq("id", roleId)
     .eq("is_active", true)
     .single();
@@ -325,7 +326,7 @@ async function fetchActiveRoles(
 ): Promise<RoleEligibilityData[]> {
   const { data, error } = await serviceClient
     .from("roles")
-    .select("id, category, required_skills, pending_required_skills, nice_to_have_skills, pending_nice_to_have_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, jd_embedding_status, similarity_threshold, domain_requirements, scale_requirement, leadership_requirement, trajectory_requirement")
+    .select("id, category, ranking_preset, required_skills, pending_required_skills, nice_to_have_skills, pending_nice_to_have_skills, work_preference, city, country, region, who_can_apply, visa_sponsorship_available, relocation_support_available, experience_needed, private_job_context, week_one, weight_domain_relevance, weight_scale_match, weight_skills_depth, weight_seniority_signals, weight_trajectory, jd_embedding, jd_embedding_status, similarity_threshold, domain_requirements, scale_requirement, leadership_requirement, trajectory_requirement")
     .eq("is_active", true);
 
   if (error || !data) return [];
@@ -539,7 +540,7 @@ async function reRankQueue(
   // Fetch the role's required skill count for normalisation, including pending raw skills.
   const { data: roleData, error: roleError } = await serviceClient
     .from("roles")
-    .select("required_skills,pending_required_skills")
+    .select("required_skills,pending_required_skills,ranking_preset")
     .eq("id", roleId)
     .single();
 
@@ -557,6 +558,7 @@ async function reRankQueue(
     id: string;
     candidate_id: string;
     rank_score: number;
+    score_reasoning: Record<string, unknown>;
   };
 
   const scored: EntryWithScore[] = entries.map((entry: {
@@ -592,9 +594,31 @@ async function reRankQueue(
       production_evidence_score: productionEvidenceScore ?? 0,
       experience_match_score: experienceMatchScore ?? (entry.score_seniority_signals != null ? entry.score_seniority_signals / 100 : undefined),
       evidence_similarity_score: entry.evidence_similarity_score ?? 0,
+      ranking_preset: (roleData as { ranking_preset?: string | null } | null)?.ranking_preset ?? null,
     };
     const result = computeRankScore(inputs, now);
-    return { id: entry.id, candidate_id: entry.candidate_id, rank_score: result.rank_score };
+    const existingReasoning = entry.score_reasoning && typeof entry.score_reasoning === "object" && !Array.isArray(entry.score_reasoning)
+      ? entry.score_reasoning as Record<string, unknown>
+      : {};
+    const existingRanking = existingReasoning.ranking && typeof existingReasoning.ranking === "object" && !Array.isArray(existingReasoning.ranking)
+      ? existingReasoning.ranking as Record<string, unknown>
+      : {};
+
+    return {
+      id: entry.id,
+      candidate_id: entry.candidate_id,
+      rank_score: result.rank_score,
+      score_reasoning: {
+        ...existingReasoning,
+        ranking: {
+          ...existingRanking,
+          preset: result.ranking_preset,
+          weights: result.weights,
+          source: existingRanking.source ?? "role_update_rerank",
+          rank_score: result.rank_score,
+        },
+      },
+    };
   });
 
   // Sort descending by rank_score
@@ -622,7 +646,7 @@ async function reRankQueue(
     const entry = toKeep[i];
     const { error: updateError } = await serviceClient
       .from("review_queue")
-      .update({ rank: i + 1, updated_at: now.toISOString() })
+      .update({ rank: i + 1, score_reasoning: entry.score_reasoning, updated_at: now.toISOString() })
       .eq("id", entry.id);
 
     if (updateError) {
@@ -771,6 +795,8 @@ async function processPair(
   const legacyStructuredFitScore = matchPct / 100;
   const requirementEvidenceScore = eligibility.skill_evidence.requirement_evidence_score;
   const productionEvidenceScore = eligibility.skill_evidence.production_evidence_score;
+  const roleRankingPreset = (role as RoleEligibilityData & { ranking_preset?: string | null }).ranking_preset ?? null;
+  const roleRankingWeights = getRankingWeights(roleRankingPreset);
 
   // Compute experience match score (1.0 = exact, 0.5 = within 1 band, 0.0 = outside)
   const candidateBandIdx = experienceBandIndex(candidateForMatch.years_experience);
@@ -782,7 +808,8 @@ async function processPair(
     role.experience_needed,
     candidateBandIdx,
     roleBandIdx,
-    experienceMatchScore
+    experienceMatchScore,
+    roleRankingWeights.seniority_fit
   );
 
   // Category match score
@@ -810,6 +837,7 @@ async function processPair(
     experience_match_score: experienceMatchScore,
     category_match_score: categoryMatchScore,
     evidence_similarity_score: evidenceSimilarityScore,
+    ranking_preset: roleRankingPreset,
   };
 
   let activeRankingInputs = rankingInputs;
@@ -891,6 +919,12 @@ async function processPair(
         ranking_source: activeRankingSource,
         evidence_matches: eligibility.skill_evidence.matches.slice(0, 12),
       },
+      ranking: {
+        preset: ranking.ranking_preset,
+        weights: ranking.weights,
+        source: activeRankingSource,
+        rank_score: ranking.rank_score,
+      },
       experience_fit: experienceFitReasoning,
       ai_requirement_evidence: aiRequirementEvidence,
       ai_requirement_evidence_shadow_score: aiRequirementEvidenceActiveScore,
@@ -917,6 +951,9 @@ async function processPair(
       console.error("review_queue criterion scores update failed:", criterionUpdateError.message);
     }
   }
+
+  const auditRankingPreset = ranking?.ranking_preset ?? roleRankingPreset ?? "default";
+  const auditRankingWeights = ranking?.weights ?? roleRankingWeights;
 
   // Audit log — every eligibility check result and ranking score components.
   // Requirements 13.4, 16.5, 36.9
@@ -945,6 +982,8 @@ async function processPair(
         production_evidence_score: activeRankingInputs.production_evidence_score ?? 0,
         experience_match_score: activeRankingInputs.experience_match_score ?? 0.5,
         evidence_similarity_score: activeRankingInputs.evidence_similarity_score ?? 0,
+        ranking_preset: auditRankingPreset,
+        ranking_weights: auditRankingWeights,
         ranking_source: activeRankingSource,
         // private_job_context_used: true/false — content never logged (Req 27.10)
         private_job_context_used: !!(role as RoleEligibilityData & { private_job_context?: string | null }).private_job_context,
@@ -974,6 +1013,8 @@ async function processPair(
         : { status: "not_requested" },
       ranking_result: ranking
         ? {
+            ranking_preset: ranking.ranking_preset,
+            weights: ranking.weights,
             rank_score: ranking.rank_score,
             components: ranking.components,
           }

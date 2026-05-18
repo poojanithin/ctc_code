@@ -17,6 +17,11 @@ const EXPERIENCE_OPTIONS = ['0-2','3-5','6-10','10+'];
 const WORK_PREFS = ['Remote','Hybrid','On-site'];
 const TEAM_SIZES = ['1-5','6-15','16-50','51-200','200+'];
 const CURRENCIES = ['AED', 'USD', 'GBP', 'EUR', 'PKR', 'SAR', 'QAR', 'INR', 'Other'];
+type RankingPreset = 'default' | 'technical';
+const RANKING_PRESET_OPTIONS: Array<{ value: RankingPreset; label: string; helper: string }> = [
+  { value: 'default', label: 'Default', helper: 'Existing weighting for general roles.' },
+  { value: 'technical', label: 'Technical', helper: 'More weight on MCQ and project evidence for engineering, data, and AI roles.' },
+];
 const WHO_CAN_APPLY_OPTIONS = [
   { value: 'local_only', label: 'Local only', desc: 'Same city as role' },
   { value: 'same_country', label: 'Same country only', desc: '' },
@@ -73,6 +78,12 @@ const PRESETS = [
   { name: 'Scale and execution', description: 'For fast scaling companies where operating at scale is critical.', order: ['scale_match', 'skills_depth', 'seniority_signals', 'domain_relevance', 'trajectory'] as WeightCriterion['key'][] },
 ];
 
+function inferRankingPresetForCategory(category: string): RankingPreset {
+  return ['engineering', 'data', 'ai', 'ai/ml', 'machine learning', 'data science'].includes(category.trim().toLowerCase())
+    ? 'technical'
+    : 'default';
+}
+
 interface VoiceQuestion {
   question_text: string;
   tag: string;
@@ -85,6 +96,7 @@ export default function NewRolePage() {
   const [form, setForm] = useState({
     title: '',
     category: '',
+    ranking_preset: 'default' as RankingPreset,
     week_one: '',
     experience_needed: '',
     work_preference: '',
@@ -159,7 +171,10 @@ export default function NewRolePage() {
       setForm(prev => ({
         ...prev,
         ...(extracted.role_title && !prev.title ? { title: extracted.role_title } : {}),
-        ...(extracted.category && !prev.category ? { category: extracted.category } : {}),
+        ...(extracted.category && !prev.category ? {
+          category: extracted.category,
+          ranking_preset: inferRankingPresetForCategory(extracted.category),
+        } : {}),
         ...(extracted.week_one && !prev.week_one ? { week_one: extracted.week_one } : {}),
         ...(extracted.private_context && !prev.private_job_context ? { private_job_context: extracted.private_context } : {}),
         ...(extracted.experience_band && !prev.experience_needed ? { experience_needed: extracted.experience_band } : {}),
@@ -239,6 +254,7 @@ export default function NewRolePage() {
       const payload = {
         title: form.title,
         category: form.category,
+        ranking_preset: form.ranking_preset,
         week_one: form.week_one,
         experience_needed: form.experience_needed,
         work_preference: form.work_preference,
@@ -307,6 +323,14 @@ export default function NewRolePage() {
   // -------------------------------------------------------------------------
   const updateField = (field: string, value: unknown) => {
     setForm(prev => ({ ...prev, [field]: value }));
+  };
+
+  const updateCategory = (category: string) => {
+    setForm(prev => ({
+      ...prev,
+      category,
+      ranking_preset: inferRankingPresetForCategory(category),
+    }));
   };
 
   const updateDomainRequirement = (
@@ -410,12 +434,33 @@ export default function NewRolePage() {
             id="role-category"
             required
             value={form.category}
-            onChange={(e) => updateField('category', e.target.value)}
+            onChange={(e) => updateCategory(e.target.value)}
             className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
           >
             <option value="">Select category</option>
             {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
+        </div>
+
+        {/* ----------------------------------------------------------------- */}
+        {/* Ranking preset */}
+        {/* ----------------------------------------------------------------- */}
+        <div>
+          <label htmlFor="ranking-preset" className="block text-sm font-medium text-gray-700 mb-1.5">Ranking preset *</label>
+          <select
+            id="ranking-preset"
+            required
+            value={form.ranking_preset}
+            onChange={(e) => updateField('ranking_preset', e.target.value as RankingPreset)}
+            className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
+          >
+            {RANKING_PRESET_OPTIONS.map(option => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+          <p className="text-xs text-gray-500 mt-1">
+            {RANKING_PRESET_OPTIONS.find(option => option.value === form.ranking_preset)?.helper}
+          </p>
         </div>
 
         {/* ----------------------------------------------------------------- */}

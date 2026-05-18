@@ -23,6 +23,7 @@ import {
   isScaleValue,
   isTrajectoryLevel,
 } from "../_shared/matching-constants.ts";
+import { isRankingPreset, type RankingPreset } from "../_shared/ranking-presets.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -47,6 +48,7 @@ export interface RolePostBody {
   team_size: string;
   voice_question?: string;
   private_job_context?: string;
+  ranking_preset?: RankingPreset;
   reposted_from?: string;
   repost_count?: number;
   gate_confirmed?: boolean;
@@ -125,6 +127,10 @@ export function validateRolePostBody(raw: unknown): ValidationOutcome {
       status: 400,
       error: `category must be one of: ${ROLE_CATEGORIES.join(", ")}.`,
     };
+  }
+
+  if (body.ranking_preset !== undefined && body.ranking_preset !== null && !isRankingPreset(body.ranking_preset)) {
+    return { valid: false, status: 400, error: "ranking_preset must be one of: default, technical." };
   }
 
   // -------------------------------------------------------------------------

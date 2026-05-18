@@ -14,6 +14,11 @@ const EXPERIENCE_OPTIONS = ['0-2','3-5','6-10','10+'];
 const WORK_PREFS = ['Remote','Hybrid','On-site'];
 const TEAM_SIZES = ['1-5','6-15','16-50','51-200','200+'];
 const CURRENCIES = ['AED', 'USD', 'GBP', 'EUR', 'PKR', 'SAR', 'QAR', 'INR', 'Other'];
+type RankingPreset = 'default' | 'technical';
+const RANKING_PRESET_OPTIONS: Array<{ value: RankingPreset; label: string; helper: string }> = [
+  { value: 'default', label: 'Default', helper: 'Existing weighting for general roles.' },
+  { value: 'technical', label: 'Technical', helper: 'More weight on MCQ and project evidence for engineering, data, and AI roles.' },
+];
 const WHO_CAN_APPLY_OPTIONS = [
   { value: 'local_only', label: 'Local only', desc: 'Same city as role' },
   { value: 'same_country', label: 'Same country only', desc: '' },
@@ -63,6 +68,12 @@ interface Props {
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function inferRankingPresetForCategory(category: string): RankingPreset {
+  return ['engineering', 'data', 'ai', 'ai/ml', 'machine learning', 'data science'].includes(category.trim().toLowerCase())
+    ? 'technical'
+    : 'default';
+}
+
 export default function EditRolePage({ params }: Props) {
   const { roleId } = params;
 
@@ -78,6 +89,7 @@ export default function EditRolePage({ params }: Props) {
   const [form, setForm] = useState({
     title: '',
     category: '',
+    ranking_preset: 'default' as RankingPreset,
     week_one: '',
     experience_needed: '',
     work_preference: '',
@@ -109,7 +121,7 @@ export default function EditRolePage({ params }: Props) {
 
       const { data: role, error: roleErr } = await supabase
         .from('roles')
-        .select('title,category,week_one,experience_needed,work_preference,city,country,currency,who_can_apply,visa_sponsorship_available,relocation_support_available,salary_min,salary_max,team_size,required_skills,nice_to_have_skills,domain_requirements,scale_requirement,leadership_requirement,trajectory_requirement,private_job_context')
+        .select('title,category,ranking_preset,week_one,experience_needed,work_preference,city,country,currency,who_can_apply,visa_sponsorship_available,relocation_support_available,salary_min,salary_max,team_size,required_skills,nice_to_have_skills,domain_requirements,scale_requirement,leadership_requirement,trajectory_requirement,private_job_context')
         .eq('id', roleId)
         .single();
 
@@ -121,6 +133,7 @@ export default function EditRolePage({ params }: Props) {
       setForm({
         title: role.title ?? '',
         category: role.category ?? '',
+        ranking_preset: ((role.ranking_preset as RankingPreset | null) ?? inferRankingPresetForCategory(role.category ?? '')),
         week_one: role.week_one ?? '',
         experience_needed: role.experience_needed ?? '',
         work_preference: role.work_preference ?? '',
@@ -154,6 +167,14 @@ export default function EditRolePage({ params }: Props) {
     setForm(prev => ({ ...prev, [field]: value }));
   };
 
+  const updateCategory = (category: string) => {
+    setForm(prev => ({
+      ...prev,
+      category,
+      ranking_preset: inferRankingPresetForCategory(category),
+    }));
+  };
+
   const updateDomainRequirement = (
     index: number,
     patch: Partial<{ domain: string; priority: 'primary' | 'secondary'; required: boolean }>
@@ -178,6 +199,7 @@ export default function EditRolePage({ params }: Props) {
         role_id: roleId,
         title: form.title.trim(),
         category: form.category,
+        ranking_preset: form.ranking_preset,
         week_one: form.week_one.trim(),
         experience_needed: form.experience_needed,
         work_preference: form.work_preference,
@@ -267,12 +289,30 @@ export default function EditRolePage({ params }: Props) {
           <select
             required
             value={form.category}
-            onChange={(e) => updateField('category', e.target.value)}
+            onChange={(e) => updateCategory(e.target.value)}
             className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
           >
             <option value="">Select category</option>
             {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
+        </div>
+
+        {/* Ranking preset */}
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1.5">Ranking preset *</label>
+          <select
+            required
+            value={form.ranking_preset}
+            onChange={(e) => updateField('ranking_preset', e.target.value as RankingPreset)}
+            className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
+          >
+            {RANKING_PRESET_OPTIONS.map(option => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+          <p className="text-xs text-gray-500 mt-1">
+            {RANKING_PRESET_OPTIONS.find(option => option.value === form.ranking_preset)?.helper}
+          </p>
         </div>
 
         {/* Week one */}

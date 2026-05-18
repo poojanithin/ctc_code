@@ -2,17 +2,15 @@
  * ranking.ts — Matching Engine ranking formula
  *
  * Computes a rank_score for an eligible candidate-role pair using the
- * weighted formula defined in the design document.
+ * weighted formula defined by the role ranking preset.
  *
- * rank_score = (
- *   requirement_evidence_score * 0.55 +
- *   mcq_score_normalized * 0.20 +
- *   production_evidence_score * 0.10 +
- *   seniority_fit_score * 0.10 +
- *   evidence_similarity_score * 0.03 +
- *   profile_completeness * 0.01 +
- *   recency_score * 0.01
- * )
+ * Default preset:
+ *   requirement_evidence 0.55, MCQ 0.20, production evidence 0.10,
+ *   seniority fit 0.10, evidence similarity 0.03, profile 0.01, recency 0.01.
+ *
+ * Technical preset:
+ *   requirement_evidence 0.40, MCQ 0.25, production evidence 0.25,
+ *   seniority fit 0.08, evidence similarity 0.02.
  *
  * Where:
  *   - skills_overlap_count: overlapping skills / max(required_skills.length, 1), 0-1
@@ -29,20 +27,23 @@
  * All inputs are logged. Requirements: 13.2, 13.3, 13.4.
  */
 
+import {
+  DEFAULT_RANKING_PRESET,
+  RANKING_WEIGHT_PRESETS,
+  getRankingWeights,
+  resolveRankingPreset,
+  type RankingPreset,
+  type RankingWeights,
+} from "../_shared/ranking-presets.ts";
+
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Base ranking weights sum to 1.0. Preference/feed gates are not ranked again here. */
-export const RANKING_WEIGHTS = {
-  requirement_evidence: 0.55,
-  mcq_score: 0.20,
-  production_evidence: 0.10,
-  seniority_fit: 0.10,
-  evidence_similarity: 0.03,
-  profile_completeness: 0.01,
-  recency: 0.01,
-} as const;
+/** Backward-compatible default weights. Role ranking uses RANKING_WEIGHT_PRESETS. */
+export const RANKING_WEIGHTS = RANKING_WEIGHT_PRESETS.default;
+export { DEFAULT_RANKING_PRESET, RANKING_WEIGHT_PRESETS, getRankingWeights };
+export type { RankingPreset, RankingWeights };
 
 /** Days thresholds for recency scoring. */
 const RECENCY_RECENT_DAYS = 7;
@@ -83,6 +84,8 @@ export interface RankingInputs {
   relocation_boost?: number;
   /** Evidence similarity 0-1 between role context/week-one work and candidate impact examples. Tie-breaker only. */
   evidence_similarity_score?: number;
+  /** Role-level ranking preset. Defaults to the existing weighting when absent. */
+  ranking_preset?: RankingPreset | string | null;
 }
 
 /**
@@ -92,6 +95,8 @@ export interface RankingInputs {
 export interface RankingResult {
   candidate_id: string;
   role_id: string;
+  ranking_preset: RankingPreset;
+  weights: RankingWeights;
   rank_score: number;
   components: {
     skills_overlap_normalized: number;
@@ -221,6 +226,8 @@ export function computeRecencyScore(lastActiveAt: string, now: Date = new Date()
  * Requirements: 13.2, 13.3
  */
 export function computeRankScore(inputs: RankingInputs, now: Date = new Date()): RankingResult {
+  const rankingPreset = resolveRankingPreset(inputs.ranking_preset, null);
+  const weights = getRankingWeights(rankingPreset);
   const skillsOverlapNormalized = normaliseSkillsOverlap(
     inputs.skills_overlap_count,
     inputs.required_skills_count
@@ -252,17 +259,19 @@ export function computeRankScore(inputs: RankingInputs, now: Date = new Date()):
   // Ranking is evidence-first. Feed/application preference gates are not scored
   // again here, and raw voice score is not used for bias-sensitive ranking.
   const rankScore =
-    requirementEvidenceScore * RANKING_WEIGHTS.requirement_evidence +
-    mcqScoreNormalized * RANKING_WEIGHTS.mcq_score +
-    productionEvidenceScore * RANKING_WEIGHTS.production_evidence +
-    experienceMatchScore * RANKING_WEIGHTS.seniority_fit +
-    evidenceSimilarityScore * RANKING_WEIGHTS.evidence_similarity +
-    profileCompleteness * RANKING_WEIGHTS.profile_completeness +
-    recencyScore * RANKING_WEIGHTS.recency;
+    requirementEvidenceScore * weights.requirement_evidence +
+    mcqScoreNormalized * weights.mcq_score +
+    productionEvidenceScore * weights.production_evidence +
+    experienceMatchScore * weights.seniority_fit +
+    evidenceSimilarityScore * weights.evidence_similarity +
+    profileCompleteness * weights.profile_completeness +
+    recencyScore * weights.recency;
 
   return {
     candidate_id: inputs.candidate_id,
     role_id: inputs.role_id,
+    ranking_preset: rankingPreset,
+    weights,
     rank_score: rankScore,
     components: {
       skills_overlap_normalized: skillsOverlapNormalized,

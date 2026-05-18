@@ -57,6 +57,7 @@ export interface CandidateEligibilityData {
 export interface RoleEligibilityData {
   id: string;
   category: string;
+  ranking_preset?: string | null;
   required_skills: string[];
   pending_required_skills?: string[];
   nice_to_have_skills?: string[];

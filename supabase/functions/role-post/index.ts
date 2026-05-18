@@ -32,6 +32,7 @@ import {
   EMBEDDING_DOCUMENT_VERSION,
   sha256Hex,
 } from "../_shared/embedding-documents.ts";
+import { inferRankingPresetForCategory } from "../_shared/ranking-presets.ts";
 
 // ---------------------------------------------------------------------------
 // Environment — all secrets from env vars only (Requirement 18.4)
@@ -318,6 +319,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     hirer_id: hirerId,
     title: body.title.trim(),
     category: body.category,
+    ranking_preset: body.ranking_preset ?? inferRankingPresetForCategory(body.category),
     week_one: body.week_one.trim(),
     required_skills: normalizedRequiredSkills.canonical,
     nice_to_have_skills: normalizedNiceSkills.canonical,

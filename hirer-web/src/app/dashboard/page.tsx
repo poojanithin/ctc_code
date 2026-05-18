@@ -917,7 +917,7 @@ export default function DashboardPage() {
       // Fetch original role data
       const { data: originalRole } = await supabase
         .from('roles')
-        .select('title,category,week_one,required_skills,nice_to_have_skills,experience_needed,work_preference,city,country,who_can_apply,visa_sponsorship_available,relocation_support_available,currency,salary_min,salary_max,team_size,private_job_context,voice_question,repost_count,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory,similarity_threshold,scale_requirement,leadership_requirement,trajectory_requirement,domain_requirements')
+        .select('title,category,ranking_preset,week_one,required_skills,nice_to_have_skills,experience_needed,work_preference,city,country,who_can_apply,visa_sponsorship_available,relocation_support_available,currency,salary_min,salary_max,team_size,private_job_context,voice_question,repost_count,weight_domain_relevance,weight_scale_match,weight_skills_depth,weight_seniority_signals,weight_trajectory,similarity_threshold,scale_requirement,leadership_requirement,trajectory_requirement,domain_requirements')
         .eq('id', roleId)
         .single();
 
@@ -927,6 +927,7 @@ export default function DashboardPage() {
       const payload = {
         title: originalRole.title,
         category: originalRole.category,
+        ranking_preset: originalRole.ranking_preset,
         week_one: originalRole.week_one,
         required_skills: originalRole.required_skills,
         nice_to_have_skills: originalRole.nice_to_have_skills,

@@ -27,6 +27,10 @@ import {
   isScaleValue,
   isTrajectoryLevel,
 } from "../_shared/matching-constants.ts";
+import {
+  inferRankingPresetForCategory,
+  isRankingPreset,
+} from "../_shared/ranking-presets.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -256,6 +260,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (body.trajectory_requirement !== undefined && body.trajectory_requirement !== null && !isTrajectoryLevel(body.trajectory_requirement)) {
     return jsonResponse({ error: `trajectory_requirement must be one of: ${TRAJECTORY_LEVELS.join(", ")}.` }, 400);
   }
+  if (body.ranking_preset !== undefined && body.ranking_preset !== null && !isRankingPreset(body.ranking_preset)) {
+    return jsonResponse({ error: "ranking_preset must be one of: default, technical." }, 400);
+  }
 
   const serviceClient = getServiceClient();
   const roleId = body.role_id.trim();
@@ -283,6 +290,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const updatePayload = {
     title: body.title.trim(),
     category: body.category,
+    ranking_preset: isRankingPreset(body.ranking_preset)
+      ? body.ranking_preset
+      : inferRankingPresetForCategory(String(body.category)),
     week_one: body.week_one.trim(),
     experience_needed: body.experience_needed,
     work_preference: body.work_preference,
