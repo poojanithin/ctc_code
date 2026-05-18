@@ -103,6 +103,15 @@ verify_jwt = false
 [functions.notification-worker]
 verify_jwt = false
 
+[functions.sourcing-campaign]
+verify_jwt = false
+
+[functions.sourcing-track]
+verify_jwt = false
+
+[functions.github-sourcing]
+verify_jwt = false
+
 [analytics]
 enabled = true
 port = 54327

@@ -43,6 +43,13 @@ interface Role {
   _match_count: number;
   _shortlisted_count: number;
   _skipped_count: number;
+  _sourcing_campaign: {
+    status: string;
+    leads_found_count: number;
+    outreach_sent_count: number;
+    clicked_count: number;
+    applied_count: number;
+  } | null;
 }
 
 type EvidenceMatch = {
@@ -395,11 +402,23 @@ export default function DashboardPage() {
       .order('posted_at', { ascending: false });
 
     const enriched = await Promise.all((rolesData ?? []).map(async (role) => {
-      const [{ count: waiting }, { count: matched }] = await Promise.all([
+      const [{ count: waiting }, { count: matched }, { data: sourcingCampaign }] = await Promise.all([
         supabase.from('review_queue').select('id', { count: 'exact', head: true }).eq('role_id', role.id).eq('hirer_reviewed', false),
         supabase.from('matches').select('id', { count: 'exact', head: true }).eq('role_id', role.id),
+        supabase
+          .from('sourcing_campaigns')
+          .select('status,leads_found_count,outreach_sent_count,clicked_count,applied_count')
+          .eq('role_id', role.id)
+          .maybeSingle(),
       ]);
-      return { ...role, _waiting_count: waiting ?? 0, _match_count: matched ?? 0, _shortlisted_count: 0, _skipped_count: 0 };
+      return {
+        ...role,
+        _waiting_count: waiting ?? 0,
+        _match_count: matched ?? 0,
+        _shortlisted_count: 0,
+        _skipped_count: 0,
+        _sourcing_campaign: sourcingCampaign ?? null,
+      };
     }));
 
     setRoles(enriched as Role[]);
@@ -1398,6 +1417,11 @@ export default function DashboardPage() {
                     ) : (
                       <>
                         <p className="text-[10px] text-gray-400 m-0 mt-1.5">{expiryText(role.expires_at)}</p>
+                        {role._sourcing_campaign && (
+                          <p className="text-[10px] m-0 mt-1.5" style={{ color: 'var(--teal)' }}>
+                            Sourcing {role._sourcing_campaign.outreach_sent_count} sent · {role._sourcing_campaign.clicked_count} clicked · {role._sourcing_campaign.applied_count} applied
+                          </p>
+                        )}
                         {/* Expiry progress bar */}
                         <div className="h-[2px] rounded-full bg-gray-100 mt-1.5 overflow-hidden">
                           <div className="h-full rounded-full transition-all" style={{ width: `${progress * 100}%`, background: urgent ? 'var(--amber)' : 'var(--teal)' }} />

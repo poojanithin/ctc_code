@@ -152,6 +152,23 @@ async function regenerateRoleEmbedding(
   return { ok: true, sourceHash };
 }
 
+async function triggerSourcingCampaign(roleId: string): Promise<void> {
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/sourcing-campaign`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    },
+    body: JSON.stringify({ action: "create_for_role", role_id: roleId }),
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`sourcing-campaign failed with status ${res.status}${text ? `: ${text.slice(0, 240)}` : ""}`);
+  }
+}
+
 /**
  * Compute expires_at as now() + ROLE_EXPIRY_DAYS days.
  * Requirement 10.6
@@ -384,6 +401,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
       },
       502
     );
+  }
+
+  try {
+    await triggerSourcingCampaign(roleId);
+  } catch (err) {
+    console.error("role-post: sourcing campaign trigger failed:", err instanceof Error ? err.message : String(err));
+    captureException(err, { functionName: 'role-post', role_id: roleId, sideEffect: 'sourcing-campaign' });
   }
 
   // -------------------------------------------------------------------------

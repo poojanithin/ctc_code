@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
 import { analytics } from '@/lib/analytics/client';
 import { ANALYTICS_EVENTS } from '@/lib/analytics/events';
@@ -281,7 +281,9 @@ async function parseJson(res: Response): Promise<unknown> {
 export default function CandidateApplyPage() {
   const router = useRouter();
   const params = useParams<{ roleId: string }>();
+  const searchParams = useSearchParams();
   const roleId = params.roleId;
+  const sourcingLeadToken = searchParams.get('lead');
 
   const [stage, setStage] = useState<Stage>('auth');
   const [authMode, setAuthMode] = useState<'signup' | 'login'>('signup');
@@ -831,6 +833,20 @@ export default function CandidateApplyPage() {
     return 'mcq';
   }, [candidateId, requireToken, roleId]);
 
+  const markSourcingApplied = useCallback(async () => {
+    if (!sourcingLeadToken) return;
+
+    try {
+      await fetch(edgeFunctionUrl('sourcing-track'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event: 'applied', token: sourcingLeadToken, role_id: roleId }),
+      });
+    } catch (err) {
+      console.warn('Could not record sourcing attribution:', err);
+    }
+  }, [roleId, sourcingLeadToken]);
+
   useEffect(() => {
     if (stage !== 'role' || !role || !sessionToken) return;
 
@@ -845,6 +861,7 @@ export default function CandidateApplyPage() {
       const application = existingApplication as ExistingApplication | null;
       if (cancelled || application?.candidate_yes !== true) return;
 
+      await markSourcingApplied();
       const nextStage = await loadMcq();
       if (!cancelled) setStage(nextStage);
     })().catch((err) => {
@@ -852,7 +869,7 @@ export default function CandidateApplyPage() {
     });
 
     return () => { cancelled = true; };
-  }, [loadMcq, role, roleId, sessionToken, stage]);
+  }, [loadMcq, markSourcingApplied, role, roleId, sessionToken, stage]);
 
   const applyToRole = async () => {
     setError(null);
@@ -867,6 +884,7 @@ export default function CandidateApplyPage() {
 
       const application = existingApplication as ExistingApplication | null;
       if (application?.candidate_yes === true) {
+        await markSourcingApplied();
         const nextStage = await loadMcq();
         setStage(nextStage);
         return;
@@ -885,6 +903,7 @@ export default function CandidateApplyPage() {
         app_area: 'candidate',
         source_page: 'candidate_apply',
       });
+      await markSourcingApplied();
       const nextStage = await loadMcq();
       setStage(nextStage);
     } catch (err) {
