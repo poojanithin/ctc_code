@@ -685,6 +685,15 @@ export default function DashboardPage() {
         source_page: 'dashboard',
       });
 
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('account_type')
+        .eq('auth_user_id', session.user.id)
+        .maybeSingle();
+
+      if (profile?.account_type === 'admin') { window.location.href = '/admin/accounts'; return; }
+      if (profile?.account_type === 'candidate') { window.location.href = '/candidate'; return; }
+
       const { data: hirerData } = await supabase
         .from('hirers')
         .select('id, approved_at')
