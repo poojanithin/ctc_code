@@ -61,6 +61,13 @@ type EvidenceMatch = {
   structured?: boolean;
 };
 
+type RequirementEvidenceScore = {
+  requirement?: string;
+  source?: string;
+  strength?: 'strong' | 'moderate' | 'weak' | 'none' | string;
+  score?: number | null;
+};
+
 type ScoreReasoning = {
   skills?: {
     evidence_matches?: EvidenceMatch[];
@@ -69,6 +76,10 @@ type ScoreReasoning = {
     required_matched?: string[];
     required_count?: number;
   };
+  ai_requirement_evidence_shadow_score?: {
+    requirement_count?: number;
+    requirement_scores?: RequirementEvidenceScore[];
+  } | null;
 };
 
 interface ReviewCandidate {
@@ -277,6 +288,51 @@ function getRequirementEvidenceRows(candidate: ReviewCandidate, requiredSkills: 
       status: getEvidenceStatus(match),
     };
   });
+}
+
+function getRequirementCoverageSummary(candidate: ReviewCandidate, requiredSkills: string[]) {
+  const factScores = candidate.score_reasoning?.ai_requirement_evidence_shadow_score?.requirement_scores ?? [];
+  const factRequirementCount = candidate.score_reasoning?.ai_requirement_evidence_shadow_score?.requirement_count ?? 0;
+
+  if (factScores.length > 0 || factRequirementCount > 0) {
+    const total = Math.max(requiredSkills.length, factScores.length, factRequirementCount);
+    const foundScores = factScores.filter((fact) => {
+      const score = Number(fact.score ?? 0);
+      return fact.source !== 'none' && fact.strength !== 'none' && score > 0;
+    });
+    const strong = foundScores.filter((fact) => fact.strength === 'strong').length;
+    const partial = foundScores.length - strong;
+    return {
+      total,
+      found: foundScores.length,
+      strong,
+      partial,
+      missing: Math.max(0, total - foundScores.length),
+    };
+  }
+
+  const rows = getRequirementEvidenceRows(candidate, requiredSkills);
+  const strong = rows.filter((row) => row.status.label === 'Confirmed').length;
+  const partial = rows.filter((row) => row.match && row.status.label !== 'Confirmed').length;
+  const found = strong + partial;
+
+  return {
+    total: rows.length,
+    found,
+    strong,
+    partial,
+    missing: Math.max(0, rows.length - found),
+  };
+}
+
+function formatCoverageCount(summary: ReturnType<typeof getRequirementCoverageSummary>): string {
+  if (summary.total === 0) return '—';
+  return `${summary.found}/${summary.total}`;
+}
+
+function formatCoverageBreakdown(summary: ReturnType<typeof getRequirementCoverageSummary>): string {
+  if (summary.total === 0) return 'No requirements captured';
+  return `${summary.strong} strong · ${summary.partial} partial · ${summary.missing} missing`;
 }
 
 function truncateEvidenceText(value: string | null | undefined): string {
@@ -949,6 +1005,7 @@ export default function DashboardPage() {
   const skippedQueue = queue.filter(c => c.status === 'skipped');
   const shortlistedQueue = queue.filter(c => c.status === 'shortlisted');
   const focusCandidate = unreviewedQueue[0] ?? null;
+  const focusCoverageSummary = focusCandidate ? getRequirementCoverageSummary(focusCandidate, roleSkills.required) : null;
   const selectedRole = roles.find(r => r.id === selectedRoleId);
 
   const scanCandidates = (() => {
@@ -1019,6 +1076,7 @@ export default function DashboardPage() {
     const evidence = getEvidenceLabel(detailCandidate);
     const queuePosition = getQueuePosition(detailCandidate, queue);
     const requirementRows = getRequirementEvidenceRows(detailCandidate, roleSkills.required);
+    const coverageSummary = getRequirementCoverageSummary(detailCandidate, roleSkills.required);
     const productionEvidenceScore = detailCandidate.score_reasoning?.skills?.production_evidence_score ?? null;
     return (
       <div className="min-h-screen bg-white">
@@ -1051,8 +1109,12 @@ export default function DashboardPage() {
 
               <div className="grid grid-cols-3 gap-2 mb-4">
                 <div className="rounded-[var(--radius-md)] bg-gray-50 p-3">
-                  <p className="text-[9px] uppercase tracking-wider text-gray-400 font-semibold m-0 mb-1">Requirement evidence</p>
-                  <p className="font-syne text-lg font-extrabold m-0" style={{ color: 'var(--teal)' }}>{formatPercent(detailCandidate.structured_fit_score)}</p>
+                  <p className="text-[9px] uppercase tracking-wider text-gray-400 font-semibold m-0 mb-1">Evidence coverage</p>
+                  <p className="font-syne text-lg font-extrabold m-0" style={{ color: 'var(--teal)' }}>{formatCoverageCount(coverageSummary)}</p>
+                  <p className="text-[10px] text-gray-400 m-0 mt-1 leading-tight">{formatCoverageBreakdown(coverageSummary)}</p>
+                  {detailCandidate.structured_fit_score != null && (
+                    <p className="text-[10px] text-gray-400 m-0 mt-1 leading-tight">{formatPercent(detailCandidate.structured_fit_score)} weighted score</p>
+                  )}
                 </div>
                 <div className="rounded-[var(--radius-md)] bg-gray-50 p-3">
                   <p className="text-[9px] uppercase tracking-wider text-gray-400 font-semibold m-0 mb-1">MCQ</p>
@@ -1575,8 +1637,13 @@ export default function DashboardPage() {
                         </div>
                         <div className="grid grid-cols-3 gap-2">
                           <div className="rounded-[var(--radius-md)] bg-gray-50 p-3 text-center">
-                            <p className="text-[9px] uppercase tracking-wider text-gray-400 font-semibold m-0 mb-1">Requirement</p>
-                            <p className="font-syne text-lg font-extrabold m-0" style={{ color: 'var(--teal)' }}>{formatPercent(focusCandidate.structured_fit_score)}</p>
+                            <p className="text-[9px] uppercase tracking-wider text-gray-400 font-semibold m-0 mb-1">Evidence found</p>
+                            <p className="font-syne text-lg font-extrabold m-0" style={{ color: 'var(--teal)' }}>
+                              {focusCoverageSummary ? formatCoverageCount(focusCoverageSummary) : '—'}
+                            </p>
+                            <p className="text-[10px] text-gray-400 m-0 mt-1 leading-tight">
+                              {focusCoverageSummary ? formatCoverageBreakdown(focusCoverageSummary) : 'No requirements captured'}
+                            </p>
                           </div>
                           <div className="rounded-[var(--radius-md)] bg-gray-50 p-3 text-center">
                             <p className="text-[9px] uppercase tracking-wider text-gray-400 font-semibold m-0 mb-1">MCQ</p>
