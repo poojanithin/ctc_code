@@ -1,7 +1,7 @@
 # Flow: Calm moment before assessment
 # Tests that the breathing animation appears before MCQ starts
 # Verifies: calm moment screen renders, continue button appears
-appId: host.exp.Exponent
+appId: com.cuthecrap.candidate
 ---
 - launchApp
 # This flow assumes the candidate is entering the assessment flow

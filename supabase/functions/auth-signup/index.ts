@@ -173,6 +173,19 @@ async function handleEmailSignup(body: EmailSignupBody): Promise<Response> {
     return jsonResponse({ error: "Failed to create account." }, 500);
   }
 
+  const { error: profileError } = await supabaseAdmin
+    .from("profiles")
+    .upsert(
+      { auth_user_id: data.user.id, account_type: role },
+      { onConflict: "auth_user_id", ignoreDuplicates: true }
+    );
+
+  if (profileError) {
+    console.error("profiles upsert error:", profileError.message);
+    captureException(profileError, { functionName: 'auth-signup' });
+    return jsonResponse({ error: "Account created, but profile setup failed. Please contact support." }, 500);
+  }
+
   return jsonResponse(
     {
       user_id: data.user.id,

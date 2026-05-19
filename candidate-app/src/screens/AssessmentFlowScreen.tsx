@@ -17,7 +17,18 @@ import MCQAssessmentScreen from './MCQAssessmentScreen';
 import VoiceAssessmentScreen from './VoiceAssessmentScreen';
 import CalmMomentScreen from './CalmMomentScreen';
 
-type Stage = 'loading' | 'calm' | 'mcq' | 'voice' | 'sendoff' | 'error';
+type Stage = 'loading' | 'calm' | 'mcq' | 'voice' | 'voice_processing' | 'sendoff' | 'error';
+
+interface CandidateAssessmentStatus {
+  id: string;
+  mcq_completed_at: string | null;
+  mcq_invalidated: boolean | null;
+  voice_completed_at: string | null;
+  voice_job_id: string | null;
+  voice_failed: boolean | null;
+  is_complete: boolean | null;
+  is_valid: boolean | null;
+}
 
 interface Props {
   roleId: string;
@@ -56,29 +67,34 @@ export default function AssessmentFlowScreen({ roleId, onComplete }: Props): Rea
           console.warn('[AssessmentFlow] No voice question found for role — using default');
         }
 
-        // Fetch the existing assessment_id for this candidate+role
-        // Needed so VoiceAssessmentScreen can pass it to voice-upload
-        const { data: candidateData } = await supabase
-          .from('candidates')
-          .select('id')
-          .eq('auth_user_id', session.user.id)
-          .single();
+        const { data: assessmentData } = await supabase
+          .from('candidate_assessments_view')
+          .select('id,mcq_completed_at,mcq_invalidated,voice_completed_at,voice_job_id,voice_failed,is_complete,is_valid')
+          .eq('role_id', roleId)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
 
-        if (candidateData) {
-          const { data: assessmentData } = await supabase
-            .from('assessments')
-            .select('id, voice_failed')
-            .eq('candidate_id', candidateData.id)
-            .eq('role_id', roleId)
-            .maybeSingle();
+        const assessment = assessmentData as CandidateAssessmentStatus | null;
+        if (assessment?.id) {
+          console.log('[AssessmentFlow] Found existing assessment_id:', assessment.id);
+          setAssessmentId(assessment.id);
+          setVoiceFailed(assessment.voice_failed === true);
 
-          if (assessmentData?.id) {
-            console.log('[AssessmentFlow] Found existing assessment_id:', assessmentData.id);
-            setAssessmentId(assessmentData.id);
-            setVoiceFailed(assessmentData.voice_failed === true);
-          } else {
-            console.log('[AssessmentFlow] No existing assessment — MCQ screen will create one');
+          if (assessment.mcq_completed_at && !assessment.mcq_invalidated) {
+            if (assessment.voice_completed_at || (assessment.is_complete === true && assessment.is_valid === true)) {
+              setStage('sendoff');
+              return;
+            }
+            if (assessment.voice_job_id && assessment.voice_failed !== true) {
+              setStage('voice_processing');
+              return;
+            }
+            setStage('voice');
+            return;
           }
+        } else {
+          console.log('[AssessmentFlow] No existing assessment — MCQ screen will create one');
         }
       } catch (err) {
         console.warn('[AssessmentFlow] Setup fetch failed (using defaults):', err);
@@ -88,9 +104,18 @@ export default function AssessmentFlowScreen({ roleId, onComplete }: Props): Rea
     })();
   }, [roleId]);
 
-  const handleMCQComplete = useCallback((completedAssessmentId?: string) => {
+  const handleMCQComplete = useCallback((completedAssessmentId?: string, status?: Partial<CandidateAssessmentStatus>) => {
     console.log('[AssessmentFlow] MCQ complete — advancing to voice stage, assessment_id:', completedAssessmentId ?? assessmentId);
     if (completedAssessmentId) setAssessmentId(completedAssessmentId);
+    if (status?.voice_completed_at || (status?.is_complete === true && status?.is_valid === true)) {
+      setStage('sendoff');
+      return;
+    }
+    if (status?.voice_job_id && status.voice_failed !== true) {
+      setStage('voice_processing');
+      return;
+    }
+    if (status?.voice_failed === true) setVoiceFailed(true);
     setStage('voice');
   }, [assessmentId]);
 
@@ -159,6 +184,24 @@ export default function AssessmentFlowScreen({ roleId, onComplete }: Props): Rea
     );
   }
 
+  if (stage === 'voice_processing') {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator size="large" color="#111827" accessibilityLabel="Processing voice response" />
+        <Text style={styles.doneTitle}>Voice response processing</Text>
+        <Text style={styles.doneSubtext}>Your recording has been submitted. We will update the application once processing finishes.</Text>
+        <TouchableOpacity
+          style={styles.processingBackBtn}
+          onPress={() => onComplete?.()}
+          accessibilityRole="button"
+          accessibilityLabel="Back to applications"
+        >
+          <Text style={styles.processingBackBtnText}>Back</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
   // Send-off screen — Requirement 34.9
   if (stage === 'sendoff') {
     return (
@@ -215,6 +258,11 @@ const styles = StyleSheet.create({
   doneIcon: { fontSize: 56, color: '#16a34a', marginBottom: 16 },
   doneTitle: { fontSize: 22, fontWeight: '700', color: '#111827', marginBottom: 12 },
   doneSubtext: { fontSize: 15, color: '#6b7280', textAlign: 'center', lineHeight: 22 },
+  processingBackBtn: {
+    marginTop: 24, backgroundColor: '#111827', borderRadius: 10,
+    paddingVertical: 14, paddingHorizontal: 32,
+  },
+  processingBackBtnText: { fontSize: 15, fontWeight: '700', color: '#fff' },
   // Send-off screen
   sendoffContainer: {
     flex: 1, backgroundColor: '#111827', paddingHorizontal: 32, paddingVertical: 64,

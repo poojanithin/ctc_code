@@ -24,10 +24,10 @@ const LOCATION_FLEXIBILITY = [
   'same_region',
   'anywhere',
 ] as const;
-const SCALE_EXPERIENCE = ['early','growth','series_b','enterprise'] as const;
 const MAX_PRIMARY_SKILLS = 5;
 const MAX_SECONDARY_SKILLS = 8;
 const MAX_IMPACT_EXAMPLES = 3;
+const MAX_DOMAIN_EXPERIENCE = 5;
 
 // ALL_SKILLS is now fetched from the skills table — see useEffect in ProfileBuilderScreen
 
@@ -37,38 +37,57 @@ const WHAT_YOU_WANT_OPTIONS = [
   'Technical depth','People management','International exposure',
 ];
 
-const CATEGORY_FIELDS: Record<RoleCategory, Array<{ key: string; label: string; options: string[] }>> = {
-  Engineering: [
-    { key: 'strongest_area', label: 'Strongest area', options: ['Frontend','Backend','Full-stack','Mobile','DevOps','Data','ML/AI'] },
-    { key: 'primary_language', label: 'Primary language', options: ['TypeScript','Python','Go','Java','Rust','C++','Ruby','Other'] },
-    { key: 'last_role_type', label: 'Last role type', options: ['IC','Tech Lead','Engineering Manager','Founder'] },
-  ],
-  Design: [
-    { key: 'design_tools', label: 'Primary tool', options: ['Figma','Sketch','Adobe XD','Framer','Other'] },
-    { key: 'specialisation', label: 'Specialisation', options: ['UX','UI','Product Design','Brand','Motion'] },
-  ],
-  Product: [
-    { key: 'product_type', label: 'Product type', options: ['B2B','B2C','Platform','Internal Tools','Marketplace'] },
-    { key: 'methodology', label: 'Methodology', options: ['Agile','Shape Up','Kanban','Scrum','Other'] },
-  ],
-  Marketing: [
-    { key: 'channel_focus', label: 'Channel focus', options: ['Content','Paid','SEO','Social','Email','Brand','Other'] },
-    { key: 'b2b_or_b2c', label: 'B2B or B2C', options: ['B2B','B2C','Both'] },
-  ],
-  Operations: [
-    { key: 'ops_type', label: 'Ops type', options: ['Finance Ops','HR Ops','RevOps','General Ops','Legal Ops'] },
-    { key: 'tools', label: 'Primary tools', options: ['Notion','Jira','Asana','Monday','Salesforce','Other'] },
-  ],
-  Finance: [
-    { key: 'finance_type', label: 'Finance type', options: ['FP&A','Accounting','VC','PE','Corp Dev','Other'] },
-    { key: 'stage_experience', label: 'Stage experience', options: ['Seed','Series A','Series B','Growth','Public'] },
-  ],
-  Other: [],
-};
+const DOMAIN_OPTIONS = [
+  { value: 'fintech', label: 'Fintech' },
+  { value: 'payments', label: 'Payments' },
+  { value: 'banking', label: 'Banking' },
+  { value: 'lending', label: 'Lending' },
+  { value: 'insurance', label: 'Insurance' },
+  { value: 'healthtech', label: 'Healthtech' },
+  { value: 'ecommerce', label: 'Ecommerce' },
+  { value: 'logistics', label: 'Logistics' },
+  { value: 'saas', label: 'SaaS' },
+  { value: 'cybersecurity', label: 'Cybersecurity' },
+  { value: 'ai_infrastructure', label: 'AI infrastructure' },
+  { value: 'developer_tools', label: 'Developer tools' },
+  { value: 'telecom', label: 'Telecom' },
+  { value: 'government', label: 'Government' },
+  { value: 'other', label: 'Other' },
+];
+
+const SCALE_OPTIONS = [
+  { value: '', label: 'Select scale' },
+  { value: 'early', label: 'Early stage' },
+  { value: 'growth', label: 'Growth / Series A' },
+  { value: 'series_b', label: 'Series B/C' },
+  { value: 'enterprise', label: 'Enterprise' },
+];
+
+const LEADERSHIP_LEVEL_OPTIONS = [
+  { value: 'individual', label: 'Individual contributor' },
+  { value: 'tech_lead', label: 'Tech lead / mentoring' },
+  { value: 'manager', label: 'Manager' },
+  { value: 'senior_leader', label: 'Senior leader' },
+];
+
+const TRAJECTORY_LEVEL_OPTIONS = [
+  { value: 'ic_only', label: 'IC only' },
+  { value: 'ic_lead', label: 'IC to lead' },
+  { value: 'ic_lead_head', label: 'IC to lead/head' },
+  { value: 'founder_operator', label: 'Founder/operator' },
+];
 
 function displayOption(value: string): string {
+  const labelledOption = [
+    ...DOMAIN_OPTIONS,
+    ...SCALE_OPTIONS,
+    ...LEADERSHIP_LEVEL_OPTIONS,
+    ...TRAJECTORY_LEVEL_OPTIONS,
+  ].find((option) => option.value === value);
+  if (labelledOption) return labelledOption.label;
+
   switch (value) {
-    case 'city_only': return 'City only';
+    case 'city_only': return 'Only my city';
     case 'same_country': return 'Same country';
     case 'same_region': return 'Same region';
     case 'anywhere': return 'Anywhere';
@@ -85,11 +104,33 @@ function normaliseScaleExperience(value: string | null | undefined): string | nu
   return 'early';
 }
 
-function deriveLeadershipLevel(form: Pick<ProfileForm, 'team_size_managed' | 'hired_team' | 'budget_ownership' | 'mentoring' | 'stakeholder_management' | 'cross_functional'>): string {
-  if (form.team_size_managed >= 8 || (form.budget_ownership && form.stakeholder_management)) return 'senior_leader';
-  if (form.team_size_managed >= 4 || form.hired_team) return 'manager';
-  if (form.mentoring || form.cross_functional || form.stakeholder_management) return 'tech_lead';
-  return 'individual';
+function uniqueSkills(values: Array<string[] | null | undefined>): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const list of values) {
+    for (const raw of list ?? []) {
+      const skill = raw.trim();
+      const key = skill.toLowerCase();
+      if (!skill || seen.has(key)) continue;
+      seen.add(key);
+      result.push(skill);
+    }
+  }
+  return result;
+}
+
+function syncPrimarySkillExperience(
+  skills: string[],
+  timeline: Array<{ domain: string; years: number }>
+): Array<{ domain: string; years: number }> {
+  return skills.slice(0, MAX_PRIMARY_SKILLS).map((skill) => {
+    const existing = timeline.find((entry) => entry.domain.toLowerCase() === skill.toLowerCase());
+    return { domain: skill, years: Number.isFinite(existing?.years) ? Number(existing?.years) : 0 };
+  });
+}
+
+function getPrimarySkillYears(timeline: Array<{ domain: string; years: number }>, skill: string): number {
+  return timeline.find((entry) => entry.domain.toLowerCase() === skill.toLowerCase())?.years ?? 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -115,14 +156,11 @@ interface ProfileForm {
   github_url: string;
   linkedin_url: string;
   // Scoring fields
-  company_scale: string;
+  domain_experience: Array<{ domain: string; years: number }>;
+  scale_experience: string;
+  leadership_level: string;
+  trajectory_level: string;
   experience_timeline: Array<{ domain: string; years: number }>;
-  team_size_managed: number;
-  hired_team: boolean;
-  cross_functional: boolean;
-  budget_ownership: boolean;
-  mentoring: boolean;
-  stakeholder_management: boolean;
 }
 
 interface ImpactProject {
@@ -388,20 +426,17 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
   const [form, setForm] = useState<ProfileForm>({
     first_name: '', last_name: '', contact_email: '',
     role_category: '', years_experience: '',
-    skills: [], secondary_skills: [], what_you_want_next: [], work_preference: '',
+    skills: [], secondary_skills: [], what_you_want_next: ['New challenge'], work_preference: '',
     city: '', country: '', location_flexibility: '', requires_visa_sponsorship: false,
     category_fields: {},
     extracted_projects: [],
     portfolio_url: '', github_url: '', linkedin_url: '',
     // Scoring fields
-    company_scale: '',
+    domain_experience: [],
+    scale_experience: '',
+    leadership_level: 'individual',
+    trajectory_level: 'ic_only',
     experience_timeline: [],
-    team_size_managed: 0,
-    hired_team: false,
-    cross_functional: false,
-    budget_ownership: false,
-    mentoring: false,
-    stakeholder_management: false,
   });
   const [errors, setErrors] = useState<FormErrors>({});
   const [loading, setLoading] = useState(false);
@@ -443,7 +478,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
       // Load existing profile if it exists
       const { data: candidate } = await supabase
         .from('candidates')
-        .select('first_name,role_category,years_experience,skills,secondary_skills,what_you_want_next,work_preference,city,country,location_flexibility,requires_visa_sponsorship,category_fields,extracted_projects,scale_experience,extracted_experience_timeline,portfolio_url,github_url,linkedin_url')
+        .select('first_name,role_category,years_experience,skills,pending_skills,secondary_skills,pending_secondary_skills,what_you_want_next,work_preference,city,country,location_flexibility,requires_visa_sponsorship,category_fields,extracted_projects,domain_experience,scale_experience,leadership_level,trajectory_level,extracted_experience_timeline,portfolio_url,github_url,linkedin_url')
         .eq('auth_user_id', session.user.id)
         .single();
 
@@ -457,11 +492,11 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
         ...prev,
         first_name: candidate?.first_name ?? prev.first_name,
         last_name: identity?.last_name ?? prev.last_name,
-        contact_email: identity?.contact_email ?? session.user.email ?? prev.contact_email,
+        contact_email: session.user.email ?? identity?.contact_email ?? prev.contact_email,
         role_category: (candidate?.role_category as RoleCategory) ?? prev.role_category,
         years_experience: candidate?.years_experience ?? prev.years_experience,
-        skills: candidate?.skills ?? prev.skills,
-        secondary_skills: candidate?.secondary_skills ?? prev.secondary_skills,
+        skills: candidate ? uniqueSkills([candidate.skills, candidate.pending_skills]) : prev.skills,
+        secondary_skills: candidate ? uniqueSkills([candidate.secondary_skills, candidate.pending_secondary_skills]) : prev.secondary_skills,
         what_you_want_next: candidate?.what_you_want_next
           ? candidate.what_you_want_next.split(', ').filter(Boolean)
           : prev.what_you_want_next,
@@ -474,7 +509,12 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
         extracted_projects: Array.isArray(candidate?.extracted_projects)
           ? (candidate.extracted_projects as ImpactProject[]).slice(0, MAX_IMPACT_EXAMPLES)
           : prev.extracted_projects,
-        company_scale: candidate?.scale_experience ?? prev.company_scale,
+        domain_experience: Array.isArray(candidate?.domain_experience)
+          ? (candidate.domain_experience as Array<{ domain: string; years: number }>).slice(0, MAX_DOMAIN_EXPERIENCE)
+          : prev.domain_experience,
+        scale_experience: candidate?.scale_experience ?? prev.scale_experience,
+        leadership_level: candidate?.leadership_level ?? prev.leadership_level,
+        trajectory_level: candidate?.trajectory_level ?? prev.trajectory_level,
         experience_timeline: Array.isArray(candidate?.extracted_experience_timeline)
           ? (candidate.extracted_experience_timeline as Array<{ domain: string; years: number }>).slice(0, 5)
           : prev.experience_timeline,
@@ -501,8 +541,48 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
     setErrors((prev) => ({ ...prev, [key]: undefined }));
   }, []);
 
-  const setCategoryField = useCallback((key: string, value: string) => {
-    setForm((prev) => ({ ...prev, category_fields: { ...prev.category_fields, [key]: value } }));
+  const addPrimarySkill = useCallback((skill: string) => {
+    setForm((prev) => {
+      if (prev.skills.includes(skill) || prev.skills.length >= MAX_PRIMARY_SKILLS) return prev;
+      const nextSkills = [...prev.skills, skill];
+      return {
+        ...prev,
+        skills: nextSkills,
+        experience_timeline: syncPrimarySkillExperience(nextSkills, prev.experience_timeline),
+      };
+    });
+    setErrors((prev) => ({ ...prev, skills: undefined, general: undefined }));
+  }, []);
+
+  const removePrimarySkill = useCallback((skill: string) => {
+    setForm((prev) => {
+      const nextSkills = prev.skills.filter((item) => item !== skill);
+      return {
+        ...prev,
+        skills: nextSkills,
+        experience_timeline: syncPrimarySkillExperience(nextSkills, prev.experience_timeline),
+      };
+    });
+    setErrors((prev) => ({ ...prev, skills: undefined, general: undefined }));
+  }, []);
+
+  const updatePrimarySkillYears = useCallback((skill: string, years: number) => {
+    setForm((prev) => ({
+      ...prev,
+      experience_timeline: syncPrimarySkillExperience(prev.skills, prev.experience_timeline).map((entry) => (
+        entry.domain.toLowerCase() === skill.toLowerCase()
+          ? { ...entry, years: Math.max(0, years) }
+          : entry
+      )),
+    }));
+  }, []);
+
+  const updateDomainExperience = useCallback((index: number, patch: Partial<{ domain: string; years: number }>) => {
+    setForm((prev) => {
+      const domainExperience = [...prev.domain_experience];
+      domainExperience[index] = { ...domainExperience[index], ...patch };
+      return { ...prev, domain_experience: domainExperience };
+    });
   }, []);
 
   const handleCategoryChange = useCallback((cat: RoleCategory) => {
@@ -588,20 +668,13 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           ...prev,
           skills: extractedSkills.length > 0 ? extractedSkills : prev.skills,
           extracted_projects: extractedProjects.length > 0 ? extractedProjects : prev.extracted_projects,
-          company_scale: extracted.largest_scale ?? prev.company_scale,
-          // Pre-fill experience timeline from CV
-          experience_timeline: extracted.experience_timeline?.length > 0
-            ? extracted.experience_timeline.slice(0, 5)
-            : prev.experience_timeline,
-          // Pre-fill leadership signals from CV
-          ...(extracted.leadership_evidence ? {
-            team_size_managed: extracted.leadership_evidence.team_size_managed ?? prev.team_size_managed,
-            hired_team: extracted.leadership_evidence.hired_team ?? prev.hired_team,
-            cross_functional: extracted.leadership_evidence.cross_functional ?? prev.cross_functional,
-            budget_ownership: extracted.leadership_evidence.budget_ownership ?? prev.budget_ownership,
-            mentoring: extracted.leadership_evidence.mentoring ?? prev.mentoring,
-            stakeholder_management: extracted.leadership_evidence.stakeholder_management ?? prev.stakeholder_management,
-          } : {}),
+          scale_experience: normaliseScaleExperience(extracted.largest_scale) ?? prev.scale_experience,
+          experience_timeline: syncPrimarySkillExperience(
+            extractedSkills.length > 0 ? extractedSkills : prev.skills,
+            extracted.experience_timeline?.length > 0
+              ? extracted.experience_timeline.slice(0, MAX_DOMAIN_EXPERIENCE)
+              : prev.experience_timeline
+          ),
         }));
       }
 
@@ -618,7 +691,6 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
     const e: FormErrors = {};
     if (!form.first_name.trim()) e.first_name = 'First name is required.';
     if (!form.last_name.trim()) e.last_name = 'Last name is required.';
-    if (!form.contact_email.trim()) e.contact_email = 'Contact email is required.';
     if (!form.role_category) e.role_category = 'Role category is required.';
     if (!form.years_experience) e.years_experience = 'Years of experience is required.';
     if (form.skills.length === 0) e.skills = 'Select at least 1 skill.';
@@ -667,7 +739,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
       if (!session) { setErrors({ general: 'Not authenticated.' }); return; }
 
       // Pre-fill contact_email from session if not set
-      const contactEmail = form.contact_email.trim() || session.user.email || '';
+      const contactEmail = session.user.email || form.contact_email.trim() || '';
 
       const res = await fetch(edgeFunctionUrl('profile-upsert'), {
         method: 'POST',
@@ -700,8 +772,12 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           github_url: form.github_url.trim() || null,
           linkedin_url: form.linkedin_url.trim() || null,
           // Scoring fields
-          scale_experience: normaliseScaleExperience(form.company_scale),
-          leadership_level: deriveLeadershipLevel(form),
+          domain_experience: form.domain_experience
+            .filter((entry) => entry.domain && Number.isFinite(entry.years))
+            .map((entry) => ({ domain: entry.domain, years: Math.max(0, entry.years) })),
+          scale_experience: form.scale_experience || null,
+          leadership_level: form.leadership_level,
+          trajectory_level: form.trajectory_level,
           extracted_experience_timeline: form.experience_timeline.filter(e => e.domain.trim() && e.years > 0),
         }),
       });
@@ -720,8 +796,6 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
       setLoading(false);
     }
   }, [form, onComplete]);
-
-  const catFields = form.role_category ? CATEGORY_FIELDS[form.role_category as RoleCategory] : [];
 
   return (
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
@@ -744,6 +818,73 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
             <Text style={styles.errorBannerText}>{errors.general}</Text>
           </View>
         ) : null}
+
+        <View style={styles.cvSection}>
+          <Text style={styles.sectionLabel}>Auto-fill from CV</Text>
+          <Text style={styles.cvHint}>
+            Optional. Upload a PDF and review the extracted profile before saving. The raw CV is not shown to hirers.
+          </Text>
+
+          <TouchableOpacity
+            style={[styles.cvUploadBtn, cvUploading && styles.buttonDisabled]}
+            onPress={handleCVUpload}
+            disabled={cvUploading}
+            accessibilityRole="button"
+            accessibilityLabel="Upload CV PDF"
+            accessibilityState={{ disabled: cvUploading, busy: cvUploading }}
+          >
+            {cvUploading
+              ? <><ActivityIndicator color={ACCENT} size="small" /><Text style={styles.cvUploadBtnText}>  Extracting...</Text></>
+              : <Text style={styles.cvUploadBtnText}>Upload CV (PDF)</Text>}
+          </TouchableOpacity>
+
+          {cvExtracted && (
+            <View style={styles.cvPreview}>
+              <Text style={styles.cvPreviewTitle}>Extracted from CV. Review and adjust the fields before saving.</Text>
+
+              {cvExtracted.skills.length > 0 && (
+                <View style={styles.cvPreviewSection}>
+                  <Text style={styles.cvPreviewLabel}>Skills pre-filled</Text>
+                  <Text style={styles.cvPreviewValue}>{cvExtracted.skills.join(', ')}</Text>
+                </View>
+              )}
+
+              {cvExtracted.largest_scale && (
+                <View style={styles.cvPreviewSection}>
+                  <Text style={styles.cvPreviewLabel}>Largest system built</Text>
+                  <Text style={styles.cvPreviewValue}>{cvExtracted.largest_scale}</Text>
+                </View>
+              )}
+
+              {cvExtracted.projects.length > 0 && (
+                <View style={styles.cvPreviewSection}>
+                  <Text style={styles.cvPreviewLabel}>Projects ({cvExtracted.projects.length})</Text>
+                  {cvExtracted.projects.slice(0, 3).map((p, i) => (
+                    <Text key={i} style={styles.cvPreviewValue}>
+                      {p.description}{p.scale ? ` (${p.scale})` : ''}
+                    </Text>
+                  ))}
+                </View>
+              )}
+
+              {cvExtracted.experience_timeline.length > 0 && (
+                <View style={styles.cvPreviewSection}>
+                  <Text style={styles.cvPreviewLabel}>Experience timeline</Text>
+                  {cvExtracted.experience_timeline.map((e, i) => (
+                    <Text key={i} style={styles.cvPreviewValue}>{e.domain}: {e.years}y</Text>
+                  ))}
+                </View>
+              )}
+
+              {cvExtracted.cv_cooldown_until && (
+                <Text style={styles.cvCooldownNote}>
+                  Profile update cooldown active until {new Date(cvExtracted.cv_cooldown_until).toLocaleDateString()}.
+                  You won't appear in new role queues until then.
+                </Text>
+              )}
+            </View>
+          )}
+        </View>
 
         {/* First name */}
         <View style={styles.fieldGroup}>
@@ -781,9 +922,9 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           <Text style={styles.label}>Contact email *</Text>
           <Text style={styles.labelHint}>Only revealed to hirers after a mutual match</Text>
           <TextInput
-            style={[styles.input, errors.contact_email ? styles.inputError : null]}
+            style={[styles.input, styles.readOnlyInput, errors.contact_email ? styles.inputError : null]}
             value={form.contact_email}
-            onChangeText={(v) => setField('contact_email', v)}
+            editable={false}
             placeholder="your@email.com"
             placeholderTextColor="#9ca3af"
             autoCapitalize="none"
@@ -805,30 +946,54 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           error={errors.years_experience} required
         />
 
-        {/* Category-specific fields */}
-        {catFields.map((cf) => (
-          <DropdownField
-            key={cf.key}
-            label={cf.label}
-            value={form.category_fields[cf.key] ?? ''}
-            options={cf.options}
-            onSelect={(v) => setCategoryField(cf.key, v)}
-          />
-        ))}
-
         <SkillSearchSelect
           label="Primary skills"
           selected={form.skills}
           options={allSkills}
           max={MAX_PRIMARY_SKILLS}
-          onAdd={(skill) => setField('skills', [...form.skills, skill])}
-          onRemove={(skill) => setField('skills', form.skills.filter((s) => s !== skill))}
+          onAdd={addPrimarySkill}
+          onRemove={removePrimarySkill}
           excluded={form.secondary_skills}
           error={errors.skills}
           required
-          helperNote="Pick what you are genuinely strongest in. These drive matching."
+          helperNote="Add up to 5 skills you are strongest in."
           testIDPrefix="profile-primary-skills"
         />
+
+        {form.skills.length > 0 ? (
+          <View style={[styles.fieldGroup, styles.skillYearsSection]}>
+            <Text style={styles.sectionLabel}>Years by primary skill</Text>
+            <Text style={styles.labelHint}>Estimate how long you have worked with each primary skill.</Text>
+            {form.skills.map((skill) => {
+              const years = getPrimarySkillYears(form.experience_timeline, skill);
+              return (
+                <View key={skill} style={styles.skillYearsRow}>
+                  <View style={styles.skillYearsName}>
+                    <Text style={styles.label}>Skill</Text>
+                    <TextInput
+                      style={[styles.input, styles.readOnlyInput]}
+                      value={skill}
+                      editable={false}
+                      accessibilityLabel={`Skill ${skill}`}
+                    />
+                  </View>
+                  <View style={styles.skillYearsValue}>
+                    <Text style={styles.label}>Years</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={years > 0 ? String(years) : ''}
+                      onChangeText={(value) => updatePrimarySkillYears(skill, Number.parseFloat(value) || 0)}
+                      placeholder="0"
+                      placeholderTextColor="#9ca3af"
+                      keyboardType="numeric"
+                      accessibilityLabel={`Years with ${skill}`}
+                    />
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
 
         <SkillSearchSelect
           label="Secondary skills"
@@ -839,7 +1004,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           onRemove={(skill) => setField('secondary_skills', form.secondary_skills.filter((s) => s !== skill))}
           excluded={form.skills}
           error={errors.secondary_skills}
-          helperNote="Optional. Useful breadth, but not part of current matching."
+          helperNote="Optional. Add other skills you can use comfortably."
           testIDPrefix="profile-secondary-skills"
         />
 
@@ -853,6 +1018,12 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           label="Work preference" value={form.work_preference}
           options={WORK_PREFERENCES} onSelect={(v) => setField('work_preference', v)}
           error={errors.work_preference} required
+        />
+
+        <DropdownField
+          label="Location flexibility" value={form.location_flexibility}
+          options={LOCATION_FLEXIBILITY} onSelect={(v) => setField('location_flexibility', v)}
+          error={errors.location_flexibility} required
         />
 
         {/* City */}
@@ -885,12 +1056,6 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           {errors.country ? <Text style={styles.fieldError} accessibilityRole="alert">{errors.country}</Text> : null}
         </View>
 
-        <DropdownField
-          label="Location flexibility" value={form.location_flexibility}
-          options={LOCATION_FLEXIBILITY} onSelect={(v) => setField('location_flexibility', v)}
-          error={errors.location_flexibility} required
-        />
-
         <TouchableOpacity
           style={styles.checkboxRow}
           onPress={() => setField('requires_visa_sponsorship', !form.requires_visa_sponsorship)}
@@ -904,52 +1069,82 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
           <Text style={styles.checkboxLabel}>I require visa sponsorship</Text>
         </TouchableOpacity>
 
-        <DropdownField
-          label="Scale"
-          value={normaliseScaleExperience(form.company_scale) ?? ''}
-          options={SCALE_EXPERIENCE}
-          onSelect={(v) => setField('company_scale', v)}
-        />
+        <View style={styles.workBackgroundCard}>
+          <Text style={styles.sectionLabel}>Work background</Text>
+          <Text style={styles.fieldHint}>Choose the closest option for each item.</Text>
 
-        {/* Leadership Signals — for seniority scoring */}
-        <View style={styles.fieldGroup}>
-          <Text style={styles.sectionLabel}>Leadership & ownership</Text>
-          <Text style={styles.fieldHint}>Select all that apply to your experience.</Text>
+          <DropdownField
+            label="Scale"
+            value={form.scale_experience}
+            options={SCALE_OPTIONS.map((item) => item.value)}
+            onSelect={(v) => setField('scale_experience', v)}
+          />
 
-          <View style={styles.fieldGroup}>
-            <Text style={styles.label}>Largest team you have led *</Text>
-            <TextInput
-              style={styles.input}
-              value={form.team_size_managed > 0 ? String(form.team_size_managed) : ''}
-              onChangeText={(v) => setField('team_size_managed', parseInt(v) || 0)}
-              placeholder="0 if you haven't led a team"
-              placeholderTextColor="#9ca3af"
-              keyboardType="numeric"
-              accessibilityLabel="Largest team size managed"
-            />
-          </View>
+          <DropdownField
+            label="Leadership level"
+            value={form.leadership_level}
+            options={LEADERSHIP_LEVEL_OPTIONS.map((item) => item.value)}
+            onSelect={(v) => setField('leadership_level', v)}
+          />
 
-          {([
-            { key: 'hired_team' as const, label: 'I have hired and built a team' },
-            { key: 'cross_functional' as const, label: 'I have led cross-functional projects' },
-            { key: 'budget_ownership' as const, label: 'I have owned a budget or P&L' },
-            { key: 'mentoring' as const, label: 'I have mentored junior team members' },
-            { key: 'stakeholder_management' as const, label: 'I have managed external stakeholders' },
-          ] as const).map(({ key, label }) => (
-            <TouchableOpacity
-              key={key}
-              style={styles.checkboxRow}
-              onPress={() => setField(key, !form[key])}
-              accessibilityRole="checkbox"
-              accessibilityLabel={label}
-              accessibilityState={{ checked: form[key] }}
-            >
-              <View style={[styles.checkbox, form[key] && styles.checkboxChecked]}>
-                {form[key] ? <Text style={styles.checkboxTick}>✓</Text> : null}
+          <DropdownField
+            label="Career trajectory"
+            value={form.trajectory_level}
+            options={TRAJECTORY_LEVEL_OPTIONS.map((item) => item.value)}
+            onSelect={(v) => setField('trajectory_level', v)}
+          />
+
+          <View style={styles.domainSection}>
+            <View style={styles.sectionHeaderRow}>
+              <View style={styles.sectionHeaderText}>
+                <Text style={styles.sectionLabel}>Domain experience</Text>
+                <Text style={styles.labelHint}>Industries or product domains where you have hands-on experience.</Text>
               </View>
-              <Text style={styles.checkboxLabel}>{label}</Text>
-            </TouchableOpacity>
-          ))}
+              {form.domain_experience.length < MAX_DOMAIN_EXPERIENCE ? (
+                <TouchableOpacity
+                  style={styles.compactButton}
+                  onPress={() => setField('domain_experience', [...form.domain_experience, { domain: 'saas', years: 1 }])}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add domain"
+                >
+                  <Text style={styles.compactButtonText}>Add domain</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            {form.domain_experience.map((entry, index) => (
+              <View key={index} style={styles.domainRow}>
+                <View style={styles.domainField}>
+                  <DropdownField
+                    label={`Domain ${index + 1}`}
+                    value={entry.domain}
+                    options={DOMAIN_OPTIONS.map((item) => item.value)}
+                    onSelect={(value) => updateDomainExperience(index, { domain: value })}
+                  />
+                </View>
+                <View style={styles.domainYearsField}>
+                  <Text style={styles.label}>Years</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={entry.years > 0 ? String(entry.years) : ''}
+                    onChangeText={(value) => updateDomainExperience(index, { years: Number.parseFloat(value) || 0 })}
+                    placeholder="0"
+                    placeholderTextColor="#9ca3af"
+                    keyboardType="numeric"
+                    accessibilityLabel={`Years in domain ${index + 1}`}
+                  />
+                </View>
+                <TouchableOpacity
+                  style={styles.removeDomainButton}
+                  onPress={() => setField('domain_experience', form.domain_experience.filter((_, entryIndex) => entryIndex !== index))}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove domain ${index + 1}`}
+                >
+                  <Text style={styles.removeDomainText}>Remove</Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+          </View>
         </View>
 
         <ImpactExamplesEditor
@@ -979,75 +1174,6 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
             />
           </View>
         ))}
-
-        {/* CV Upload — Requirement 23.1, 23.8 */}
-        <View style={styles.cvSection}>
-          <Text style={styles.sectionLabel}>Auto-fill from CV (optional)</Text>
-          <Text style={styles.cvHint}>
-            Upload a PDF and we'll extract your skills and projects. No CV is stored — only the extracted data.
-          </Text>
-
-          <TouchableOpacity
-            style={[styles.cvUploadBtn, cvUploading && styles.buttonDisabled]}
-            onPress={handleCVUpload}
-            disabled={cvUploading}
-            accessibilityRole="button"
-            accessibilityLabel="Upload CV PDF"
-            accessibilityState={{ disabled: cvUploading, busy: cvUploading }}
-          >
-            {cvUploading
-              ? <><ActivityIndicator color={ACCENT} size="small" /><Text style={styles.cvUploadBtnText}>  Extracting…</Text></>
-              : <Text style={styles.cvUploadBtnText}>📄  Upload CV (PDF)</Text>}
-          </TouchableOpacity>
-
-          {/* Extracted data preview — Requirement 23.8 */}
-          {cvExtracted && (
-            <View style={styles.cvPreview}>
-              <Text style={styles.cvPreviewTitle}>✓ Extracted from CV — review and adjust above</Text>
-
-              {cvExtracted.skills.length > 0 && (
-                <View style={styles.cvPreviewSection}>
-                  <Text style={styles.cvPreviewLabel}>Skills pre-filled</Text>
-                  <Text style={styles.cvPreviewValue}>{cvExtracted.skills.join(', ')}</Text>
-                </View>
-              )}
-
-              {cvExtracted.largest_scale && (
-                <View style={styles.cvPreviewSection}>
-                  <Text style={styles.cvPreviewLabel}>Largest system built</Text>
-                  <Text style={styles.cvPreviewValue}>{cvExtracted.largest_scale}</Text>
-                </View>
-              )}
-
-              {cvExtracted.projects.length > 0 && (
-                <View style={styles.cvPreviewSection}>
-                  <Text style={styles.cvPreviewLabel}>Projects ({cvExtracted.projects.length})</Text>
-                  {cvExtracted.projects.slice(0, 3).map((p, i) => (
-                    <Text key={i} style={styles.cvPreviewValue}>
-                      • {p.description}{p.scale ? ` (${p.scale})` : ''}
-                    </Text>
-                  ))}
-                </View>
-              )}
-
-              {cvExtracted.experience_timeline.length > 0 && (
-                <View style={styles.cvPreviewSection}>
-                  <Text style={styles.cvPreviewLabel}>Experience timeline</Text>
-                  {cvExtracted.experience_timeline.map((e, i) => (
-                    <Text key={i} style={styles.cvPreviewValue}>• {e.domain}: {e.years}y</Text>
-                  ))}
-                </View>
-              )}
-
-              {cvExtracted.cv_cooldown_until && (
-                <Text style={styles.cvCooldownNote}>
-                  Profile update cooldown active until {new Date(cvExtracted.cv_cooldown_until).toLocaleDateString()}.
-                  You won't appear in new role queues until then.
-                </Text>
-              )}
-            </View>
-          )}
-        </View>
 
         <TouchableOpacity
           style={[styles.submitButton, loading && styles.buttonDisabled]}
@@ -1135,6 +1261,11 @@ const styles = StyleSheet.create({
   skillSuggestion: { paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
   skillSuggestionText: { fontSize: 14, color: BRAND },
   skillEmptyText: { fontSize: 13, color: '#9ca3af', marginTop: 8 },
+  skillYearsSection: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 12, backgroundColor: '#f9fafb' },
+  skillYearsRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  skillYearsName: { flex: 1.4 },
+  skillYearsValue: { flex: 0.8 },
+  readOnlyInput: { backgroundColor: '#f3f4f6', color: '#4b5563' },
   impactCard: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 12, marginTop: 10, backgroundColor: '#f9fafb' },
   removeImpactBtn: { alignSelf: 'flex-start', marginTop: 8, paddingVertical: 4 },
   removeImpactText: { fontSize: 13, color: '#dc2626', fontWeight: '600' },
@@ -1154,6 +1285,23 @@ const styles = StyleSheet.create({
   checkboxChecked: { backgroundColor: ACCENT, borderColor: ACCENT },
   checkboxTick: { color: '#fff', fontSize: 13, fontWeight: '700' },
   checkboxLabel: { fontSize: 14, color: BRAND, flex: 1 },
+  workBackgroundCard: {
+    borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8,
+    padding: 12, marginTop: 4, marginBottom: 18, backgroundColor: '#f9fafb',
+  },
+  domainSection: { marginTop: 2 },
+  sectionHeaderRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 4 },
+  sectionHeaderText: { flex: 1 },
+  compactButton: {
+    borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8,
+    paddingHorizontal: 10, paddingVertical: 8, backgroundColor: '#fff',
+  },
+  compactButtonText: { fontSize: 13, color: BRAND, fontWeight: '600' },
+  domainRow: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 10, marginBottom: 10, backgroundColor: '#fff' },
+  domainField: { marginBottom: -8 },
+  domainYearsField: { marginBottom: 10 },
+  removeDomainButton: { alignSelf: 'flex-start', paddingVertical: 4 },
+  removeDomainText: { fontSize: 13, color: '#dc2626', fontWeight: '600' },
   // Timeline / experience
   timelineRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
   removeBtn: { marginLeft: 8, width: 28, height: 28, borderRadius: 14, backgroundColor: '#fee2e2', alignItems: 'center', justifyContent: 'center' },

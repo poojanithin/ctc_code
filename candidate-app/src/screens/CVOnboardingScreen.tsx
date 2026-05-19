@@ -28,6 +28,53 @@ const LOCATION_FLEXIBILITY = ['city_only','same_country','same_region','anywhere
 const MAX_PRIMARY_SKILLS = 5;
 const MAX_SECONDARY_SKILLS = 8;
 const MAX_IMPACT_EXAMPLES = 3;
+const MAX_DOMAIN_EXPERIENCE = 5;
+
+const WHAT_YOU_WANT_OPTIONS = [
+  'New challenge','More seniority','Remote work','Better pay',
+  'Career change','Startup','Scale-up','Enterprise','Work-life balance',
+  'Technical depth','People management','International exposure',
+];
+
+const DOMAIN_OPTIONS = [
+  { value: 'fintech', label: 'Fintech' },
+  { value: 'payments', label: 'Payments' },
+  { value: 'banking', label: 'Banking' },
+  { value: 'lending', label: 'Lending' },
+  { value: 'insurance', label: 'Insurance' },
+  { value: 'healthtech', label: 'Healthtech' },
+  { value: 'ecommerce', label: 'Ecommerce' },
+  { value: 'logistics', label: 'Logistics' },
+  { value: 'saas', label: 'SaaS' },
+  { value: 'cybersecurity', label: 'Cybersecurity' },
+  { value: 'ai_infrastructure', label: 'AI infrastructure' },
+  { value: 'developer_tools', label: 'Developer tools' },
+  { value: 'telecom', label: 'Telecom' },
+  { value: 'government', label: 'Government' },
+  { value: 'other', label: 'Other' },
+];
+
+const SCALE_OPTIONS = [
+  { value: '', label: 'Select scale' },
+  { value: 'early', label: 'Early stage' },
+  { value: 'growth', label: 'Growth / Series A' },
+  { value: 'series_b', label: 'Series B/C' },
+  { value: 'enterprise', label: 'Enterprise' },
+];
+
+const LEADERSHIP_LEVEL_OPTIONS = [
+  { value: 'individual', label: 'Individual contributor' },
+  { value: 'tech_lead', label: 'Tech lead / mentoring' },
+  { value: 'manager', label: 'Manager' },
+  { value: 'senior_leader', label: 'Senior leader' },
+];
+
+const TRAJECTORY_LEVEL_OPTIONS = [
+  { value: 'ic_only', label: 'IC only' },
+  { value: 'ic_lead', label: 'IC to lead' },
+  { value: 'ic_lead_head', label: 'IC to lead/head' },
+  { value: 'founder_operator', label: 'Founder/operator' },
+];
 
 // ---------------------------------------------------------------------------
 // Types
@@ -40,6 +87,7 @@ interface ExtractedProfile {
   years_experience: string;
   skills: string[];
   secondary_skills: string[];
+  what_you_want_next: string[];
   work_preference: string;
   city: string;
   country: string;
@@ -49,7 +97,10 @@ interface ExtractedProfile {
   github_url: string;
   linkedin_url: string;
   extracted_projects: ImpactProject[];
+  domain_experience: Array<{ domain: string; years: number }>;
   scale_experience: string;
+  leadership_level: string;
+  trajectory_level: string;
   extracted_experience_timeline: Array<{ domain: string; years: number }>;
 }
 
@@ -69,8 +120,16 @@ type Step = 'upload' | 'processing' | 'review' | 'submitting';
 // Small helpers
 // ---------------------------------------------------------------------------
 function displayOption(value: string): string {
+  const labelledOption = [
+    ...DOMAIN_OPTIONS,
+    ...SCALE_OPTIONS,
+    ...LEADERSHIP_LEVEL_OPTIONS,
+    ...TRAJECTORY_LEVEL_OPTIONS,
+  ].find((option) => option.value === value);
+  if (labelledOption) return labelledOption.label;
+
   switch (value) {
-    case 'city_only': return 'City only';
+    case 'city_only': return 'Only my city';
     case 'same_country': return 'Same country';
     case 'same_region': return 'Same region';
     case 'anywhere': return 'Anywhere';
@@ -87,8 +146,22 @@ function normaliseScaleExperience(value: string | null | undefined): string | nu
   return 'early';
 }
 
+function syncPrimarySkillExperience(
+  skills: string[],
+  timeline: Array<{ domain: string; years: number }>
+): Array<{ domain: string; years: number }> {
+  return skills.slice(0, MAX_PRIMARY_SKILLS).map((skill) => {
+    const existing = timeline.find((entry) => entry.domain.toLowerCase() === skill.toLowerCase());
+    return { domain: skill, years: Number.isFinite(existing?.years) ? Number(existing?.years) : 0 };
+  });
+}
+
+function getPrimarySkillYears(timeline: Array<{ domain: string; years: number }>, skill: string): number {
+  return timeline.find((entry) => entry.domain.toLowerCase() === skill.toLowerCase())?.years ?? 0;
+}
+
 function Field({
-  label, value, onChangeText, placeholder, keyboardType, hint, multiline,
+  label, value, onChangeText, placeholder, keyboardType, hint, multiline, editable = true,
 }: {
   label: string;
   value: string;
@@ -97,15 +170,17 @@ function Field({
   keyboardType?: 'default' | 'email-address' | 'url';
   hint?: string;
   multiline?: boolean;
+  editable?: boolean;
 }) {
   return (
     <View style={styles.fieldGroup}>
       <Text style={styles.label}>{label}</Text>
       {hint ? <Text style={styles.hint}>{hint}</Text> : null}
       <TextInput
-        style={[styles.input, multiline && { height: 72, textAlignVertical: 'top' }]}
+        style={[styles.input, !editable && styles.readOnlyInput, multiline && { height: 72, textAlignVertical: 'top' }]}
         value={value}
         onChangeText={onChangeText}
+        editable={editable}
         placeholder={placeholder ?? ''}
         placeholderTextColor="#9ca3af"
         keyboardType={keyboardType ?? 'default'}
@@ -238,6 +313,47 @@ function SkillSearchSection({
   );
 }
 
+function TagSelect({
+  label,
+  selected,
+  options,
+  max,
+  onToggle,
+  required,
+}: {
+  label: string;
+  selected: string[];
+  options: string[];
+  max: number;
+  onToggle: (value: string) => void;
+  required?: boolean;
+}) {
+  return (
+    <View style={styles.fieldGroup}>
+      <Text style={styles.label}>{label}{required ? ' *' : ''} <Text style={styles.hint}>(max {max})</Text></Text>
+      <View style={styles.tagGrid}>
+        {options.map((option) => {
+          const active = selected.includes(option);
+          const disabled = !active && selected.length >= max;
+          return (
+            <TouchableOpacity
+              key={option}
+              style={[styles.tag, active && styles.tagActive, disabled && styles.tagDisabled]}
+              onPress={() => !disabled && onToggle(option)}
+              disabled={disabled}
+              accessibilityRole="checkbox"
+              accessibilityLabel={option}
+              accessibilityState={{ checked: active, disabled }}
+            >
+              <Text style={[styles.tagText, active && styles.tagTextActive]}>{option}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 function ImpactExamplesEditor({
   projects,
   onChange,
@@ -327,10 +443,12 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
   const [profile, setProfile] = useState<ExtractedProfile>({
     first_name: '', last_name: '', contact_email: '',
     role_category: '', years_experience: '', skills: [], secondary_skills: [],
+    what_you_want_next: ['New challenge'],
     work_preference: '', city: '', country: '',
     location_flexibility: '', requires_visa_sponsorship: false,
     portfolio_url: '', github_url: '', linkedin_url: '',
-    extracted_projects: [], scale_experience: '',
+    extracted_projects: [], domain_experience: [], scale_experience: '',
+    leadership_level: 'individual', trajectory_level: 'ic_only',
     extracted_experience_timeline: [],
   });
 
@@ -386,11 +504,12 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
       setProfile({
         first_name: (ext.first_name as string) ?? '',
         last_name: (ext.last_name as string) ?? '',
-        contact_email: (ext.contact_email as string) ?? session.user.email ?? '',
+        contact_email: session.user.email ?? (ext.contact_email as string) ?? '',
         role_category: (ext.role_category as string) ?? '',
         years_experience: (ext.years_experience as string) ?? '',
         skills: Array.isArray(ext.skills) ? (ext.skills as string[]).slice(0, MAX_PRIMARY_SKILLS) : [],
         secondary_skills: [],
+        what_you_want_next: ['New challenge'],
         work_preference: (ext.work_preference as string) ?? '',
         city: (ext.city as string) ?? '',
         country: (ext.country as string) ?? '',
@@ -404,9 +523,15 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         extracted_projects: Array.isArray(ext.projects)
           ? (ext.projects as ImpactProject[]).slice(0, MAX_IMPACT_EXAMPLES)
           : [],
-        scale_experience: (ext.largest_scale as string) ?? '',
-        extracted_experience_timeline: Array.isArray(ext.experience_timeline)
-          ? (ext.experience_timeline as Array<{ domain: string; years: number }>)
+        domain_experience: [],
+        scale_experience: normaliseScaleExperience(ext.largest_scale as string | null | undefined) ?? '',
+        leadership_level: 'individual',
+        trajectory_level: 'ic_only',
+        extracted_experience_timeline: Array.isArray(ext.experience_timeline) && Array.isArray(ext.skills)
+          ? syncPrimarySkillExperience(
+              (ext.skills as string[]).slice(0, MAX_PRIMARY_SKILLS),
+              ext.experience_timeline as Array<{ domain: string; years: number }>
+            )
           : [],
       });
 
@@ -441,12 +566,12 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         body: JSON.stringify({
           first_name: profile.first_name.trim(),
           last_name: profile.last_name.trim(),
-          contact_email: profile.contact_email.trim() || session.user.email || '',
+          contact_email: session.user.email || profile.contact_email.trim() || '',
           role_category: profile.role_category,
           years_experience: profile.years_experience,
           skills: profile.skills.filter(Boolean),
           secondary_skills: profile.secondary_skills.filter(Boolean),
-          what_you_want_next: 'New challenge', // default — candidate can update in settings
+          what_you_want_next: profile.what_you_want_next.join(', '),
           work_preference: profile.work_preference,
           city: profile.city.trim(),
           country: profile.country.trim(),
@@ -462,7 +587,12 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
           portfolio_url: profile.portfolio_url.trim() || null,
           github_url: profile.github_url.trim() || null,
           linkedin_url: profile.linkedin_url.trim() || null,
-          scale_experience: normaliseScaleExperience(profile.scale_experience),
+          domain_experience: profile.domain_experience
+            .filter((entry) => entry.domain && Number.isFinite(entry.years))
+            .map((entry) => ({ domain: entry.domain, years: Math.max(0, entry.years) })),
+          scale_experience: profile.scale_experience || null,
+          leadership_level: profile.leadership_level,
+          trajectory_level: profile.trajectory_level,
           extracted_experience_timeline: profile.extracted_experience_timeline.filter((entry) => entry.domain.trim() && entry.years > 0),
         }),
       });
@@ -486,6 +616,59 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
   // ---------------------------------------------------------------------------
   const setField = useCallback(<K extends keyof ExtractedProfile>(key: K, value: ExtractedProfile[K]) => {
     setProfile((prev) => ({ ...prev, [key]: value }));
+  }, []);
+
+  const toggleNextPreference = useCallback((value: string) => {
+    setProfile((prev) => {
+      const exists = prev.what_you_want_next.includes(value);
+      if (exists) {
+        return { ...prev, what_you_want_next: prev.what_you_want_next.filter((item) => item !== value) };
+      }
+      if (prev.what_you_want_next.length >= 5) return prev;
+      return { ...prev, what_you_want_next: [...prev.what_you_want_next, value] };
+    });
+  }, []);
+
+  const addPrimarySkill = useCallback((skill: string) => {
+    setProfile((prev) => {
+      if (prev.skills.includes(skill) || prev.skills.length >= MAX_PRIMARY_SKILLS) return prev;
+      const nextSkills = [...prev.skills, skill];
+      return {
+        ...prev,
+        skills: nextSkills,
+        extracted_experience_timeline: syncPrimarySkillExperience(nextSkills, prev.extracted_experience_timeline),
+      };
+    });
+  }, []);
+
+  const removePrimarySkill = useCallback((skill: string) => {
+    setProfile((prev) => {
+      const nextSkills = prev.skills.filter((item) => item !== skill);
+      return {
+        ...prev,
+        skills: nextSkills,
+        extracted_experience_timeline: syncPrimarySkillExperience(nextSkills, prev.extracted_experience_timeline),
+      };
+    });
+  }, []);
+
+  const updatePrimarySkillYears = useCallback((skill: string, years: number) => {
+    setProfile((prev) => ({
+      ...prev,
+      extracted_experience_timeline: syncPrimarySkillExperience(prev.skills, prev.extracted_experience_timeline).map((entry) => (
+        entry.domain.toLowerCase() === skill.toLowerCase()
+          ? { ...entry, years: Math.max(0, years) }
+          : entry
+      )),
+    }));
+  }, []);
+
+  const updateDomainExperience = useCallback((index: number, patch: Partial<{ domain: string; years: number }>) => {
+    setProfile((prev) => {
+      const domainExperience = [...prev.domain_experience];
+      domainExperience[index] = { ...domainExperience[index], ...patch };
+      return { ...prev, domain_experience: domainExperience };
+    });
   }, []);
 
   // ---------------------------------------------------------------------------
@@ -573,6 +756,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
     profile.role_category &&
     profile.years_experience &&
     profile.skills.filter(Boolean).length >= 1 &&
+    profile.what_you_want_next.length >= 1 &&
     profile.work_preference &&
     profile.city.trim() &&
     profile.country.trim() &&
@@ -582,7 +766,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView contentContainerStyle={styles.reviewContainer} keyboardShouldPersistTaps="handled">
         <Text style={styles.heading} accessibilityRole="header">Review your profile</Text>
-        <Text style={styles.subheading}>Check and edit anything before saving. All fields are editable.</Text>
+        <Text style={styles.subheading}>Check and edit the profile before saving.</Text>
 
         {submitError ? (
           <View style={styles.errorBanner} accessibilityRole="alert">
@@ -594,30 +778,13 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
         <Text style={styles.sectionLabel}>Personal</Text>
         <Field label="First name *" value={profile.first_name} onChangeText={(v) => setField('first_name', v)} placeholder="Your first name" />
         <Field label="Last name *" value={profile.last_name} onChangeText={(v) => setField('last_name', v)} placeholder="Your last name" hint="Only revealed to hirers after a mutual match" />
-        <Field label="Contact email *" value={profile.contact_email} onChangeText={(v) => setField('contact_email', v)} placeholder="your@email.com" keyboardType="email-address" hint="Only revealed to hirers after a mutual match" />
+        <Field label="Contact email *" value={profile.contact_email} onChangeText={() => undefined} placeholder="your@email.com" keyboardType="email-address" hint="Only revealed to hirers after a mutual match" editable={false} />
 
         {/* Section 2: Professional */}
         <Text style={styles.sectionLabel}>Professional</Text>
         <SegmentedPicker label="Role category *" value={profile.role_category} options={ROLE_CATEGORIES} onSelect={(v) => setField('role_category', v)} />
         <SegmentedPicker label="Years of experience *" value={profile.years_experience} options={YEARS_EXPERIENCE} onSelect={(v) => setField('years_experience', v)} />
-        <SegmentedPicker label="Work preference *" value={profile.work_preference} options={WORK_PREFERENCES} onSelect={(v) => setField('work_preference', v)} />
-        <Field label="City *" value={profile.city} onChangeText={(v) => setField('city', v)} placeholder="e.g. London" />
-        <Field label="Country *" value={profile.country} onChangeText={(v) => setField('country', v)} placeholder="e.g. United Arab Emirates" />
-        <SegmentedPicker label="Location flexibility *" value={profile.location_flexibility} options={LOCATION_FLEXIBILITY} onSelect={(v) => setField('location_flexibility', v)} />
-        <TouchableOpacity
-          style={styles.visaRow}
-          onPress={() => setField('requires_visa_sponsorship', !profile.requires_visa_sponsorship)}
-          accessibilityRole="checkbox"
-          accessibilityLabel="Requires visa sponsorship"
-          accessibilityState={{ checked: profile.requires_visa_sponsorship }}
-        >
-          <View style={[styles.checkbox, profile.requires_visa_sponsorship && styles.checkboxChecked]}>
-            {profile.requires_visa_sponsorship ? <Text style={styles.checkboxTick}>✓</Text> : null}
-          </View>
-          <Text style={styles.visaLabel}>I require visa sponsorship</Text>
-        </TouchableOpacity>
 
-        {/* Skills */}
         {skillsDiscardedCount > 0 && (
           <View style={styles.skillsDiscardedNote}>
             <Text style={styles.skillsDiscardedText}>
@@ -631,12 +798,48 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
           options={canonicalSkills}
           max={MAX_PRIMARY_SKILLS}
           excluded={profile.secondary_skills}
-          onAdd={(skill) => setField('skills', [...profile.skills, skill])}
-          onRemove={(skill) => setField('skills', profile.skills.filter((s) => s !== skill))}
-          helper="These are your strongest skills and drive matching."
+          onAdd={addPrimarySkill}
+          onRemove={removePrimarySkill}
+          helper="Add up to 5 skills you are strongest in."
           required
           testIDPrefix="cv-primary-skills"
         />
+
+        {profile.skills.length > 0 ? (
+          <View style={[styles.fieldGroup, styles.skillYearsSection]}>
+            <Text style={styles.label}>Years by primary skill</Text>
+            <Text style={styles.hint}>Estimate how long you have worked with each primary skill.</Text>
+            {profile.skills.map((skill) => {
+              const years = getPrimarySkillYears(profile.extracted_experience_timeline, skill);
+              return (
+                <View key={skill} style={styles.skillYearsRow}>
+                  <View style={styles.skillYearsName}>
+                    <Text style={styles.label}>Skill</Text>
+                    <TextInput
+                      style={[styles.input, styles.readOnlyInput]}
+                      value={skill}
+                      editable={false}
+                      accessibilityLabel={`Skill ${skill}`}
+                    />
+                  </View>
+                  <View style={styles.skillYearsValue}>
+                    <Text style={styles.label}>Years</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={years > 0 ? String(years) : ''}
+                      onChangeText={(value) => updatePrimarySkillYears(skill, Number.parseFloat(value) || 0)}
+                      placeholder="0"
+                      placeholderTextColor="#9ca3af"
+                      keyboardType="numeric"
+                      accessibilityLabel={`Years with ${skill}`}
+                    />
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+
         <SkillSearchSection
           label="Secondary skills"
           selected={profile.secondary_skills}
@@ -645,25 +848,83 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
           excluded={profile.skills}
           onAdd={(skill) => setField('secondary_skills', [...profile.secondary_skills, skill])}
           onRemove={(skill) => setField('secondary_skills', profile.secondary_skills.filter((s) => s !== skill))}
-          helper="Optional breadth. Hirers can see these, but matching still uses primary skills."
+          helper="Optional. Add other skills you can use comfortably."
           testIDPrefix="cv-secondary-skills"
         />
 
-        {/* Section 3: Links */}
-        <Text style={styles.sectionLabel}>Links</Text>
-        <Field label="Portfolio URL" value={profile.portfolio_url} onChangeText={(v) => setField('portfolio_url', v)} placeholder="https://yoursite.com" keyboardType="url" />
-        <Field label="GitHub URL" value={profile.github_url} onChangeText={(v) => setField('github_url', v)} placeholder="https://github.com/you" keyboardType="url" />
-        <Field label="LinkedIn URL" value={profile.linkedin_url} onChangeText={(v) => setField('linkedin_url', v)} placeholder="https://linkedin.com/in/you" keyboardType="url" />
+        <TagSelect
+          label="What you want next"
+          selected={profile.what_you_want_next}
+          options={WHAT_YOU_WANT_OPTIONS}
+          max={5}
+          onToggle={toggleNextPreference}
+          required
+        />
 
-        {/* Section 4: Work history */}
-        <Text style={styles.sectionLabel}>Work history</Text>
-
-        {profile.scale_experience ? (
-          <View style={styles.extractedScaleBox}>
-            <Text style={styles.hint}>Largest system detected from CV</Text>
-            <Text style={styles.scaleExperienceText}>{profile.scale_experience}</Text>
+        <SegmentedPicker label="Work preference *" value={profile.work_preference} options={WORK_PREFERENCES} onSelect={(v) => setField('work_preference', v)} />
+        <SegmentedPicker label="Location flexibility *" value={profile.location_flexibility} options={LOCATION_FLEXIBILITY} onSelect={(v) => setField('location_flexibility', v)} />
+        <Field label="City *" value={profile.city} onChangeText={(v) => setField('city', v)} placeholder="e.g. London" />
+        <Field label="Country *" value={profile.country} onChangeText={(v) => setField('country', v)} placeholder="e.g. United Arab Emirates" />
+        <TouchableOpacity
+          style={styles.visaRow}
+          onPress={() => setField('requires_visa_sponsorship', !profile.requires_visa_sponsorship)}
+          accessibilityRole="checkbox"
+          accessibilityLabel="Requires visa sponsorship"
+          accessibilityState={{ checked: profile.requires_visa_sponsorship }}
+        >
+          <View style={[styles.checkbox, profile.requires_visa_sponsorship && styles.checkboxChecked]}>
+            {profile.requires_visa_sponsorship ? <Text style={styles.checkboxTick}>✓</Text> : null}
           </View>
-        ) : null}
+          <Text style={styles.visaLabel}>I require visa sponsorship</Text>
+        </TouchableOpacity>
+
+        <Text style={styles.sectionLabel}>Work background</Text>
+        <SegmentedPicker label="Scale" value={profile.scale_experience} options={SCALE_OPTIONS.map((item) => item.value)} onSelect={(v) => setField('scale_experience', v)} />
+        <SegmentedPicker label="Leadership level" value={profile.leadership_level} options={LEADERSHIP_LEVEL_OPTIONS.map((item) => item.value)} onSelect={(v) => setField('leadership_level', v)} />
+        <SegmentedPicker label="Career trajectory" value={profile.trajectory_level} options={TRAJECTORY_LEVEL_OPTIONS.map((item) => item.value)} onSelect={(v) => setField('trajectory_level', v)} />
+
+        <View style={styles.domainSection}>
+          <View style={styles.domainHeaderRow}>
+            <View style={styles.domainHeaderText}>
+              <Text style={styles.label}>Domain experience</Text>
+              <Text style={styles.hint}>Industries or product domains where you have hands-on experience.</Text>
+            </View>
+            {profile.domain_experience.length < MAX_DOMAIN_EXPERIENCE ? (
+              <TouchableOpacity
+                style={styles.addDomainBtn}
+                onPress={() => setField('domain_experience', [...profile.domain_experience, { domain: 'saas', years: 1 }])}
+                accessibilityRole="button"
+                accessibilityLabel="Add domain"
+              >
+                <Text style={styles.addDomainText}>Add domain</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+          {profile.domain_experience.map((entry, index) => (
+            <View key={index} style={styles.domainRow}>
+              <SegmentedPicker
+                label={`Domain ${index + 1}`}
+                value={entry.domain}
+                options={DOMAIN_OPTIONS.map((item) => item.value)}
+                onSelect={(value) => updateDomainExperience(index, { domain: value })}
+              />
+              <Field
+                label="Years"
+                value={entry.years > 0 ? String(entry.years) : ''}
+                onChangeText={(value) => updateDomainExperience(index, { years: Number.parseFloat(value) || 0 })}
+                placeholder="0"
+              />
+              <TouchableOpacity
+                style={styles.removeProjectBtn}
+                onPress={() => setField('domain_experience', profile.domain_experience.filter((_, entryIndex) => entryIndex !== index))}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove domain ${index + 1}`}
+              >
+                <Text style={styles.removeProjectText}>Remove</Text>
+              </TouchableOpacity>
+            </View>
+          ))}
+        </View>
 
         <ImpactExamplesEditor
           projects={profile.extracted_projects}
@@ -671,17 +932,10 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
           testIDPrefix="cv-impact"
         />
 
-        {profile.extracted_experience_timeline.length > 0 && (
-          <View style={styles.fieldGroup}>
-            <Text style={styles.label}>Experience timeline</Text>
-            {profile.extracted_experience_timeline.map((e, i) => (
-              <View key={i} style={styles.timelineRow}>
-                <Text style={styles.timelineDomain}>{e.domain}</Text>
-                <Text style={styles.timelineYears}>{e.years}y</Text>
-              </View>
-            ))}
-          </View>
-        )}
+        <Text style={styles.sectionLabel}>Links</Text>
+        <Field label="Portfolio URL" value={profile.portfolio_url} onChangeText={(v) => setField('portfolio_url', v)} placeholder="https://yoursite.com" keyboardType="url" />
+        <Field label="GitHub URL" value={profile.github_url} onChangeText={(v) => setField('github_url', v)} placeholder="https://github.com/you" keyboardType="url" />
+        <Field label="LinkedIn URL" value={profile.linkedin_url} onChangeText={(v) => setField('linkedin_url', v)} placeholder="https://linkedin.com/in/you" keyboardType="url" />
 
         {/* Confirmation checkbox — Requirement 24.6 */}
         <TouchableOpacity
@@ -773,6 +1027,12 @@ const styles = StyleSheet.create({
   segmentActive: { backgroundColor: ACCENT, borderColor: ACCENT },
   segmentText: { fontSize: 13, color: BRAND },
   segmentTextActive: { color: '#fff', fontWeight: '600' },
+  tagGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  tag: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, borderWidth: 1, borderColor: '#d1d5db', backgroundColor: '#fff' },
+  tagActive: { backgroundColor: ACCENT, borderColor: ACCENT },
+  tagDisabled: { opacity: 0.4 },
+  tagText: { fontSize: 13, color: BRAND },
+  tagTextActive: { color: '#fff', fontWeight: '600' },
   visaRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16, paddingVertical: 4 },
   visaLabel: { fontSize: 14, color: BRAND, flex: 1 },
   // Skills
@@ -792,6 +1052,17 @@ const styles = StyleSheet.create({
   selectedSkillRemove: { fontSize: 14, color: '#1d4ed8', fontWeight: '700' },
   skillsDiscardedNote: { backgroundColor: '#fef3c7', borderRadius: 6, padding: 10, marginBottom: 10 },
   skillsDiscardedText: { fontSize: 13, color: '#92400e', lineHeight: 18 },
+  skillYearsSection: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 12, backgroundColor: '#f9fafb' },
+  skillYearsRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  skillYearsName: { flex: 1.4 },
+  skillYearsValue: { flex: 0.8 },
+  readOnlyInput: { backgroundColor: '#f3f4f6', color: '#4b5563' },
+  domainSection: { marginBottom: 16 },
+  domainHeaderRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 8 },
+  domainHeaderText: { flex: 1 },
+  addDomainBtn: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: '#fff' },
+  addDomainText: { fontSize: 13, color: BRAND, fontWeight: '600' },
+  domainRow: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 10, marginBottom: 10, backgroundColor: '#fff' },
   // Projects
   projectEditCard: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 12, marginBottom: 8, backgroundColor: '#f9fafb' },
   projectCard: { borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 12, marginBottom: 8, backgroundColor: '#f9fafb' },

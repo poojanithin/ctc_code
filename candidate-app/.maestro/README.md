@@ -6,7 +6,7 @@ This flow assumes the candidate app is installed as a dev build with app id:
 com.cuthecrap.candidate
 ```
 
-It uses an existing candidate account with a complete profile. That keeps the smoke focused on the runtime areas most likely to regress after backend integration: login, tabs, role feed, left swipe dismissal, applications, matches, and settings.
+It uses an existing candidate account with a complete profile. That keeps the smoke focused on the runtime areas most likely to regress after backend integration: login, tabs, role feed, applications, matches, and settings.
 
 Run the broad smoke:
 
@@ -42,6 +42,6 @@ Then run the Maestro command above.
 Notes:
 
 - Use a disposable candidate account that already has `profile_complete = true`.
-- The flow performs a left swipe dismissal, so use seed data where dismissing one role is acceptable.
+- The broad smoke is read-only after login and should not apply to, dismiss, or withdraw roles.
 - For the edit-profile smoke, use an account where `EDIT_PROFILE_SECONDARY_SKILL` is not already selected and there are no existing impact examples.
 - For Expo Go, the app id is different (`host.exp.Exponent`), so prefer a dev build for this smoke.

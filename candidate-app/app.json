@@ -16,8 +16,7 @@
       "supportsTablet": false,
       "bundleIdentifier": "com.cuthecrap.candidate",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "CutTheCrapp needs microphone access to record your voice response for assessments.",
-        "NSCameraUsageDescription": "CutTheCrapp needs camera access for document scanning."
+        "NSMicrophoneUsageDescription": "CutTheCrapp needs microphone access to record your voice response for assessments."
       }
     },
     "android": {

@@ -1,7 +1,7 @@
 # Flow: Matches screen
 # Tests that matches appear after mutual match
 # Verifies: match card rendering, company name visible
-appId: host.exp.Exponent
+appId: com.cuthecrap.candidate
 ---
 - launchApp
 - tapOn: "Matches"

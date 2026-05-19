@@ -229,6 +229,63 @@ async function regenerateCandidateEmbedding(
   return { ok: true, sourceHash };
 }
 
+async function ensureCandidateAccountProfile(
+  serviceClient: ReturnType<typeof getServiceClient>,
+  authUserId: string
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const { data: profile, error: profileError } = await serviceClient
+    .from("profiles")
+    .select("account_type,deactivated_at")
+    .eq("auth_user_id", authUserId)
+    .maybeSingle();
+
+  if (profileError) {
+    console.error("profiles lookup error:", profileError.message);
+    captureException(profileError, { functionName: 'profile-upsert' });
+    return { ok: false, status: 500, error: "Failed to verify account type." };
+  }
+
+  if (profile?.deactivated_at) {
+    return { ok: false, status: 403, error: "This account has been deactivated." };
+  }
+
+  if (profile?.account_type && profile.account_type !== "candidate") {
+    return { ok: false, status: 403, error: "This account is not a candidate account." };
+  }
+
+  if (profile?.account_type === "candidate") {
+    return { ok: true };
+  }
+
+  const { data: hirer, error: hirerError } = await serviceClient
+    .from("hirers")
+    .select("id")
+    .eq("auth_user_id", authUserId)
+    .maybeSingle();
+
+  if (hirerError) {
+    console.error("hirers lookup error:", hirerError.message);
+    captureException(hirerError, { functionName: 'profile-upsert' });
+    return { ok: false, status: 500, error: "Failed to verify account type." };
+  }
+
+  if (hirer?.id) {
+    return { ok: false, status: 403, error: "This account is not a candidate account." };
+  }
+
+  const { error: insertError } = await serviceClient
+    .from("profiles")
+    .insert({ auth_user_id: authUserId, account_type: "candidate" });
+
+  if (insertError) {
+    console.error("profiles insert error:", insertError.message);
+    captureException(insertError, { functionName: 'profile-upsert' });
+    return { ok: false, status: 500, error: "Failed to initialise candidate account." };
+  }
+
+  return { ok: true };
+}
+
 // ---------------------------------------------------------------------------
 // Main handler
 // ---------------------------------------------------------------------------
@@ -260,6 +317,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   const authUserId = user.id;
+  const serviceClient = getServiceClient();
+
+  const accountProfile = await ensureCandidateAccountProfile(serviceClient, authUserId);
+  if (!accountProfile.ok) {
+    return jsonResponse({ error: accountProfile.error }, accountProfile.status);
+  }
 
   // -------------------------------------------------------------------------
   // 2. Parse and validate request body
@@ -282,7 +345,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // 2b. Normalize typed skills against canonical skills.
   //     Unknown skills are preserved in pending_* fields and suggested_skills.
   // -------------------------------------------------------------------------
-  const serviceClientForSkills = getServiceClient();
+  const serviceClientForSkills = serviceClient;
   let canonicalSkillNames: string[];
   try {
     canonicalSkillNames = await fetchCanonicalSkillNames(serviceClientForSkills);
@@ -416,8 +479,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
   //    before the candidates row exists, and the identity upsert must be atomic
   //    with the candidates upsert.)
   // -------------------------------------------------------------------------
-  const serviceClient = getServiceClient();
-
   const identityPayload = {
     candidate_id: candidateId,
     last_name: body.last_name.trim(),

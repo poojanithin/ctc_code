@@ -18,6 +18,7 @@ import {
   View,
   Text,
   TextInput,
+  Image,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
@@ -320,10 +321,13 @@ export default function AuthScreen(): React.JSX.Element {
         keyboardShouldPersistTaps="handled"
       >
         {/* Header */}
-        <Text style={styles.appName} accessibilityRole="header">
-          CutTheCrap
-        </Text>
-        <Text style={styles.tagline}>Hiring without the noise.</Text>
+        <Image
+          source={require('../../assets/logo-wordmark.png')}
+          style={styles.logo}
+          resizeMode="contain"
+          accessibilityLabel="CutTheCrapp"
+        />
+        <Text style={styles.tagline}>Find roles without the noise.</Text>
 
         {/* Tab switcher */}
         <View style={styles.tabRow} accessibilityRole="tablist">
@@ -564,12 +568,11 @@ const styles = StyleSheet.create({
   },
 
   // Header
-  appName: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: BRAND_COLOR,
-    textAlign: 'center',
-    marginBottom: 4,
+  logo: {
+    width: 280,
+    height: 66,
+    alignSelf: 'center',
+    marginBottom: 10,
   },
   tagline: {
     fontSize: 14,

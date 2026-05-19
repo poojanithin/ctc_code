@@ -15,6 +15,7 @@ import {
   View,
   Text,
   TouchableOpacity,
+  Pressable,
   StyleSheet,
   ActivityIndicator,
   SafeAreaView,
@@ -40,17 +41,13 @@ import * as Sentry from '@sentry/react-native';
 Sentry.init({
   dsn: 'https://5d7b1cac20636ecbdc937996ec7b6d08@o4511336034074624.ingest.de.sentry.io/4511336089518160',
 
-  // Adds more context data to events (IP address, cookies, user, etc.)
-  // For more information, visit: https://docs.sentry.io/platforms/react-native/data-management/data-collected/
-  sendDefaultPii: true,
+  sendDefaultPii: false,
 
   // Enable Logs
   enableLogs: true,
 
-  // Configure Session Replay
-  replaysSessionSampleRate: 0.1,
-  replaysOnErrorSampleRate: 1,
-  integrations: [Sentry.mobileReplayIntegration(), Sentry.feedbackIntegration()],
+  replaysSessionSampleRate: 0,
+  replaysOnErrorSampleRate: 0,
 
   // uncomment the line below to enable Spotlight (https://spotlightjs.com)
   // spotlight: __DEV__,
@@ -63,6 +60,7 @@ function AppContent(): React.JSX.Element {
   const [initialising, setInitialising] = useState(true);
   const [profileComplete, setProfileComplete] = useState<boolean | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>('swipe');
+  const [accessError, setAccessError] = useState<string | null>(null);
   // When true, candidate chose "Fill manually" from CV onboarding
   const [useManualForm, setUseManualForm] = useState(false);
   // Welcome screen shown once on first login
@@ -93,6 +91,56 @@ function AppContent(): React.JSX.Element {
 
   // Check profile completeness after login
   const checkProfile = useCallback(async (userId: string) => {
+    setAccessError(null);
+
+    const { data: accountProfile, error: profileError } = await supabase
+      .from('profiles')
+      .select('account_type,deactivated_at')
+      .eq('auth_user_id', userId)
+      .maybeSingle();
+
+    if (profileError) {
+      setAccessError('Could not verify your account type. Please try again.');
+      setProfileComplete(null);
+      return;
+    }
+
+    if (accountProfile?.deactivated_at) {
+      setAccessError('This account has been deactivated. Contact support if this looks wrong.');
+      setProfileComplete(null);
+      return;
+    }
+
+    if (accountProfile?.account_type && accountProfile.account_type !== 'candidate') {
+      setAccessError('This app is for candidate accounts. Please sign out and use a candidate login.');
+      setProfileComplete(null);
+      return;
+    }
+
+    if (!accountProfile) {
+      const { data: existingHirer } = await supabase
+        .from('hirers')
+        .select('id')
+        .eq('auth_user_id', userId)
+        .maybeSingle();
+
+      if (existingHirer?.id) {
+        setAccessError('This app is for candidate accounts. Please sign out and use a candidate login.');
+        setProfileComplete(null);
+        return;
+      }
+
+      const { error: insertError } = await supabase
+        .from('profiles')
+        .insert({ auth_user_id: userId, account_type: 'candidate' });
+
+      if (insertError) {
+        setAccessError('Could not initialise your candidate account. Please try again.');
+        setProfileComplete(null);
+        return;
+      }
+    }
+
     const { data } = await supabase
       .from('candidates')
       .select('profile_complete')
@@ -111,6 +159,13 @@ function AppContent(): React.JSX.Element {
       const isNewUser = (now.getTime() - createdAt.getTime()) < 60 * 60 * 1000; // within 1 hour
       setWelcomeSeen(!isNewUser);
     }
+  }, []);
+
+  const handleAccessSignOut = useCallback(async () => {
+    await supabase.auth.signOut();
+    setSession(null);
+    setProfileComplete(null);
+    setAccessError(null);
   }, []);
 
   useEffect(() => {
@@ -146,6 +201,23 @@ function AppContent(): React.JSX.Element {
         <StatusBar style="dark" />
         <AuthScreen />
       </>
+    );
+  }
+
+  if (accessError) {
+    return (
+      <View style={styles.center}>
+        <Text style={styles.accessTitle}>Candidate access only</Text>
+        <Text style={styles.accessText}>{accessError}</Text>
+        <TouchableOpacity
+          style={styles.accessButton}
+          onPress={handleAccessSignOut}
+          accessibilityRole="button"
+          accessibilityLabel="Sign out"
+        >
+          <Text style={styles.accessButtonText}>Sign out</Text>
+        </TouchableOpacity>
+      </View>
     );
   }
 
@@ -214,20 +286,29 @@ function AppContent(): React.JSX.Element {
             { key: 'settings', label: 'Settings', icon: '⚙' },
           ] as Array<{ key: Tab; label: string; icon: string }>
         ).map(({ key, label, icon }) => (
-          <TouchableOpacity
+          <Pressable
             key={key}
-            style={[styles.tabItem, activeTab === key && styles.tabItemActive]}
+            style={({ pressed }) => [
+              styles.tabItem,
+              activeTab === key && styles.tabItemActive,
+              pressed && styles.tabItemPressed,
+            ]}
+            onPressIn={() => setActiveTab(key)}
             onPress={() => setActiveTab(key)}
             testID={`tab-${key}`}
-            accessibilityRole="tab"
+            accessibilityRole="button"
             accessibilityLabel={label}
             accessibilityState={{ selected: activeTab === key }}
+            accessibilityActions={[{ name: 'activate', label }]}
+            onAccessibilityAction={(event) => {
+              if (event.nativeEvent.actionName === 'activate') setActiveTab(key);
+            }}
           >
             <Text style={styles.tabIcon}>{icon}</Text>
             <Text style={[styles.tabLabel, activeTab === key && styles.tabLabelActive]}>
               {label}
             </Text>
-          </TouchableOpacity>
+          </Pressable>
         ))}
       </View>
     </SafeAreaView>
@@ -245,9 +326,16 @@ export default Sentry.wrap(function App() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#fff' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
-  screen: { flex: 1 },
+  accessTitle: { fontSize: 20, fontWeight: '700', color: '#111827', marginBottom: 8, textAlign: 'center' },
+  accessText: { fontSize: 15, color: '#6b7280', lineHeight: 22, textAlign: 'center', paddingHorizontal: 32, marginBottom: 20 },
+  accessButton: { backgroundColor: '#111827', borderRadius: 8, paddingVertical: 12, paddingHorizontal: 24 },
+  accessButtonText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+  screen: { flex: 1, overflow: 'hidden' },
   tabBar: {
     flexDirection: 'row',
+    position: 'relative',
+    zIndex: 20,
+    elevation: 20,
     borderTopWidth: 1,
     borderTopColor: '#e5e7eb',
     backgroundColor: '#fff',
@@ -260,6 +348,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   tabItemActive: {},
+  tabItemPressed: { opacity: 0.7 },
   tabIcon: { fontSize: 20 },
   tabLabel: { fontSize: 11, color: '#9ca3af' },
   tabLabelActive: { color: '#111827', fontWeight: '600' },

@@ -1,7 +1,7 @@
 # Flow: Swipe stack interactions
 # Tests the three swipe actions: Apply (right), Not interested (left), Skip for now (down)
 # Verifies: card rendering, swipe gestures, action buttons
-appId: host.exp.Exponent
+appId: com.cuthecrap.candidate
 ---
 - launchApp
 - assertVisible:

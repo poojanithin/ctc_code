@@ -1,7 +1,7 @@
 # Flow: Settings screen
 # Tests settings screen accessibility
 # Verifies: settings tab, profile preview
-appId: host.exp.Exponent
+appId: com.cuthecrap.candidate
 ---
 - launchApp
 - tapOn: "Settings"

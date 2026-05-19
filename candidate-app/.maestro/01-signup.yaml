@@ -1,16 +1,16 @@
 # Flow: Sign up with email
 # Tests the candidate signup flow from the auth screen
 # Verifies: email input, password input, signup button, redirect to profile
-appId: host.exp.Exponent
+appId: com.cuthecrap.candidate
 ---
 - launchApp
 - assertVisible: "Sign Up"
 - tapOn: "Sign Up"
 - tapOn:
-    id: "email-input"
+    id: "auth-email-input"
 - inputText: "maestro-test@cutthecrap.io"
 - tapOn:
-    id: "password-input"
+    id: "auth-password-input"
 - inputText: "TestPassword123!"
 - tapOn: "Create Account"
 - assertVisible:

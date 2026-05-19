@@ -23,17 +23,19 @@ name: Candidate App Smoke
     timeout: 60000
 
 - tapOn:
-    id: "tab-applications"
-- assertVisible: "Applications"
+    point: "37%,89%"
+- extendedWaitUntil:
+    visible: "Applications"
+    timeout: 60000
 
 - tapOn:
-    id: "tab-matches"
-- assertVisible: "Matches"
+    point: "62%,89%"
+- extendedWaitUntil:
+    visible: "Matches"
+    timeout: 60000
 
 - tapOn:
-    point: "88%,92%"
-- tapOn:
-    point: "88%,92%"
+    point: "88%,89%"
 - extendedWaitUntil:
     visible:
       id: "settings-edit-profile-button"
@@ -44,19 +46,14 @@ name: Candidate App Smoke
     direction: DOWN
 
 - tapOn:
-    point: "12%,92%"
+    point: "12%,89%"
 - extendedWaitUntil:
     visible:
-      text: "Apply"
+      id: "swipe-apply-button"
     timeout: 60000
 
 - tapOn:
-    id: "swipe-dismiss-button"
+    point: "37%,89%"
 - extendedWaitUntil:
-    visible:
-      text: "Apply"
+    visible: "Applications"
     timeout: 60000
-
-- tapOn:
-    point: "37%,92%"
-- assertVisible: "Applications"

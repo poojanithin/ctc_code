@@ -23,9 +23,7 @@ name: Candidate Edit Profile Smoke
     timeout: 60000
 
 - tapOn:
-    point: "88%,92%"
-- tapOn:
-    point: "88%,92%"
+    point: "88%,89%"
 - extendedWaitUntil:
     visible:
       id: "settings-edit-profile-button"
@@ -34,8 +32,7 @@ name: Candidate Edit Profile Smoke
 - tapOn:
     id: "settings-edit-profile-button"
 - extendedWaitUntil:
-    visible:
-      id: "profile-primary-skills-search-input"
+    visible: "Auto-fill from CV"
     timeout: 60000
 
 - scrollUntilVisible:

@@ -37,7 +37,16 @@ interface MCQQuestion {
 
 interface Props {
   roleId: string;
-  onComplete?: (assessmentId?: string) => void;
+  onComplete?: (assessmentId?: string, status?: CandidateAssessmentStatus) => void;
+}
+
+interface CandidateAssessmentStatus {
+  id: string;
+  voice_completed_at: string | null;
+  voice_job_id: string | null;
+  voice_failed: boolean | null;
+  is_complete: boolean | null;
+  is_valid: boolean | null;
 }
 
 export default function MCQAssessmentScreen({ roleId, onComplete }: Props): React.JSX.Element {
@@ -129,9 +138,23 @@ export default function MCQAssessmentScreen({ roleId, onComplete }: Props): Reac
 
         if (res.status === 409) {
           console.log('[MCQ] Assessment already completed — skipping to voice');
-          if (data.assessment_id) setAssessmentId(data.assessment_id);
+          const { data: existingAssessment } = await supabase
+            .from('candidate_assessments_view')
+            .select('id,voice_completed_at,voice_job_id,voice_failed,is_complete,is_valid,created_at')
+            .eq('role_id', roleId)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          const status = existingAssessment as CandidateAssessmentStatus | null;
+          const existingAssessmentId = data.assessment_id ?? status?.id ?? assessmentIdRef.current ?? undefined;
+          if (!existingAssessmentId) {
+            setError('Could not resume this assessment. Please reopen it from the Applied tab.');
+            setLoading(false);
+            return;
+          }
+          if (existingAssessmentId) setAssessmentId(existingAssessmentId);
           setLoading(false);
-          onComplete?.(data.assessment_id ?? assessmentIdRef.current ?? undefined);
+          onComplete?.(existingAssessmentId, status ?? undefined);
           return;
         }
 

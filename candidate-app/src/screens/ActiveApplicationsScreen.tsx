@@ -24,6 +24,8 @@ interface Application {
   assessment_mcq_done: boolean;
   assessment_voice_done: boolean;
   assessment_voice_failed: boolean;
+  assessment_voice_processing: boolean;
+  assessment_invalidated: boolean;
 }
 
 export default function ActiveApplicationsScreen(): React.JSX.Element {
@@ -61,10 +63,11 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
       // Fetch assessment status for each application
       const enriched = await Promise.all((data ?? []).map(async (app) => {
         const { data: assessment } = await supabase
-          .from('assessments')
-          .select('is_complete, is_valid, mcq_completed_at, voice_completed_at, voice_failed')
-          .eq('candidate_id', candidateData.id)
+          .from('candidate_assessments_view')
+          .select('is_complete, is_valid, mcq_completed_at, mcq_invalidated, voice_completed_at, voice_job_id, voice_failed, created_at')
           .eq('role_id', app.role_id)
+          .order('created_at', { ascending: false })
+          .limit(1)
           .maybeSingle();
 
         const role = Array.isArray(app.roles) ? app.roles[0] ?? null : app.roles;
@@ -76,6 +79,8 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
           assessment_mcq_done: !!assessment?.mcq_completed_at,
           assessment_voice_done: !!assessment?.voice_completed_at,
           assessment_voice_failed: assessment?.voice_failed === true,
+          assessment_voice_processing: !!assessment?.voice_job_id && !assessment?.voice_completed_at && assessment?.voice_failed !== true,
+          assessment_invalidated: assessment?.mcq_invalidated === true,
         } as Application;
       }));
 
@@ -200,7 +205,11 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
             let assessmentBadgeStyle = styles.badgePending;
             let assessmentTextStyle = styles.badgeTextPending;
 
-            if (item.assessment_voice_failed) {
+            if (item.assessment_invalidated) {
+              assessmentLabel = 'Assessment needs restart';
+              assessmentBadgeStyle = styles.badgeRejected;
+              assessmentTextStyle = styles.badgeTextRejected;
+            } else if (item.assessment_voice_failed) {
               assessmentLabel = 'Voice needs retry';
               assessmentBadgeStyle = styles.badgeRejected;
               assessmentTextStyle = styles.badgeTextRejected;
@@ -208,6 +217,10 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
               assessmentLabel = '✓ Assessment done';
               assessmentBadgeStyle = styles.badgeDone;
               assessmentTextStyle = styles.badgeTextDone;
+            } else if (item.assessment_voice_processing) {
+              assessmentLabel = 'Voice processing';
+              assessmentBadgeStyle = styles.badgePartial;
+              assessmentTextStyle = styles.badgeTextPartial;
             } else if (item.assessment_mcq_done) {
               assessmentLabel = 'Voice pending';
               assessmentBadgeStyle = styles.badgePartial;
@@ -218,7 +231,7 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
               assessmentTextStyle = styles.badgeTextPending;
             }
 
-            const canResume = !item.assessment_complete && item.status === 'pending';
+            const canResume = !item.assessment_complete && !item.assessment_voice_processing && item.status === 'pending';
             const canWithdraw = !item.matched && item.status !== 'rejected';
 
             return (
@@ -265,7 +278,7 @@ export default function ActiveApplicationsScreen(): React.JSX.Element {
                         accessibilityLabel={`Complete assessment for ${item.roles?.title}`}
                       >
                         <Text style={styles.resumeBtnText}>
-                          {item.assessment_mcq_done ? 'Record voice →' : 'Start assessment →'}
+                          {item.assessment_invalidated ? 'Restart assessment →' : item.assessment_mcq_done ? 'Record voice →' : 'Start assessment →'}
                         </Text>
                       </TouchableOpacity>
                     )}

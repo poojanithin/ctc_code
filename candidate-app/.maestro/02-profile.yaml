@@ -1,7 +1,7 @@
 # Flow: Complete profile
 # Tests filling in all structured profile fields
 # Verifies: skill selection, experience, work preference, city
-appId: host.exp.Exponent
+appId: com.cuthecrap.candidate
 ---
 - launchApp
 - assertVisible:

@@ -42,6 +42,18 @@ interface RoleCard {
 
 type CardWithCity = RoleCard & { candidateCity: string };
 
+interface ContinuingAssessment {
+  application_id: string;
+  role_id: string;
+  title: string;
+  city: string | null;
+  work_preference: string | null;
+  applied_at: string | null;
+  label: string;
+  button: string;
+  isProcessing: boolean;
+}
+
 interface Props {
   onSlotLimitReached?: () => void;
 }
@@ -61,6 +73,7 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
   const [error, setError] = useState<string | null>(null);
   const [slotLimitMsg, setSlotLimitMsg] = useState<string | null>(null);
   const [assessmentRole, setAssessmentRole] = useState<{ id: string; title: string } | null>(null);
+  const [continueAssessments, setContinueAssessments] = useState<ContinuingAssessment[]>([]);
   const [cardIndex, setCardIndex] = useState(0);
   const swiperRef = useRef<Swiper<CardWithCity> | null>(null);
 
@@ -86,6 +99,50 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
       if (!candidateData) { setError('Profile not found.'); setLoading(false); return; }
 
       const candidateCity: string = (candidateData?.city ?? '') as string;
+
+      const { data: applications } = await supabase
+        .from('applications')
+        .select('id,role_id,applied_at,roles(title,city,work_preference)')
+        .eq('candidate_id', candidateData.id)
+        .eq('candidate_yes', true)
+        .in('status', ['pending', 'matched'])
+        .order('applied_at', { ascending: false });
+
+      const applicationRows = dataArray(applications);
+      const roleIds = Array.from(new Set(applicationRows.map((app) => app.role_id).filter(Boolean)));
+      if (roleIds.length > 0) {
+        const { data: assessmentRows } = await supabase
+          .from('candidate_assessments_view')
+          .select('role_id,mcq_completed_at,mcq_invalidated,voice_completed_at,voice_job_id,voice_failed,is_complete,is_valid,created_at')
+          .in('role_id', roleIds)
+          .order('created_at', { ascending: false });
+
+        const assessmentsByRole = new Map<string, Record<string, unknown>>();
+        dataArray(assessmentRows).forEach((assessment) => {
+          if (!assessmentsByRole.has(assessment.role_id)) assessmentsByRole.set(assessment.role_id, assessment);
+        });
+
+        const continuations = applicationRows
+          .map((application) => {
+            const assessment = assessmentsByRole.get(application.role_id);
+            if (assessment?.is_complete === true && assessment?.is_valid === true) return null;
+            const role = Array.isArray(application.roles) ? application.roles[0] ?? null : application.roles;
+            const state = assessmentContinuationCopy(assessment);
+            return {
+              application_id: application.id,
+              role_id: application.role_id,
+              title: role?.title ?? 'Role',
+              city: role?.city ?? null,
+              work_preference: role?.work_preference ?? null,
+              applied_at: application.applied_at ?? null,
+              ...state,
+            } satisfies ContinuingAssessment;
+          })
+          .filter((item): item is ContinuingAssessment => item !== null);
+        setContinueAssessments(continuations);
+      } else {
+        setContinueAssessments([]);
+      }
 
       // Use vector-ranked RPC — returns roles sorted by cosine similarity,
       // filtered by each role's similarity_threshold, excludes already-applied
@@ -278,8 +335,24 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
   if (roles.length === 0 || cardIndex >= roles.length) {
     return (
       <View style={styles.center}>
-        <Text style={styles.emptyText}>No matching roles right now.</Text>
-        <Text style={styles.emptySubtext}>We show you roles that match your profile. Make sure your profile is complete with skills and projects — new roles are added daily.</Text>
+        {continueAssessments.length > 0 ? (
+          <View style={styles.continueList}>
+            <Text style={styles.emptyText}>Active assessments</Text>
+            <Text style={styles.emptySubtext}>You already applied. Continue the assessment to submit it for hirer review.</Text>
+            {continueAssessments.map((item) => (
+              <ContinuingAssessmentCard
+                key={item.application_id}
+                item={item}
+                onPress={() => !item.isProcessing && setAssessmentRole({ id: item.role_id, title: item.title })}
+              />
+            ))}
+          </View>
+        ) : (
+          <>
+            <Text style={styles.emptyText}>No new matching roles right now.</Text>
+            <Text style={styles.emptySubtext}>New roles will appear here when they match your profile and clear the hirer matching threshold.</Text>
+          </>
+        )}
         <TouchableOpacity
           style={styles.refreshBtn}
           onPress={fetchRoles}
@@ -362,6 +435,23 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
     <View style={styles.container}>
       <Text style={styles.choosingLine}>You are choosing too.</Text>
 
+      {continueAssessments.length > 0 && (
+        <View style={styles.continueBanner}>
+          <Text style={styles.continueBannerTitle}>Active assessment</Text>
+          <Text style={styles.continueBannerText}>{continueAssessments[0].title}</Text>
+          <TouchableOpacity
+            style={[styles.continueBannerBtn, continueAssessments[0].isProcessing && styles.continueBannerBtnDisabled]}
+            onPress={() => !continueAssessments[0].isProcessing && setAssessmentRole({ id: continueAssessments[0].role_id, title: continueAssessments[0].title })}
+            disabled={continueAssessments[0].isProcessing}
+            accessibilityRole="button"
+            accessibilityLabel={`${continueAssessments[0].button} for ${continueAssessments[0].title}`}
+            accessibilityState={{ disabled: continueAssessments[0].isProcessing }}
+          >
+            <Text style={styles.continueBannerBtnText}>{continueAssessments[0].button}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {slotLimitMsg ? (
         <View style={styles.slotBanner} accessibilityRole="alert">
           <Text style={styles.slotBannerText}>{slotLimitMsg}</Text>
@@ -371,53 +461,55 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
         </View>
       ) : null}
 
-      <Swiper
-        key={swiperKey}
-        ref={swiperRef}
-        cards={roles}
-        cardIndex={cardIndex}
-        renderCard={renderCard}
-        onSwipedRight={onSwipedRight}
-        onSwipedLeft={onSwipedLeft}
-        onSwipedBottom={roles.length > 1 ? onSwipedBottom : undefined}
-        onSwipedAll={onSwipedAll}
-        stackSize={3}
-        stackSeparation={12}
-        animateCardOpacity
-        animateOverlayLabelsOpacity
-        overlayLabels={{
-          left: {
-            title: 'NOT INTERESTED',
-            style: {
-              label: { color: '#dc2626', fontSize: 18, fontWeight: '800', borderWidth: 3, borderColor: '#dc2626', borderRadius: 8, padding: 8 },
-              wrapper: { flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'flex-start', marginTop: 30, marginLeft: -30 },
-            },
-          },
-          right: {
-            title: 'APPLY',
-            style: {
-              label: { color: '#16a34a', fontSize: 18, fontWeight: '800', borderWidth: 3, borderColor: '#16a34a', borderRadius: 8, padding: 8 },
-              wrapper: { flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'flex-start', marginTop: 30, marginLeft: 30 },
-            },
-          },
-          ...(roles.length > 1 ? {
-            bottom: {
-              title: 'LATER',
+      <View style={styles.deckArea}>
+        <Swiper
+          key={swiperKey}
+          ref={swiperRef}
+          cards={roles}
+          cardIndex={cardIndex}
+          renderCard={renderCard}
+          onSwipedRight={onSwipedRight}
+          onSwipedLeft={onSwipedLeft}
+          onSwipedBottom={roles.length > 1 ? onSwipedBottom : undefined}
+          onSwipedAll={onSwipedAll}
+          stackSize={3}
+          stackSeparation={12}
+          animateCardOpacity
+          animateOverlayLabelsOpacity
+          overlayLabels={{
+            left: {
+              title: 'NOT INTERESTED',
               style: {
-                label: { color: '#6b7280', fontSize: 18, fontWeight: '800', borderWidth: 3, borderColor: '#6b7280', borderRadius: 8, padding: 8 },
-                wrapper: { flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', marginBottom: 30 },
+                label: { color: '#dc2626', fontSize: 18, fontWeight: '800', borderWidth: 3, borderColor: '#dc2626', borderRadius: 8, padding: 8 },
+                wrapper: { flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'flex-start', marginTop: 30, marginLeft: -30 },
               },
             },
-          } : {}),
-        }}
-        backgroundColor="transparent"
-        cardStyle={styles.card}
-        containerStyle={styles.swiperContainer}
-        cardVerticalMargin={0}
-        cardHorizontalMargin={16}
-        useViewOverflow={false}
-        swipeBackCard={false}
-      />
+            right: {
+              title: 'APPLY',
+              style: {
+                label: { color: '#16a34a', fontSize: 18, fontWeight: '800', borderWidth: 3, borderColor: '#16a34a', borderRadius: 8, padding: 8 },
+                wrapper: { flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'flex-start', marginTop: 30, marginLeft: 30 },
+              },
+            },
+            ...(roles.length > 1 ? {
+              bottom: {
+                title: 'LATER',
+                style: {
+                  label: { color: '#6b7280', fontSize: 18, fontWeight: '800', borderWidth: 3, borderColor: '#6b7280', borderRadius: 8, padding: 8 },
+                  wrapper: { flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', marginBottom: 30 },
+                },
+              },
+            } : {}),
+          }}
+          backgroundColor="transparent"
+          cardStyle={styles.card}
+          containerStyle={styles.swiperContainer}
+          cardVerticalMargin={0}
+          cardHorizontalMargin={16}
+          useViewOverflow={false}
+          swipeBackCard={false}
+        />
+      </View>
 
       {/* Three action buttons — skip only shown when more than one card */}
       <View style={styles.actionRow}>
@@ -463,10 +555,90 @@ export default function SwipeStackScreen({ onSlotLimitReached }: Props): React.J
   );
 }
 
+function dataArray<T>(value: T[] | null | undefined): T[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function assessmentContinuationCopy(assessment?: Record<string, unknown>): Pick<ContinuingAssessment, 'label' | 'button' | 'isProcessing'> {
+  if (!assessment) return { label: 'Assessment not started', button: 'Start assessment', isProcessing: false };
+  if (assessment.mcq_invalidated === true) return { label: 'Assessment needs restart', button: 'Restart assessment', isProcessing: false };
+  if (!assessment.mcq_completed_at) return { label: 'MCQ in progress', button: 'Continue assessment', isProcessing: false };
+  if (assessment.voice_job_id && !assessment.voice_completed_at && assessment.voice_failed !== true) {
+    return { label: 'Voice processing', button: 'Processing', isProcessing: true };
+  }
+  if (!assessment.voice_completed_at) {
+    return {
+      label: assessment.voice_failed === true ? 'Voice needs retry' : 'Voice pending',
+      button: 'Continue voice',
+      isProcessing: false,
+    };
+  }
+  return { label: 'Assessment finalising', button: 'View status', isProcessing: true };
+}
+
+function ContinuingAssessmentCard({
+  item,
+  onPress,
+}: {
+  item: ContinuingAssessment;
+  onPress: () => void;
+}) {
+  return (
+    <View style={styles.continueCard}>
+      <View style={styles.continueCardHeader}>
+        <Text style={styles.continueStatus}>{item.label}</Text>
+        {item.applied_at ? <Text style={styles.continueDate}>{formatAppliedDate(item.applied_at)}</Text> : null}
+      </View>
+      <Text style={styles.continueTitle}>{item.title}</Text>
+      <Text style={styles.continueMeta}>{[item.city, item.work_preference].filter(Boolean).join(' · ')}</Text>
+      <TouchableOpacity
+        style={[styles.continueCardBtn, item.isProcessing && styles.continueBannerBtnDisabled]}
+        onPress={onPress}
+        disabled={item.isProcessing}
+        accessibilityRole="button"
+        accessibilityLabel={`${item.button} for ${item.title}`}
+        accessibilityState={{ disabled: item.isProcessing }}
+      >
+        <Text style={styles.continueCardBtnText}>{item.button}</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+function formatAppliedDate(value: string): string {
+  const appliedAt = new Date(value).getTime();
+  if (!Number.isFinite(appliedAt)) return '';
+  const days = Math.floor((Date.now() - appliedAt) / 86400000);
+  if (days <= 0) return 'Applied today';
+  return `Applied ${days} day${days === 1 ? '' : 's'} ago`;
+}
+
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f9fafb', paddingTop: 24 },
   choosingLine: { fontSize: 12, color: '#9ca3af', letterSpacing: 0.5, marginBottom: 8, textAlign: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  continueList: { width: '100%', marginBottom: 16 },
+  continueCard: {
+    width: '100%', borderWidth: 1, borderColor: '#99f6e4', borderRadius: 14,
+    padding: 16, backgroundColor: '#f0fdfa', marginBottom: 12,
+  },
+  continueCardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  continueStatus: { fontSize: 12, fontWeight: '700', color: '#0f766e' },
+  continueDate: { fontSize: 12, color: '#6b7280' },
+  continueTitle: { fontSize: 17, fontWeight: '700', color: '#111827', marginBottom: 4 },
+  continueMeta: { fontSize: 13, color: '#6b7280', marginBottom: 14 },
+  continueCardBtn: { backgroundColor: '#0F9B8E', borderRadius: 8, paddingVertical: 12, alignItems: 'center' },
+  continueCardBtnText: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  continueBanner: {
+    marginHorizontal: 16, marginBottom: 10, borderWidth: 1, borderColor: '#99f6e4',
+    borderRadius: 12, padding: 12, backgroundColor: '#f0fdfa',
+  },
+  continueBannerTitle: { fontSize: 12, color: '#0f766e', fontWeight: '700', marginBottom: 2 },
+  continueBannerText: { fontSize: 14, color: '#111827', fontWeight: '600', marginBottom: 10 },
+  continueBannerBtn: { alignSelf: 'flex-start', backgroundColor: '#0F9B8E', borderRadius: 8, paddingVertical: 8, paddingHorizontal: 12 },
+  continueBannerBtnDisabled: { opacity: 0.55 },
+  continueBannerBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  deckArea: { flex: 1, overflow: 'hidden' },
   swiperContainer: { flex: 1 },
   card: {
     borderRadius: 16,

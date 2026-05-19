@@ -138,8 +138,8 @@ export default function SettingsScreen({ onAccountDeleted }: Props): React.JSX.E
 
       {/* What hirers see — Requirement 30.5 */}
       {hirerPreview && (
-        <View style={styles.hirerPreviewSection} testID="settings-hirer-preview">
-          <Text style={styles.hirerPreviewHeading}>What hirers see about you</Text>
+        <View style={styles.hirerPreviewSection}>
+          <Text style={styles.hirerPreviewHeading} testID="settings-hirer-preview">What hirers see about you</Text>
           <Text style={styles.hirerPreviewSubtext}>
             Raw CVs are never shared. Hirers only see this structured data — no company names, no university names, no employment gaps.
           </Text>
