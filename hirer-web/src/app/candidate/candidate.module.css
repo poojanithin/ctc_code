@@ -807,6 +807,25 @@
   padding: 20px;
 }
 
+.globals :global(.candidate-continue-list) {
+  display: grid;
+  gap: 12px;
+}
+
+.globals :global(.candidate-continue-card) {
+  display: grid;
+  gap: 14px;
+  border: 1px solid #99f6e4;
+  border-radius: 12px;
+  background: #f0fdfa;
+  padding: 18px;
+}
+
+.globals :global(.candidate-continue-actions) {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .globals :global(.candidate-feed-card-top) {
   display: flex;
   align-items: center;
@@ -821,6 +840,11 @@
   font-weight: 800;
   letter-spacing: -0.03em;
   line-height: 1.05;
+}
+
+.globals :global(.candidate-role-title-compact) {
+  margin-top: 6px;
+  font-size: clamp(21px, 3vw, 28px);
 }
 
 .globals :global(.candidate-salary) {
@@ -891,5 +915,13 @@
 
   .globals :global(.candidate-feed-actions) {
     grid-template-columns: 1fr;
+  }
+
+  .globals :global(.candidate-continue-actions) {
+    justify-content: stretch;
+  }
+
+  .globals :global(.candidate-continue-actions .candidate-button) {
+    width: 100%;
   }
 }

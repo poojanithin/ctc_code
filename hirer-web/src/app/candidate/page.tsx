@@ -98,6 +98,46 @@ interface RoleFeedItem {
   match_score: number | null;
 }
 
+interface CandidateApplicationRow {
+  id: string;
+  role_id: string;
+  status: string;
+  candidate_yes: boolean | null;
+  matched: boolean | null;
+  applied_at: string | null;
+  expires_at: string | null;
+}
+
+interface CandidateAssessmentStatusRow {
+  role_id: string;
+  mcq_completed_at: string | null;
+  mcq_invalidated: boolean | null;
+  voice_completed_at: string | null;
+  voice_job_id: string | null;
+  voice_failed: boolean | null;
+  is_complete: boolean | null;
+  is_valid: boolean | null;
+  created_at: string | null;
+}
+
+interface ContinueAssessmentItem {
+  application_id: string;
+  role_id: string;
+  title: string;
+  category: string | null;
+  work_preference: string | null;
+  city: string | null;
+  country: string | null;
+  salary_min: number | null;
+  salary_max: number | null;
+  currency: string | null;
+  required_skills: string[] | null;
+  pending_required_skills: string[] | null;
+  experience_needed: string | null;
+  applied_at: string | null;
+  assessment: CandidateAssessmentStatusRow | null;
+}
+
 interface CandidateProfileForm {
   first_name: string;
   last_name: string;
@@ -263,6 +303,7 @@ export default function CandidateEntryPage() {
   const [profileAlreadyComplete, setProfileAlreadyComplete] = useState(false);
   const [skills, setSkills] = useState<string[]>(FALLBACK_SKILLS);
   const [roles, setRoles] = useState<RoleFeedItem[]>([]);
+  const [continueAssessments, setContinueAssessments] = useState<ContinueAssessmentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [rolesLoading, setRolesLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -339,7 +380,7 @@ export default function CandidateEntryPage() {
           if (currentUserId) await ensureCandidateProfile(currentUserId);
           const existingCandidate = await loadExistingProfile(currentAuthEmail);
           if (existingCandidate?.profile_complete === true) {
-            await loadRoleFeed(existingCandidate.id);
+            await loadCandidateFeed(existingCandidate.id);
             if (mounted) setStage('feed');
           } else if (mounted) {
             setStage('profile');
@@ -457,6 +498,93 @@ export default function CandidateEntryPage() {
     }
   };
 
+  const loadAssessmentContinuations = async (nextCandidateId?: string | null) => {
+    const id = nextCandidateId ?? candidateId;
+    if (!id) return;
+
+    try {
+      const { data: applications, error: applicationsError } = await supabase
+        .from('applications')
+        .select('id,role_id,status,candidate_yes,matched,applied_at,expires_at')
+        .eq('candidate_id', id)
+        .eq('candidate_yes', true)
+        .in('status', ['pending', 'matched'])
+        .order('applied_at', { ascending: false });
+
+      if (applicationsError) throw applicationsError;
+
+      const applicationRows = (applications ?? []) as CandidateApplicationRow[];
+      const roleIds = Array.from(new Set(applicationRows.map((application) => application.role_id).filter(Boolean)));
+      if (roleIds.length === 0) {
+        setContinueAssessments([]);
+        return;
+      }
+
+      const [{ data: roleRows, error: rolesError }, { data: assessmentRows, error: assessmentsError }] = await Promise.all([
+        supabase
+          .from('roles')
+          .select('id,title,category,work_preference,city,country,currency,salary_min,salary_max,required_skills,pending_required_skills,experience_needed')
+          .in('id', roleIds),
+        supabase
+          .from('candidate_assessments_view')
+          .select('role_id,mcq_completed_at,mcq_invalidated,voice_completed_at,voice_job_id,voice_failed,is_complete,is_valid,created_at')
+          .in('role_id', roleIds)
+          .order('created_at', { ascending: false }),
+      ]);
+
+      if (rolesError) throw rolesError;
+      if (assessmentsError) throw assessmentsError;
+
+      const rolesById = new Map(((roleRows ?? []) as Array<Omit<ContinueAssessmentItem, 'application_id' | 'role_id' | 'applied_at' | 'assessment'> & { id: string }>)
+        .map((role) => [role.id, role]));
+      const assessmentsByRole = new Map<string, CandidateAssessmentStatusRow>();
+      for (const assessment of (assessmentRows ?? []) as CandidateAssessmentStatusRow[]) {
+        if (!assessmentsByRole.has(assessment.role_id)) {
+          assessmentsByRole.set(assessment.role_id, assessment);
+        }
+      }
+
+      const continuations = applicationRows
+        .map((application) => {
+          const role = rolesById.get(application.role_id);
+          if (!role) return null;
+          const assessment = assessmentsByRole.get(application.role_id) ?? null;
+          if (assessment?.is_complete === true && assessment?.is_valid === true) return null;
+
+          return {
+            application_id: application.id,
+            role_id: application.role_id,
+            title: role.title,
+            category: role.category,
+            work_preference: role.work_preference,
+            city: role.city,
+            country: role.country,
+            currency: role.currency,
+            salary_min: role.salary_min,
+            salary_max: role.salary_max,
+            required_skills: role.required_skills,
+            pending_required_skills: role.pending_required_skills,
+            experience_needed: role.experience_needed,
+            applied_at: application.applied_at,
+            assessment,
+          } satisfies ContinueAssessmentItem;
+        })
+        .filter((item): item is ContinueAssessmentItem => item !== null);
+
+      setContinueAssessments(continuations);
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not load unfinished assessments.'));
+    }
+  };
+
+  const loadCandidateFeed = async (nextCandidateId?: string | null) => {
+    const id = nextCandidateId ?? candidateId;
+    await Promise.all([
+      loadAssessmentContinuations(id),
+      loadRoleFeed(id),
+    ]);
+  };
+
   const handleSignOut = async () => {
     setError(null);
     setFeedNotice(null);
@@ -470,6 +598,7 @@ export default function CandidateEntryPage() {
       setProfile(initialProfile);
       setProfileAlreadyComplete(false);
       setRoles([]);
+      setContinueAssessments([]);
       setEmail('');
       setPassword('');
       setStage('auth');
@@ -490,7 +619,7 @@ export default function CandidateEntryPage() {
     setError(null);
     setFeedNotice(null);
     setStage('feed');
-    await loadRoleFeed(candidateId);
+    await loadCandidateFeed(candidateId);
   };
 
   const handleAuth = async () => {
@@ -535,7 +664,7 @@ export default function CandidateEntryPage() {
       setProfile((prev) => ({ ...prev, contact_email: signedInEmail }));
       const existingCandidate = await loadExistingProfile(signedInEmail);
       if (existingCandidate?.profile_complete === true) {
-        await loadRoleFeed(existingCandidate.id);
+        await loadCandidateFeed(existingCandidate.id);
         setStage('feed');
       } else {
         setStage('profile');
@@ -740,7 +869,7 @@ export default function CandidateEntryPage() {
 
       setProfileAlreadyComplete(true);
       const savedCandidate = await loadExistingProfile(authEmail || profile.contact_email.trim());
-      await loadRoleFeed(savedCandidate?.id ?? candidateId);
+      await loadCandidateFeed(savedCandidate?.id ?? candidateId);
       setStage('feed');
     } catch (err) {
       setError(getErrorMessage(err, 'Could not save profile.'));
@@ -1126,7 +1255,7 @@ export default function CandidateEntryPage() {
               <button type="button" className="candidate-button" onClick={openProfileEditor}>
                 Edit profile
               </button>
-              <button type="button" className="candidate-button" disabled={rolesLoading} onClick={() => void loadRoleFeed(candidateId)}>
+              <button type="button" className="candidate-button" disabled={rolesLoading} onClick={() => void loadCandidateFeed(candidateId)}>
                 {rolesLoading ? 'Refreshing...' : 'Refresh'}
               </button>
             </div>
@@ -1134,15 +1263,33 @@ export default function CandidateEntryPage() {
 
           {feedNotice && <p className="candidate-success-text">{feedNotice}</p>}
 
+          {continueAssessments.length > 0 && (
+            <div className="candidate-continue-list" aria-label="Active assessments">
+              <div>
+                <p className="candidate-question-title">Active assessments</p>
+                <p className="candidate-muted">Roles you have applied to stay here until the assessment is submitted.</p>
+              </div>
+              {continueAssessments.map((item) => (
+                <ContinueAssessmentCard
+                  key={item.application_id}
+                  item={item}
+                  onContinue={() => router.push(`/candidate/apply/${item.role_id}`)}
+                />
+              ))}
+            </div>
+          )}
+
           {rolesLoading ? (
             <div className="candidate-role-empty">
               <p className="candidate-muted">Loading matching roles...</p>
             </div>
           ) : roles.length === 0 ? (
             <div className="candidate-role-empty">
-              <h3 className="candidate-question-title">No matching roles right now.</h3>
+              <h3 className="candidate-question-title">No new matching roles right now.</h3>
               <p className="candidate-muted">
-                We only show roles that clear the role&apos;s matching threshold and have not already been applied to or passed.
+                {continueAssessments.length > 0
+                  ? 'Your active assessment is shown above. New roles will appear here when they match your profile.'
+                  : 'New roles will appear here when they match your profile and clear the hirer matching threshold.'}
               </p>
             </div>
           ) : (
@@ -1158,6 +1305,67 @@ export default function CandidateEntryPage() {
         </section>
       )}
     </Shell>
+  );
+}
+
+function assessmentContinuationCopy(assessment: CandidateAssessmentStatusRow | null): { label: string; button: string } {
+  if (!assessment) return { label: 'Assessment not started', button: 'Start assessment' };
+  if (assessment.mcq_invalidated) return { label: 'Assessment needs restart', button: 'Restart assessment' };
+  if (!assessment.mcq_completed_at) return { label: 'MCQ in progress', button: 'Continue assessment' };
+  if (!assessment.voice_completed_at && (!assessment.voice_job_id || assessment.voice_failed)) {
+    return {
+      label: assessment.voice_failed ? 'Voice response needs retry' : 'Voice response pending',
+      button: 'Continue voice',
+    };
+  }
+  if (!assessment.voice_completed_at && assessment.voice_job_id) {
+    return { label: 'Voice response processing', button: 'View status' };
+  }
+  return { label: 'Assessment finalising', button: 'View status' };
+}
+
+function ContinueAssessmentCard({
+  item,
+  onContinue,
+}: {
+  item: ContinueAssessmentItem;
+  onContinue: () => void;
+}) {
+  const state = assessmentContinuationCopy(item.assessment);
+  const skills = uniqueSkills([item.required_skills, item.pending_required_skills]).slice(0, 6);
+  const appliedLabel = item.applied_at ? formatAppliedDate(item.applied_at) : null;
+  const salary = item.salary_min && item.salary_max
+    ? `${item.currency ?? ''} ${Number(item.salary_min).toLocaleString()}-${Number(item.salary_max).toLocaleString()}`
+    : null;
+
+  return (
+    <article className="candidate-continue-card">
+      <div className="candidate-feed-card-top">
+        <span className="candidate-pill candidate-pill-accent">{state.label}</span>
+        {appliedLabel && <span className="candidate-muted-inline">{appliedLabel}</span>}
+      </div>
+      <div>
+        <p className="candidate-eyebrow">{item.category ?? 'Role'}</p>
+        <h3 className="candidate-role-title candidate-role-title-compact">{item.title}</h3>
+      </div>
+      <div className="candidate-meta-row">
+        {item.experience_needed && <span className="candidate-pill">{item.experience_needed} experience</span>}
+        {item.work_preference && <span className="candidate-pill">{item.work_preference}</span>}
+        {(item.city || item.country) && <span className="candidate-pill">{[item.city, item.country].filter(Boolean).join(', ')}</span>}
+        {salary && <span className="candidate-pill">{salary}</span>}
+      </div>
+      {skills.length > 0 && (
+        <div className="candidate-tag-grid">
+          {skills.map((skill) => <span key={skill} className="candidate-pill">{skill}</span>)}
+        </div>
+      )}
+      <p className="candidate-muted">You already applied to this role. Continue the assessment to submit it for hirer review.</p>
+      <div className="candidate-continue-actions">
+        <button type="button" className="candidate-button candidate-button-primary" onClick={onContinue}>
+          {state.button}
+        </button>
+      </div>
+    </article>
   );
 }
 
@@ -1283,6 +1491,14 @@ function formatPostedDate(value: string): string {
   const days = Math.floor((Date.now() - postedAt) / (24 * 60 * 60 * 1000));
   if (days <= 0) return 'Posted today';
   return `Posted ${days} day${days === 1 ? '' : 's'} ago`;
+}
+
+function formatAppliedDate(value: string): string {
+  const appliedAt = new Date(value).getTime();
+  if (Number.isNaN(appliedAt)) return '';
+  const days = Math.floor((Date.now() - appliedAt) / (24 * 60 * 60 * 1000));
+  if (days <= 0) return 'Applied today';
+  return `Applied ${days} day${days === 1 ? '' : 's'} ago`;
 }
 
 function SkillSearchSelect({
