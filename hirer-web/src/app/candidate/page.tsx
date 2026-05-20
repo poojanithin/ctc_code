@@ -197,12 +197,30 @@ interface CandidateIdentityRow {
   contact_email: string | null;
 }
 
+interface LeadershipSignals {
+  team_size_managed?: number | null;
+  hired_team?: boolean | null;
+  cross_functional?: boolean | null;
+  budget_ownership?: boolean | null;
+  mentoring?: boolean | null;
+  stakeholder_management?: boolean | null;
+}
+
 interface CvExtractResponse {
   extracted?: {
+    first_name?: string | null;
+    last_name?: string | null;
+    contact_email?: string | null;
+    role_category?: string | null;
+    years_experience?: string | null;
     skills: string[];
+    tech_stack?: string[];
+    work_preference?: string | null;
+    city?: string | null;
     projects: Array<{ description: string; scale: string | null }>;
     experience_timeline?: Array<{ domain: string; years: number }>;
     largest_scale?: string | null;
+    leadership_evidence?: LeadershipSignals | null;
     portfolio_url?: string | null;
     github_url?: string | null;
     linkedin_url?: string | null;
@@ -272,6 +290,42 @@ function syncPrimarySkillExperience(
 
 function getPrimarySkillYears(timeline: Array<{ domain: string; years: number }>, skill: string): number {
   return timeline.find((entry) => entry.domain.toLowerCase() === skill.toLowerCase())?.years ?? 0;
+}
+
+function textOrNull(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
+function mergeUniqueStrings(
+  lists: Array<string[] | null | undefined>,
+  max: number,
+  excluded: string[] = []
+): string[] {
+  const seen = new Set(excluded.map((value) => value.trim().toLowerCase()).filter(Boolean));
+  const merged: string[] = [];
+
+  for (const list of lists) {
+    for (const raw of list ?? []) {
+      const value = raw.trim().replace(/\s+/g, ' ');
+      const key = value.toLowerCase();
+      if (!value || seen.has(key)) continue;
+      seen.add(key);
+      merged.push(value);
+      if (merged.length >= max) return merged;
+    }
+  }
+
+  return merged;
+}
+
+function inferLeadershipLevelFromSignals(signals: LeadershipSignals | null | undefined): string | null {
+  if (!signals) return null;
+  const teamSize = Math.max(Number(signals.team_size_managed ?? 0) || 0, 0);
+  if (teamSize >= 8 && (signals.hired_team || signals.budget_ownership || signals.stakeholder_management)) return 'senior_leader';
+  if (teamSize >= 4 && (signals.hired_team || signals.stakeholder_management || signals.mentoring)) return 'manager';
+  if (teamSize >= 1 || signals.cross_functional || signals.mentoring) return 'tech_lead';
+  return 'individual';
 }
 
 function getErrorMessage(value: unknown, fallback: string): string {
@@ -760,26 +814,38 @@ export default function CandidateEntryPage() {
 
       const extracted = body.extracted;
       setProfile((prev) => {
-        const nextSkills = extracted.skills.length > 0 ? extracted.skills.slice(0, MAX_PRIMARY_SKILLS) : prev.skills;
+        const cvPrimarySkills = mergeUniqueStrings([extracted.skills, extracted.tech_stack], MAX_PRIMARY_SKILLS);
+        const nextSkills = cvPrimarySkills.length > 0 ? cvPrimarySkills : prev.skills;
+        const cvSecondarySkills = mergeUniqueStrings([extracted.tech_stack], MAX_SECONDARY_SKILLS, nextSkills);
         const sourceTimeline = extracted.experience_timeline?.length
           ? extracted.experience_timeline.slice(0, MAX_EXPERIENCE_TIMELINE)
           : prev.experience_timeline;
+        const inferredLeadership = inferLeadershipLevelFromSignals(extracted.leadership_evidence);
         return {
           ...prev,
+          first_name: textOrNull(extracted.first_name) ?? prev.first_name,
+          last_name: textOrNull(extracted.last_name) ?? prev.last_name,
+          contact_email: (authEmail || textOrNull(extracted.contact_email)) ?? prev.contact_email,
+          role_category: textOrNull(extracted.role_category) ?? prev.role_category,
+          years_experience: textOrNull(extracted.years_experience) ?? prev.years_experience,
           skills: nextSkills,
+          secondary_skills: cvSecondarySkills.length > 0 ? cvSecondarySkills : prev.secondary_skills,
+          work_preference: textOrNull(extracted.work_preference) ?? prev.work_preference,
+          city: textOrNull(extracted.city) ?? prev.city,
           extracted_projects: extracted.projects.length > 0
             ? extracted.projects.slice(0, MAX_IMPACT_EXAMPLES)
             : prev.extracted_projects,
           scale_experience: extracted.largest_scale
             ? normaliseScaleExperience(extracted.largest_scale)
             : prev.scale_experience,
+          leadership_level: inferredLeadership ?? prev.leadership_level,
           experience_timeline: syncPrimarySkillExperience(nextSkills, sourceTimeline),
           portfolio_url: extracted.portfolio_url ?? prev.portfolio_url,
           github_url: extracted.github_url ?? prev.github_url,
           linkedin_url: extracted.linkedin_url ?? prev.linkedin_url,
         };
       });
-      setCvExtractedMessage('CV extracted. Review and adjust the fields before saving.');
+      setCvExtractedMessage('CV extracted. Review every field before saving; blind matching uses only this saved profile.');
       analytics.capture(ANALYTICS_EVENTS.candidateCvUploadCompleted, {
         candidate_id: candidateId,
         app_area: 'candidate',
@@ -988,6 +1054,16 @@ export default function CandidateEntryPage() {
           <button type="button" className={buttonClass} disabled={busy || !email || password.length < 8} onClick={handleAuth}>
             {busy ? 'Please wait...' : authMode === 'signup' ? 'Create account' : 'Log in'}
           </button>
+          <p className="candidate-auth-helper">
+            {authMode === 'signup' ? 'Already have an account? ' : 'New to CutTheCrap? '}
+            <button
+              type="button"
+              className="candidate-link-button"
+              onClick={() => setAuthMode(authMode === 'signup' ? 'login' : 'signup')}
+            >
+              {authMode === 'signup' ? 'Log in here' : 'Create an account'}
+            </button>
+          </p>
         </section>
       )}
 
@@ -1005,7 +1081,7 @@ export default function CandidateEntryPage() {
 
           <div className="candidate-voice-card">
             <p className="candidate-question-title">Auto-fill from CV</p>
-            <p className="candidate-muted">Optional. Upload a PDF and review the extracted profile before saving. The raw CV is not shown to hirers.</p>
+            <p className="candidate-muted">Optional. Upload a PDF and review the extracted profile before saving. Blind matching uses only the saved profile you confirm here; the raw CV is not shown to hirers.</p>
             <input
               className={inputClass}
               type="file"
@@ -1285,12 +1361,24 @@ export default function CandidateEntryPage() {
             </div>
           ) : roles.length === 0 ? (
             <div className="candidate-role-empty">
-              <h3 className="candidate-question-title">No new matching roles right now.</h3>
+              <h3 className="candidate-question-title">No roles match this saved profile yet.</h3>
               <p className="candidate-muted">
                 {continueAssessments.length > 0
                   ? 'Your active assessment is shown above. New roles will appear here when they match your profile.'
-                  : 'New roles will appear here when they match your profile and clear the hirer matching threshold.'}
+                  : 'CutTheCrap uses blind matching: roles appear only when your saved skills, experience and preferences clear the hirer matching threshold.'}
               </p>
+              <ul className="candidate-info-list">
+                <li>Check that your primary and secondary skills include your latest hands-on work.</li>
+                <li>Public links are not used for matching unless you add and save the details in your profile.</li>
+              </ul>
+              <div className="candidate-empty-actions">
+                <button type="button" className="candidate-button candidate-button-primary" onClick={openProfileEditor}>
+                  Edit profile
+                </button>
+                <button type="button" className="candidate-button" disabled={rolesLoading} onClick={() => void loadCandidateFeed(candidateId)}>
+                  {rolesLoading ? 'Refreshing...' : 'Refresh matches'}
+                </button>
+              </div>
             </div>
           ) : (
             <RoleFeedCard
