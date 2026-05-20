@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { supabase, edgeFunctionUrl } from '../lib/supabase';
+import { buildCvAutofillFields, type CvExtractedPayload } from '../lib/cvAutofill';
 
 // ---------------------------------------------------------------------------
 // Constants — must match profile-upsert validation
@@ -135,15 +136,6 @@ function displayOption(value: string): string {
     case 'anywhere': return 'Anywhere';
     default: return value;
   }
-}
-
-function normaliseScaleExperience(value: string | null | undefined): string | null {
-  const text = (value ?? '').toLowerCase();
-  if (!text) return null;
-  if (text.includes('enterprise') || /[1-9]\d{3,}/.test(text)) return 'enterprise';
-  if (text.includes('series b') || text.includes('series c') || /[1-9]\d{2}/.test(text)) return 'series_b';
-  if (text.includes('series a') || text.includes('growth') || text.includes('startup') || /\d{2}/.test(text)) return 'growth';
-  return 'early';
 }
 
 function syncPrimarySkillExperience(
@@ -499,40 +491,35 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
 
       const ext = data.extracted;
       const discarded = data.skills_discarded_count ?? 0;
+      const autofill = buildCvAutofillFields(ext as CvExtractedPayload);
 
       // Map extracted fields to editable profile state
       setProfile({
-        first_name: (ext.first_name as string) ?? '',
-        last_name: (ext.last_name as string) ?? '',
-        contact_email: session.user.email ?? (ext.contact_email as string) ?? '',
-        role_category: (ext.role_category as string) ?? '',
-        years_experience: (ext.years_experience as string) ?? '',
-        skills: Array.isArray(ext.skills) ? (ext.skills as string[]).slice(0, MAX_PRIMARY_SKILLS) : [],
-        secondary_skills: [],
+        first_name: autofill.first_name ?? '',
+        last_name: autofill.last_name ?? '',
+        contact_email: session.user.email ?? autofill.contact_email ?? '',
+        role_category: autofill.role_category ?? '',
+        years_experience: autofill.years_experience ?? '',
+        skills: autofill.skills,
+        secondary_skills: autofill.secondary_skills,
         what_you_want_next: ['New challenge'],
-        work_preference: (ext.work_preference as string) ?? '',
-        city: (ext.city as string) ?? '',
-        country: (ext.country as string) ?? '',
-        location_flexibility: (ext.location_flexibility as string) ?? '',
-        requires_visa_sponsorship: typeof ext.requires_visa_sponsorship === 'boolean'
-          ? ext.requires_visa_sponsorship as boolean
-          : false,
-        portfolio_url: (ext.portfolio_url as string) ?? '',
-        github_url: (ext.github_url as string) ?? '',
-        linkedin_url: (ext.linkedin_url as string) ?? '',
-        extracted_projects: Array.isArray(ext.projects)
-          ? (ext.projects as ImpactProject[]).slice(0, MAX_IMPACT_EXAMPLES)
-          : [],
+        work_preference: autofill.work_preference ?? '',
+        city: autofill.city ?? '',
+        country: '',
+        location_flexibility: '',
+        requires_visa_sponsorship: false,
+        portfolio_url: autofill.portfolio_url ?? '',
+        github_url: autofill.github_url ?? '',
+        linkedin_url: autofill.linkedin_url ?? '',
+        extracted_projects: autofill.projects,
         domain_experience: [],
-        scale_experience: normaliseScaleExperience(ext.largest_scale as string | null | undefined) ?? '',
-        leadership_level: 'individual',
+        scale_experience: autofill.scale_experience ?? '',
+        leadership_level: autofill.leadership_level ?? 'individual',
         trajectory_level: 'ic_only',
-        extracted_experience_timeline: Array.isArray(ext.experience_timeline) && Array.isArray(ext.skills)
-          ? syncPrimarySkillExperience(
-              (ext.skills as string[]).slice(0, MAX_PRIMARY_SKILLS),
-              ext.experience_timeline as Array<{ domain: string; years: number }>
-            )
-          : [],
+        extracted_experience_timeline: syncPrimarySkillExperience(
+          autofill.skills,
+          autofill.experience_timeline
+        ),
       });
 
       if (discarded > 0) {
@@ -766,7 +753,7 @@ export default function CVOnboardingScreen({ onComplete, onFillManually }: Props
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView contentContainerStyle={styles.reviewContainer} keyboardShouldPersistTaps="handled">
         <Text style={styles.heading} accessibilityRole="header">Review your profile</Text>
-        <Text style={styles.subheading}>Check and edit the profile before saving.</Text>
+        <Text style={styles.subheading}>Review every field before saving. Matching uses only this saved profile.</Text>
 
         {submitError ? (
           <View style={styles.errorBanner} accessibilityRole="alert">

@@ -9,6 +9,12 @@ import {
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { supabase, edgeFunctionUrl } from '../lib/supabase';
+import {
+  buildCvAutofillFields,
+  type CvExperienceEntry,
+  type CvExtractedPayload,
+  type CvImpactProject,
+} from '../lib/cvAutofill';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -93,15 +99,6 @@ function displayOption(value: string): string {
     case 'anywhere': return 'Anywhere';
     default: return value;
   }
-}
-
-function normaliseScaleExperience(value: string | null | undefined): string | null {
-  const text = (value ?? '').toLowerCase();
-  if (!text) return null;
-  if (text.includes('enterprise') || /[1-9]\d{3,}/.test(text)) return 'enterprise';
-  if (text.includes('series b') || text.includes('series c') || /[1-9]\d{2}/.test(text)) return 'series_b';
-  if (text.includes('series a') || text.includes('growth') || text.includes('startup') || /\d{2}/.test(text)) return 'growth';
-  return 'early';
 }
 
 function uniqueSkills(values: Array<string[] | null | undefined>): string[] {
@@ -446,17 +443,10 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
   const [cvUploading, setCvUploading] = useState(false);
   const [cvExtracted, setCvExtracted] = useState<{
     skills: string[];
-    projects: Array<{ description: string; scale: string | null }>;
-    experience_timeline: Array<{ domain: string; years: number }>;
+    secondary_skills: string[];
+    projects: CvImpactProject[];
+    experience_timeline: CvExperienceEntry[];
     largest_scale: string | null;
-    leadership_evidence: {
-      team_size_managed: number;
-      hired_team: boolean;
-      cross_functional: boolean;
-      budget_ownership: boolean;
-      mentoring: boolean;
-      stakeholder_management: boolean;
-    } | null;
     cv_version: number;
     cv_cooldown_until: string | null;
   } | null>(null);
@@ -626,20 +616,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
       });
 
       const data = await res.json() as {
-        extracted?: {
-          skills: string[];
-          projects: Array<{ description: string; scale: string | null }>;
-          experience_timeline: Array<{ domain: string; years: number }>;
-          largest_scale: string | null;
-          leadership_evidence?: {
-            team_size_managed: number;
-            hired_team: boolean;
-            cross_functional: boolean;
-            budget_ownership: boolean;
-            mentoring: boolean;
-            stakeholder_management: boolean;
-          };
-        };
+        extracted?: CvExtractedPayload;
         cv_version?: number;
         cv_cooldown_until?: string | null;
         error?: string;
@@ -653,32 +630,50 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
       }
 
       const extracted = data.extracted;
+      const autofill = buildCvAutofillFields(extracted);
       setCvExtracted({
-        ...extracted,
-        leadership_evidence: extracted.leadership_evidence ?? null,
+        skills: autofill.skills,
+        secondary_skills: autofill.secondary_skills,
+        projects: autofill.projects,
+        experience_timeline: autofill.experience_timeline,
+        largest_scale: autofill.largest_scale,
         cv_version: data.cv_version ?? 1,
         cv_cooldown_until: data.cv_cooldown_until ?? null,
       });
 
       // Pre-populate extracted data where available. Candidate can adjust before saving.
-      const extractedSkills = extracted.skills.slice(0, MAX_PRIMARY_SKILLS);
-      const extractedProjects = extracted.projects.slice(0, MAX_IMPACT_EXAMPLES);
-      if (extractedSkills.length > 0 || extractedProjects.length > 0) {
-        setForm((prev) => ({
-          ...prev,
-          skills: extractedSkills.length > 0 ? extractedSkills : prev.skills,
-          extracted_projects: extractedProjects.length > 0 ? extractedProjects : prev.extracted_projects,
-          scale_experience: normaliseScaleExperience(extracted.largest_scale) ?? prev.scale_experience,
-          experience_timeline: syncPrimarySkillExperience(
-            extractedSkills.length > 0 ? extractedSkills : prev.skills,
-            extracted.experience_timeline?.length > 0
-              ? extracted.experience_timeline.slice(0, MAX_DOMAIN_EXPERIENCE)
-              : prev.experience_timeline
-          ),
-        }));
-      }
+      setForm((prev) => {
+        const nextSkills = autofill.skills.length > 0 ? autofill.skills : prev.skills;
+        const sourceTimeline = autofill.experience_timeline.length > 0
+          ? autofill.experience_timeline
+          : prev.experience_timeline;
 
-      console.log('[CV] Extraction complete. Skills pre-populated:', extractedSkills);
+        return {
+          ...prev,
+          first_name: autofill.first_name ?? prev.first_name,
+          last_name: autofill.last_name ?? prev.last_name,
+          contact_email: session.user.email ?? autofill.contact_email ?? prev.contact_email,
+          role_category: (autofill.role_category as RoleCategory | null) ?? prev.role_category,
+          years_experience: autofill.years_experience ?? prev.years_experience,
+          skills: nextSkills,
+          secondary_skills: autofill.secondary_skills.length > 0
+            ? autofill.secondary_skills
+            : prev.secondary_skills,
+          work_preference: autofill.work_preference ?? prev.work_preference,
+          city: autofill.city ?? prev.city,
+          extracted_projects: autofill.projects.length > 0
+            ? autofill.projects
+            : prev.extracted_projects,
+          scale_experience: autofill.scale_experience ?? prev.scale_experience,
+          leadership_level: autofill.leadership_level ?? prev.leadership_level,
+          experience_timeline: syncPrimarySkillExperience(nextSkills, sourceTimeline),
+          portfolio_url: autofill.portfolio_url ?? prev.portfolio_url,
+          github_url: autofill.github_url ?? prev.github_url,
+          linkedin_url: autofill.linkedin_url ?? prev.linkedin_url,
+        };
+      });
+
+      console.log('[CV] Extraction complete. Skills pre-populated:', autofill.skills);
     } catch (err) {
       console.error('[CV] Upload error:', err);
       Alert.alert('Error', 'Failed to process CV. Please try again.');
@@ -822,7 +817,7 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
         <View style={styles.cvSection}>
           <Text style={styles.sectionLabel}>Auto-fill from CV</Text>
           <Text style={styles.cvHint}>
-            Optional. Upload a PDF and review the extracted profile before saving. The raw CV is not shown to hirers.
+            Optional. Upload a PDF and review every field before saving. Matching uses only this saved profile; the raw CV is not shown to hirers.
           </Text>
 
           <TouchableOpacity
@@ -840,12 +835,19 @@ export default function ProfileBuilderScreen({ onComplete }: Props): React.JSX.E
 
           {cvExtracted && (
             <View style={styles.cvPreview}>
-              <Text style={styles.cvPreviewTitle}>Extracted from CV. Review and adjust the fields before saving.</Text>
+              <Text style={styles.cvPreviewTitle}>Extracted from CV. Review and adjust every field before saving.</Text>
 
               {cvExtracted.skills.length > 0 && (
                 <View style={styles.cvPreviewSection}>
-                  <Text style={styles.cvPreviewLabel}>Skills pre-filled</Text>
+                  <Text style={styles.cvPreviewLabel}>Primary skills pre-filled</Text>
                   <Text style={styles.cvPreviewValue}>{cvExtracted.skills.join(', ')}</Text>
+                </View>
+              )}
+
+              {cvExtracted.secondary_skills.length > 0 && (
+                <View style={styles.cvPreviewSection}>
+                  <Text style={styles.cvPreviewLabel}>Secondary skills pre-filled</Text>
+                  <Text style={styles.cvPreviewValue}>{cvExtracted.secondary_skills.join(', ')}</Text>
                 </View>
               )}
 
