@@ -18,6 +18,7 @@
  */
 import { useState, useCallback, useEffect, FormEvent } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+import { normalizeWhatsappNumber } from '@/lib/phone';
 import { analytics } from '@/lib/analytics/client';
 import { ANALYTICS_EVENTS } from '@/lib/analytics/events';
 
@@ -54,6 +55,8 @@ export default function AuthPage() {
   const [accountType, setAccountType] = useState<AccountType>('hirer');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [whatsappNumber, setWhatsappNumber] = useState('');
+  const [magicLinkLoading, setMagicLinkLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -96,6 +99,11 @@ export default function AuthPage() {
         void supabase.auth.signOut();
         window.history.replaceState({}, '', window.location.pathname);
         return;
+      }
+
+      if (params.get('magic_error') === 'expired') {
+        setTab('login');
+        setError('Link expired. Get a new login link below.');
       }
 
       // Read error from URL hash (Supabase puts auth errors there)
@@ -209,6 +217,11 @@ export default function AuthPage() {
     // Client-side validation
     if (!email.trim() || !password) { setError('Email and password are required.'); return; }
     if (password.length < 8) { setError('Password must be at least 8 characters.'); return; }
+    const normalizedWhatsapp = whatsappNumber.trim() ? normalizeWhatsappNumber(whatsappNumber) : null;
+    if (accountType === 'hirer' && whatsappNumber.trim() && !normalizedWhatsapp) {
+      setError('Enter WhatsApp number with country code, for example +971XXXXXXXXX.');
+      return;
+    }
 
     // Invite token required for hirer signup
     if (!inviteToken) {
@@ -246,7 +259,10 @@ export default function AuthPage() {
         email: email.trim().toLowerCase(),
         password,
         options: {
-          data: { auto_approved: autoApproved },
+          data: {
+            auto_approved: autoApproved,
+            ...(normalizedWhatsapp ? { whatsapp_number: normalizedWhatsapp } : {}),
+          },
           emailRedirectTo: `${window.location.origin}/auth/callback?account_type=${accountType}`,
         },
       });
@@ -309,7 +325,7 @@ export default function AuthPage() {
     } finally {
       setLoading(false);
     }
-  }, [accountType, email, ensureAccountProfile, inviteToken, password]);
+  }, [accountType, email, ensureAccountProfile, inviteToken, password, whatsappNumber]);
 
   const handleLogin = useCallback(async () => {
     if (!email.trim() || !password) { setError('Email and password are required.'); return; }
@@ -358,6 +374,46 @@ export default function AuthPage() {
       setLoading(false);
     }
   }, [accountType, email, ensureAccountProfile, password]);
+
+  const handleMagicLinkRequest = useCallback(async () => {
+    if (accountType !== 'hirer') return;
+    if (!email.trim() && !whatsappNumber.trim()) {
+      setError('Enter your email or WhatsApp number to get a login link.');
+      return;
+    }
+
+    const normalizedWhatsapp = whatsappNumber.trim() ? normalizeWhatsappNumber(whatsappNumber) : null;
+    if (whatsappNumber.trim() && !normalizedWhatsapp) {
+      setError('Enter WhatsApp number with country code, for example +971XXXXXXXXX.');
+      return;
+    }
+
+    setMagicLinkLoading(true);
+    setError(null);
+    setSuccess(null);
+
+    try {
+      const res = await fetch('/api/auth/magic-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: email.trim().toLowerCase() || undefined,
+          whatsapp_number: normalizedWhatsapp ?? undefined,
+          redirectPath: '/dashboard',
+        }),
+      });
+      const data = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) {
+        setError(data.error ?? 'Could not send a login link.');
+        return;
+      }
+      setSuccess('If this matches an approved hirer account, a one-time login link has been sent.');
+    } catch {
+      setError('Could not send a login link. Please try again.');
+    } finally {
+      setMagicLinkLoading(false);
+    }
+  }, [accountType, email, whatsappNumber]);
 
   const handleGoogleOAuth = useCallback(async () => {
     setError(null);
@@ -486,6 +542,25 @@ export default function AuthPage() {
             />
           </label>
 
+          {accountType === 'hirer' && (
+            <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900 font-figtree">
+              WhatsApp number {tab === 'signup' ? '(optional)' : ''}
+              <input
+                className="border rounded-[var(--radius-md)] px-3.5 py-2.5 text-sm text-gray-900 outline-none w-full box-border font-figtree"
+                style={{ borderColor: 'var(--border)' }}
+                type="tel"
+                value={whatsappNumber}
+                onChange={(e) => setWhatsappNumber(e.target.value)}
+                autoComplete="tel"
+                placeholder="+971XXXXXXXXX"
+                aria-label="WhatsApp number"
+              />
+              <span className="text-xs text-gray-400">
+                We send shortlist links here. No spam, only candidate updates.
+              </span>
+            </label>
+          )}
+
           <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900 font-figtree">
             Password *
             <input
@@ -514,6 +589,18 @@ export default function AuthPage() {
               ? accountType === 'hirer' ? 'Create hirer account' : 'Create candidate account'
               : accountType === 'hirer' ? 'Log in as hirer' : 'Log in as candidate'}
           </button>
+
+          {tab === 'login' && accountType === 'hirer' && (
+            <button
+              type="button"
+              className="w-full rounded-[var(--radius-md)] py-3 text-sm font-semibold cursor-pointer bg-white flex items-center justify-center mb-4 font-figtree disabled:opacity-60"
+              style={{ border: '0.5px solid var(--teal)', color: 'var(--teal)' }}
+              onClick={handleMagicLinkRequest}
+              disabled={magicLinkLoading}
+            >
+              {magicLinkLoading ? 'Sending link...' : 'Send me a one-time login link'}
+            </button>
+          )}
         </form>
 
         <div className="text-center relative border-t pt-4 mb-4" style={{ borderColor: 'var(--border)' }}>

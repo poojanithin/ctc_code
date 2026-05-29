@@ -5,6 +5,7 @@
  */
 import { useEffect, useState, useCallback, FormEvent } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+import { normalizeWhatsappNumber } from '@/lib/phone';
 import { analytics } from '@/lib/analytics/client';
 import { ANALYTICS_EVENTS } from '@/lib/analytics/events';
 import SkillTagSelect from '@/components/SkillTagSelect';
@@ -130,12 +131,30 @@ export default function NewRolePage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const [hirerHasWhatsapp, setHirerHasWhatsapp] = useState(true);
+  const [shortlistWhatsapp, setShortlistWhatsapp] = useState('');
 
   useEffect(() => {
     analytics.capture(ANALYTICS_EVENTS.hirerRoleCreateStarted, {
       app_area: 'hirer',
       source_page: 'role_create',
     });
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    void (async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const { data: hirer } = await supabase
+        .from('hirers')
+        .select('whatsapp_number')
+        .eq('auth_user_id', session.user.id)
+        .maybeSingle();
+      if (!mounted) return;
+      setHirerHasWhatsapp(Boolean((hirer as { whatsapp_number?: string | null } | null)?.whatsapp_number));
+    })();
+    return () => { mounted = false; };
   }, []);
 
   // -------------------------------------------------------------------------
@@ -229,12 +248,24 @@ export default function NewRolePage() {
       // Get hirer ID for question ownership
       const { data: hirerData } = await supabase
         .from('hirers')
-        .select('id')
+        .select('id,whatsapp_number')
         .eq('auth_user_id', session.user.id)
         .single();
 
       if (!hirerData) { setError('Hirer account not found.'); return; }
       const hirerId = (hirerData as { id: string }).id;
+      const existingWhatsapp = (hirerData as { whatsapp_number?: string | null }).whatsapp_number;
+      const normalizedWhatsapp = shortlistWhatsapp.trim() ? normalizeWhatsappNumber(shortlistWhatsapp) : null;
+      if (!existingWhatsapp && shortlistWhatsapp.trim() && !normalizedWhatsapp) {
+        setError('Enter WhatsApp number with country code, for example +971XXXXXXXXX.');
+        return;
+      }
+      if (!existingWhatsapp && normalizedWhatsapp) {
+        await supabase
+          .from('hirers')
+          .update({ whatsapp_number: normalizedWhatsapp })
+          .eq('id', hirerId);
+      }
 
       // Build matching weights from rank order
       const weights = rankToWeights(weightOrder);
@@ -952,6 +983,21 @@ export default function NewRolePage() {
           <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5">
             Please confirm the matching formula above before posting.
           </p>
+        )}
+        {!hirerHasWhatsapp && (
+          <div className="rounded-lg border border-teal-200 bg-teal-50 p-4">
+            <label className="block text-sm font-semibold text-gray-900 mb-1">Where should we send your shortlist?</label>
+            <input
+              className="w-full rounded-lg border border-teal-200 bg-white px-3.5 py-2.5 text-sm text-gray-900 outline-none focus:border-teal-500"
+              value={shortlistWhatsapp}
+              onChange={(e) => setShortlistWhatsapp(e.target.value)}
+              placeholder="+971XXXXXXXXX"
+              type="tel"
+              autoComplete="tel"
+              aria-label="WhatsApp number for shortlist updates"
+            />
+            <p className="text-xs text-teal-800 m-0 mt-2">Optional. We use this only for candidate shortlist updates and one-time login links.</p>
+          </div>
         )}
         <button
           type="submit"

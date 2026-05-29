@@ -55,6 +55,7 @@ interface OAuthCompleteBody {
   company_name: string;
   company_size: string;
   industry: string;
+  whatsapp_number?: string;
 }
 
 type RequestBody = EmailSignupBody | OAuthCompleteBody;
@@ -228,6 +229,13 @@ async function handleOAuthComplete(body: OAuthCompleteBody): Promise<Response> {
     return jsonResponse({ error: "User has no associated email." }, 400);
   }
   const autoApproved = userData.user.user_metadata?.auto_approved === true;
+  const metadataWhatsapp = userData.user.user_metadata?.whatsapp_number;
+  const whatsappNumber =
+    typeof body.whatsapp_number === "string" && body.whatsapp_number.trim()
+      ? body.whatsapp_number.trim()
+      : typeof metadataWhatsapp === "string" && metadataWhatsapp.trim()
+        ? metadataWhatsapp.trim()
+        : null;
 
   // Insert into hirers table using service role (bypasses RLS for this admin op)
   const { error: insertError } = await supabaseAdmin.from("hirers").insert({
@@ -236,6 +244,7 @@ async function handleOAuthComplete(body: OAuthCompleteBody): Promise<Response> {
     company_size,
     industry,
     contact_email: contactEmail,
+    ...(whatsappNumber ? { whatsapp_number: whatsappNumber } : {}),
     last_login_at: new Date().toISOString(),
     ...(autoApproved ? { approved_at: new Date().toISOString() } : {}),
   });

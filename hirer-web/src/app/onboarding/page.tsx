@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useState, FormEvent } from 'react';
 import { createClient, edgeFunctionUrl } from '@/lib/supabase';
+import { normalizeWhatsappNumber } from '@/lib/phone';
 import { analytics } from '@/lib/analytics/client';
 import { ANALYTICS_EVENTS } from '@/lib/analytics/events';
 
@@ -23,6 +24,7 @@ export default function OnboardingPage() {
   const [companyName, setCompanyName] = useState('');
   const [companySize, setCompanySize] = useState('');
   const [industry, setIndustry] = useState('');
+  const [whatsappNumber, setWhatsappNumber] = useState('');
   const [checking, setChecking] = useState(true);
   const [canOnboard, setCanOnboard] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -46,6 +48,8 @@ export default function OnboardingPage() {
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session) { window.location.href = '/auth'; return; }
+        const metadataWhatsapp = session.user.user_metadata?.whatsapp_number;
+        if (typeof metadataWhatsapp === 'string') setWhatsappNumber(metadataWhatsapp);
 
         const { data: profile } = await supabase
           .from('profiles')
@@ -74,6 +78,11 @@ export default function OnboardingPage() {
     e.preventDefault();
     if (!companyName.trim() || !companySize || !industry) {
       setError('All fields are required.');
+      return;
+    }
+    const normalizedWhatsapp = whatsappNumber.trim() ? normalizeWhatsappNumber(whatsappNumber) : null;
+    if (whatsappNumber.trim() && !normalizedWhatsapp) {
+      setError('Enter WhatsApp number with country code, for example +971XXXXXXXXX.');
       return;
     }
     setLoading(true);
@@ -106,6 +115,7 @@ export default function OnboardingPage() {
           company_name: companyName.trim(),
           company_size: companySize,
           industry,
+          ...(normalizedWhatsapp ? { whatsapp_number: normalizedWhatsapp } : {}),
         }),
       });
 
@@ -163,6 +173,18 @@ export default function OnboardingPage() {
                 <option value="">Select industry</option>
                 {INDUSTRIES.map((ind) => <option key={ind} value={ind}>{ind}</option>)}
               </select>
+            </label>
+            <label className="flex flex-col gap-1.5 mb-4 text-sm font-medium text-gray-900">WhatsApp number
+              <input
+                className="border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm text-gray-900 outline-none w-full box-border focus:border-gray-900 focus:ring-1 focus:ring-gray-900"
+                value={whatsappNumber}
+                onChange={(e) => setWhatsappNumber(e.target.value)}
+                placeholder="+971XXXXXXXXX"
+                type="tel"
+                autoComplete="tel"
+                aria-label="WhatsApp number"
+              />
+              <span className="text-xs text-gray-400 font-normal">We send your shortlist here. No spam, only candidate updates.</span>
             </label>
             <button type="submit" className={`w-full bg-gray-900 text-white border-none rounded-lg py-3.5 text-base font-semibold cursor-pointer mt-2 ${loading ? 'opacity-60' : ''}`} disabled={loading} aria-busy={loading}>
               {loading ? 'Saving...' : 'Continue to dashboard'}
